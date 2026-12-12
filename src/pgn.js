@@ -55,7 +55,7 @@ function addPosition(index, fen, move, metadata, branchPath, notation) {
       acceptedMoves: [],
       ply: metadata.ply, color: move.color,
       opening: metadata.opening,
-      sourceGames: [], lines: [], comments: [], annotations: [],
+      sourceGames: [], lines: [], continuations: [], comments: [], annotations: [],
       schedule: null, lapses: 0, reps: 0,
       createdAt: new Date().toISOString()
     };
@@ -75,9 +75,11 @@ function addPosition(index, fen, move, metadata, branchPath, notation) {
   // Compatibility with earlier V3 cards: first accepted move remains the display default.
   position.expectedSan = position.acceptedMoves[0].san;
   position.expectedUci = position.acceptedMoves[0].uci;
+  return position;
 }
 
 function walkNotationList(chess, notationList, metadata, branchPath, index, plyState) {
+  let previousMove = null;
   for (const tuple of notationList ?? []) {
     const [moveNumber, whiteMove, blackMove] = tuple;
     for (const notation of [whiteMove, blackMove]) {
@@ -87,10 +89,25 @@ function walkNotationList(chess, notationList, metadata, branchPath, index, plyS
       const played = chess.move({ from: legal.from, to: legal.to, promotion: legal.promotion });
       if (!played) throw new Error(`Falha ao aplicar ${legal.san}.`);
       plyState.value += 1;
-      addPosition(index, before, played, {
+      const position = addPosition(index, before, played, {
         ...metadata,
         ply: (moveNumber - 1) * 2 + (played.color === 'w' ? 1 : 2)
       }, branchPath, notation);
+      const playedUci = played.from + played.to + (played.promotion ?? '');
+      if (previousMove) {
+        const continuation = {
+          afterUci: previousMove.uci,
+          replySan: played.san,
+          replyUci: playedUci,
+          resultingFen: chess.fen(),
+          game: metadata.gameIndex + 1,
+          path: branchPath
+        };
+        if (!previousMove.position.continuations.some(item => item.afterUci === continuation.afterUci && item.replyUci === continuation.replyUci && item.resultingFen === continuation.resultingFen)) {
+          previousMove.position.continuations.push(continuation);
+        }
+      }
+      previousMove = { position, uci: playedUci };
 
       // A RAV is an alternative to this move, so it starts from the pre-move FEN.
       for (let variantIndex = 0; variantIndex < (notation.variants ?? []).length; variantIndex += 1) {
@@ -138,6 +155,7 @@ export function parsePgnCollection(source) {
         else {
           existing.acceptedMoves = [...existing.acceptedMoves, ...incoming.acceptedMoves.filter(answer => !existing.acceptedMoves.some(old => old.uci === answer.uci))];
           existing.sourceGames = [...new Set([...existing.sourceGames, ...incoming.sourceGames])];
+          existing.continuations = [...(existing.continuations ?? []), ...(incoming.continuations ?? []).filter(item => !(existing.continuations ?? []).some(old => old.afterUci === item.afterUci && old.replyUci === item.replyUci && old.resultingFen === item.resultingFen))];
           existing.lines.push(...incoming.lines.filter(line => !existing.lines.some(old => old.game === line.game && old.path === line.path)));
           existing.comments = [...new Set([...existing.comments, ...incoming.comments])];
           existing.annotations = [...new Set([...existing.annotations, ...incoming.annotations])];
@@ -170,6 +188,7 @@ export function mergePosition(existing, incoming) {
     expectedSan: acceptedMoves[0].san,
     expectedUci: acceptedMoves[0].uci,
     sourceGames: [...new Set([...(existing.sourceGames ?? []), ...(incoming.sourceGames ?? [])])],
+    continuations: [...(existing.continuations ?? []), ...(incoming.continuations ?? []).filter(item => !(existing.continuations ?? []).some(old => old.afterUci === item.afterUci && old.replyUci === item.replyUci && old.resultingFen === item.resultingFen))],
     lines: [...(existing.lines ?? []), ...(incoming.lines ?? []).filter(line => !(existing.lines ?? []).some(old => old.game === line.game && old.path === line.path))],
     comments: [...new Set([...(existing.comments ?? []), ...(incoming.comments ?? [])])],
     annotations: [...new Set([...(existing.annotations ?? []), ...(incoming.annotations ?? [])])]
