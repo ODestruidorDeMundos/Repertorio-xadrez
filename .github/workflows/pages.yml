@@ -25,6 +25,9 @@ jobs:
       - name: Baixar código da branch de teste
         uses: actions/checkout@v4
 
+      - name: Configurar GitHub Pages
+        uses: actions/configure-pages@v5
+
       - name: Preparar Node.js
         uses: actions/setup-node@v4
         with:
