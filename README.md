@@ -4,7 +4,7 @@ Treinador local de repertório com repetição espaçada baseada na biblioteca *
 
 ## Desenvolvimento
 
-Requer Node.js 20 ou superior.
+Requer Node.js 24 ou superior (exigência do ts-fsrs v6).
 
 ```bash
 npm install
@@ -17,7 +17,7 @@ npm run build
 
 - **Interface:** Vite + JavaScript nativo.
 - **Regras de xadrez:** `chess.js`, usado para validar SAN e reproduzir lances legais.
-- **Agendamento:** `ts-fsrs`, implementação JavaScript/TypeScript do FSRS.
+- **Agendamento:** `ts-fsrs`, implementação oficial em TypeScript do FSRS-7 via ts-fsrs v6.
 - **Persistência:** IndexedDB no navegador.
 - **Backup:** exportação e restauração em JSON.
 
