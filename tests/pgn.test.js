@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeFen, parsePgnCollection, mergePosition } from '../src/pgn.js';
+import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from '../src/pgn.js';
 
 describe('PGN import with variations', () => {
   it('validates a legal main line and creates one card per unique position', () => {
@@ -62,5 +62,16 @@ describe('PGN import with variations', () => {
     expect(merged.reps).toBe(4);
     expect(merged.schedule.stability).toBe(10);
     expect(merged.acceptedMoves).toHaveLength(2);
+  });
+});
+
+describe('repertoire position identity', () => {
+  it('shares transpositions inside one repertoire but isolates separate repertoires', () => {
+    const fen = '8/8/8/8/8/8/8/K6k w - - 0 1';
+    expect(repertoirePositionKey('sicilian', fen)).toBe(repertoirePositionKey('sicilian', '8/8/8/8/8/8/8/K6k w - - 17 42'));
+    expect(repertoirePositionKey('sicilian', fen)).not.toBe(repertoirePositionKey('french', fen));
+  });
+  it('requires a repertoire identity', () => {
+    expect(() => repertoirePositionKey('', '8/8/8/8/8/8/8/K6k w - - 0 1')).toThrow();
   });
 });
