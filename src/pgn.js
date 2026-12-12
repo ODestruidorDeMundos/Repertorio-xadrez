@@ -1,4 +1,4 @@
-import parse from '@echecs/pgn';
+import { parse } from '@echecs/pgn';
 import { Chess } from 'chess.js';
 
 const PIECE = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k' };
