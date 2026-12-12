@@ -1,6 +1,6 @@
 const DB_NAME = 'repertorio-xadrez-v3';
-const DB_VERSION = 1;
-const STORES = ['positions', 'reviews', 'settings'];
+const DB_VERSION = 2;
+export const LEGACY_REPERTOIRE_ID = 'legacy-default';
 
 let dbPromise;
 
@@ -8,17 +8,49 @@ export function openDatabase() {
   if (!('indexedDB' in globalThis)) return Promise.reject(new Error('Este navegador não oferece IndexedDB.'));
   if (!dbPromise) dbPromise = new Promise((resolve, reject) => {
     const request = indexedDB.open(DB_NAME, DB_VERSION);
-    request.onupgradeneeded = () => {
+    request.onupgradeneeded = event => {
       const db = request.result;
+      const tx = request.transaction;
+      let positions;
       if (!db.objectStoreNames.contains('positions')) {
-        const store = db.createObjectStore('positions', { keyPath: 'id' });
-        store.createIndex('due', 'due', { unique: false });
-        store.createIndex('opening', 'opening', { unique: false });
+        positions = db.createObjectStore('positions', { keyPath: 'id' });
+        positions.createIndex('due', 'due', { unique: false });
+        positions.createIndex('opening', 'opening', { unique: false });
+      } else {
+        positions = tx.objectStore('positions');
+        if (!positions.indexNames.contains('due')) positions.createIndex('due', 'due', { unique: false });
+        if (!positions.indexNames.contains('opening')) positions.createIndex('opening', 'opening', { unique: false });
       }
       if (!db.objectStoreNames.contains('reviews')) db.createObjectStore('reviews', { keyPath: 'id', autoIncrement: true });
       if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings', { keyPath: 'key' });
+      const repertoires = db.objectStoreNames.contains('repertoires')
+        ? tx.objectStore('repertoires')
+        : db.createObjectStore('repertoires', { keyPath: 'id' });
+      repertoires.put({
+        id: LEGACY_REPERTOIRE_ID,
+        name: 'Meu repertório anterior',
+        opening: 'Importações anteriores',
+        color: 'both',
+        archived: false,
+        legacy: true,
+        createdAt: new Date().toISOString()
+      });
+      // Preserve every existing card and its FSRS schedule while assigning it to
+      // the compatibility repertoire. No positions or review logs are deleted.
+      const cursorRequest = positions.openCursor();
+      cursorRequest.onsuccess = () => {
+        const cursor = cursorRequest.result;
+        if (!cursor) return;
+        if (!cursor.value.repertoireId) {
+          cursor.update({ ...cursor.value, repertoireId: LEGACY_REPERTOIRE_ID });
+        }
+        cursor.continue();
+      };
     };
-    request.onsuccess = () => resolve(request.result);
+    request.onsuccess = () => {
+      request.result.onversionchange = () => { request.result.close(); dbPromise = null; };
+      resolve(request.result);
+    };
     request.onerror = () => reject(request.error);
     request.onblocked = () => reject(new Error('Feche outras abas do Repertório para atualizar o banco local.'));
   });
@@ -38,43 +70,46 @@ export async function transaction(storeName, mode, operation) {
   });
 }
 
-export async function putPosition(position) {
-  return transaction('positions', 'readwrite', store => store.put(position));
-}
-export async function getAllPositions() {
-  return transaction('positions', 'readonly', store => store.getAll());
-}
-export async function deletePosition(id) {
-  return transaction('positions', 'readwrite', store => store.delete(id));
-}
-export async function addReview(review) {
-  return transaction('reviews', 'readwrite', store => store.add(review));
-}
-export async function getAllReviews() {
-  return transaction('reviews', 'readonly', store => store.getAll());
-}
-export async function setSetting(key, value) {
-  return transaction('settings', 'readwrite', store => store.put({ key, value }));
-}
+export async function putPosition(position) { return transaction('positions', 'readwrite', store => store.put(position)); }
+export async function getAllPositions() { return transaction('positions', 'readonly', store => store.getAll()); }
+export async function deletePosition(id) { return transaction('positions', 'readwrite', store => store.delete(id)); }
+export async function addReview(review) { return transaction('reviews', 'readwrite', store => store.add(review)); }
+export async function getAllReviews() { return transaction('reviews', 'readonly', store => store.getAll()); }
+export async function putRepertoire(repertoire) { return transaction('repertoires', 'readwrite', store => store.put(repertoire)); }
+export async function getAllRepertoires() { return transaction('repertoires', 'readonly', store => store.getAll()); }
+export async function setSetting(key, value) { return transaction('settings', 'readwrite', store => store.put({ key, value })); }
 export async function getSetting(key) {
   const record = await transaction('settings', 'readonly', store => store.get(key));
   return record?.value;
 }
 export async function exportData() {
-  const [positions, reviews] = await Promise.all([getAllPositions(), getAllReviews()]);
-  return { schema: 1, app: 'repertorio-xadrez', exportedAt: new Date().toISOString(), positions, reviews };
+  const [positions, reviews, repertoires] = await Promise.all([getAllPositions(), getAllReviews(), getAllRepertoires()]);
+  return { schema: 2, app: 'repertorio-xadrez', exportedAt: new Date().toISOString(), repertoires, positions, reviews };
 }
 export async function importData(data) {
-  if (data?.app !== 'repertorio-xadrez' || !Array.isArray(data.positions) || !Array.isArray(data.reviews)) {
+  if (data?.app !== 'repertorio-xadrez' || !Array.isArray(data.positions) || !Array.isArray(data.reviews) ||
+      (data.schema !== 1 && data.schema !== 2) || (data.schema === 2 && !Array.isArray(data.repertoires))) {
     throw new Error('Backup inválido ou incompatível.');
   }
   const db = await openDatabase();
   await new Promise((resolve, reject) => {
-    const tx = db.transaction(['positions', 'reviews'], 'readwrite');
+    const tx = db.transaction(['positions', 'reviews', 'repertoires'], 'readwrite');
     const positions = tx.objectStore('positions');
     const reviews = tx.objectStore('reviews');
-    positions.clear(); reviews.clear();
-    data.positions.forEach(item => positions.put(item));
+    const repertoires = tx.objectStore('repertoires');
+    positions.clear(); reviews.clear(); repertoires.clear();
+    const legacy = {
+      id: LEGACY_REPERTOIRE_ID, name: 'Meu repertório anterior',
+      opening: 'Importações anteriores', color: 'both', archived: false,
+      legacy: true, createdAt: new Date().toISOString()
+    };
+    const repertoireList = data.schema === 2 ? data.repertoires : [legacy];
+    repertoireList.forEach(item => repertoires.put(item));
+    if (!repertoireList.some(item => item.id === LEGACY_REPERTOIRE_ID)) repertoires.put(legacy);
+    data.positions.forEach(item => positions.put({
+      ...item,
+      repertoireId: item.repertoireId ?? LEGACY_REPERTOIRE_ID
+    }));
     data.reviews.forEach(item => { const copy = { ...item }; delete copy.id; reviews.add(copy); });
     tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
   });
