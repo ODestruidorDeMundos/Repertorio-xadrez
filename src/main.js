@@ -136,4 +136,5 @@ document.querySelectorAll('.nav-item').forEach(btn=>btn.addEventListener('click'
 $('#import-trigger').addEventListener('click',()=>$('#pgn-file').click());
 $('#pgn-file').addEventListener('change',async e=>{try{if(e.target.files[0])await importPgnFile(e.target.files[0]);}catch(err){toast(`Erro no PGN: ${err.message}`);}finally{e.target.value='';}});
 window.addEventListener('keydown',e=>{if(e.target.matches('input,textarea'))return;const view={'1':'study','2':'repertoire','3':'stats'}[e.key];if(view){state.view=view;render();}});
-await loadPositions();render();
+async function initialize() { await loadPositions(); render(); }
+initialize().catch(error => toast(`Falha ao iniciar o banco local: ${error.message}`));
