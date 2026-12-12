@@ -33,7 +33,7 @@ describe('PGN import with variations', () => {
 
 
   it('records the opponent reply linked to the repertoire move that precedes it', () => {
-    const result = parsePgnCollection('[Event "Autoplay"]\\n[Result "*"]\\n\\n1. e4 e5 2. Nf3 Nc6 *');
+    const result = parsePgnCollection('[Event "Autoplay"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 Nc6 *');
     expect(result.errors).toHaveLength(0);
     const first = result.positions.find(position => position.expectedSan === 'e4');
     expect(first.continuations).toEqual(expect.arrayContaining([
@@ -44,7 +44,7 @@ describe('PGN import with variations', () => {
 
 
   it('includes alternative opponent replies from PGN variations', () => {
-    const result = parsePgnCollection('[Event "Reply variation"]\\n[Result "*"]\\n\\n1. e4 e5 (1... c5) *');
+    const result = parsePgnCollection('[Event "Reply variation"]\n[Result "*"]\n\n1. e4 e5 (1... c5) *');
     expect(result.errors).toHaveLength(0);
     const first = result.positions.find(position => position.expectedSan === 'e4');
     expect(first.continuations.map(item => item.replySan)).toEqual(expect.arrayContaining(['e5', 'c5']));
@@ -52,9 +52,9 @@ describe('PGN import with variations', () => {
 
   it('keeps distinct opponent replies when the same repertoire move appears in multiple games', () => {
     const pgn = [
-      '[Event "Reply A"]\\n[Result "*"]\\n\\n1. e4 e5 *',
-      '[Event "Reply B"]\\n[Result "*"]\\n\\n1. e4 c5 *'
-    ].join('\\n\\n');
+      '[Event "Reply A"]\n[Result "*"]\n\n1. e4 e5 *',
+      '[Event "Reply B"]\n[Result "*"]\n\n1. e4 c5 *'
+    ].join('\n\n');
     const result = parsePgnCollection(pgn);
     const first = result.positions.find(position => position.expectedSan === 'e4');
     expect(first.continuations.map(item => item.replySan)).toEqual(expect.arrayContaining(['e5', 'c5']));
