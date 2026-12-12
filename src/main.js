@@ -5,7 +5,7 @@ import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } fro
 import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], game: new Chess(), stats: [] };
+const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], game: new Chess(), stats: [] };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 
 function toast(message) {
@@ -33,12 +33,82 @@ function chooseCard() {
 function boardMarkup(fen) {
   const chess = new Chess(fen);
   const board = chess.board();
-  return `<div class="board" role="img" aria-label="Tabuleiro de xadrez">${board.flatMap((rank,r) => rank.map((square,c) => {
-    const light = (r+c)%2===0;
-    const symbol = square ? piece[square.type] : '';
-    const glyph = square && square.color === 'w' ? symbol.replace('♟','♙').replace('♜','♖').replace('♞','♘').replace('♝','♗').replace('♛','♕').replace('♚','♔') : symbol;
-    return `<div class="square ${light?'light':'dark'}">${glyph}${c===0?`<span class="coord">${8-r}</span>`:''}</div>`;
-  })).join('')}</div>`;
+  const files = state.boardFlipped ? 'hgfedcba'.split('') : 'abcdefgh'.split('');
+  const ranks = state.boardFlipped ? [0,1,2,3,4,5,6,7] : [7,6,5,4,3,2,1,0];
+  const squares = [];
+  for (const rankIndex of ranks) {
+    for (const file of files) {
+      const squareName = file + (8-rankIndex);
+      const square = board[rankIndex][file.charCodeAt(0)-97];
+      const isLight = (rankIndex + (file.charCodeAt(0)-97)) % 2 === 0;
+      const symbol = square ? piece[square.type] : '';
+      const glyph = square && square.color === 'w' ? symbol.replace('♟','♙').replace('♜','♖').replace('♞','♘').replace('♝','♗').replace('♛','♕').replace('♚','♔') : symbol;
+      const selected = state.selectedSquare === squareName;
+      const target = state.legalTargets.includes(squareName);
+      const last = state.lastMoveSquares.includes(squareName);
+      const fileLabel = state.boardFlipped ? file === 'h' : file === 'a';
+      const rankLabel = state.boardFlipped ? rankIndex === 7 : rankIndex === 0;
+      squares.push('<button type="button" class="square '+(isLight?'light':'dark')+' '+(selected?'selected':'')+' '+(last?'last-move':'')+' '+(target?'legal-target':'')+'" data-square="'+squareName+'" aria-label="'+squareName+(square?', peça '+square.type:', vazia')+'" draggable="'+Boolean(square && square.color === chess.turn() && !state.revealed)+'">'+(glyph?'<span class="piece-glyph">'+glyph+'</span>':'')+(fileLabel?'<span class="coord file-coord">'+file+'</span>':'')+(rankLabel?'<span class="coord rank-coord">'+(8-rankIndex)+'</span>':'')+'</button>');
+    }
+  }
+  return '<div class="board-shell"><div class="board" id="interactive-board" role="group" aria-label="Tabuleiro de xadrez interativo">'+squares.join('')+'</div></div>';
+}
+function selectBoardSquare(squareName) {
+  if (!state.current || state.revealed) return;
+  const chess = new Chess(state.boardFen ?? state.current.fen);
+  const pieceAt = chess.get(squareName);
+  if (state.selectedSquare && state.legalTargets.includes(squareName)) {
+    const moves = chess.moves({ square: state.selectedSquare, verbose: true }).filter(move => move.to === squareName);
+    if (moves.length) {
+      let promotion = moves[0].promotion;
+      if (promotion) promotion = (prompt('Promoção: q (dama), r (torre), b (bispo), n (cavalo)', 'q') ?? 'q').toLowerCase();
+      if (!['q','r','b','n'].includes(promotion ?? 'q')) { toast('Promoção inválida.'); return; }
+      const move = chess.move({ from: state.selectedSquare, to: squareName, ...(promotion ? { promotion } : {}) });
+      state.selectedSquare = null; state.legalTargets = [];
+      submitMove(move);
+      return;
+    }
+  }
+  if (pieceAt && pieceAt.color === chess.turn()) {
+    state.selectedSquare = squareName;
+    state.legalTargets = chess.moves({ square: squareName, verbose: true }).map(move => move.to);
+  } else {
+    state.selectedSquare = null; state.legalTargets = [];
+  }
+  renderStudy();
+}
+function bindInteractiveBoard() {
+  const board = $('#interactive-board');
+  if (!board) return;
+  board.addEventListener('click', event => {
+    const square = event.target.closest('[data-square]');
+    if (square) selectBoardSquare(square.dataset.square);
+  });
+  board.querySelectorAll('[data-square]').forEach(square => {
+    square.addEventListener('dragstart', event => {
+      if (state.revealed) { event.preventDefault(); return; }
+      state.selectedSquare = square.dataset.square;
+      const chess = new Chess(state.boardFen ?? state.current.fen);
+      state.legalTargets = chess.moves({ square: state.selectedSquare, verbose: true }).map(move => move.to);
+      event.dataTransfer.setData('text/plain', square.dataset.square);
+      event.dataTransfer.effectAllowed = 'move';
+    });
+    square.addEventListener('dragover', event => {
+      if (state.legalTargets.includes(square.dataset.square)) { event.preventDefault(); event.dataTransfer.dropEffect='move'; }
+    });
+    square.addEventListener('drop', event => {
+      event.preventDefault();
+      const from = event.dataTransfer.getData('text/plain');
+      if (from !== state.selectedSquare || !state.legalTargets.includes(square.dataset.square)) return;
+      const chess = new Chess(state.boardFen ?? state.current.fen);
+      const moves = chess.moves({ square: from, verbose: true }).filter(move=>move.to===square.dataset.square);
+      if (!moves.length) return;
+      let promotion = moves[0].promotion;
+      if (promotion) promotion=(prompt('Promoção: q (dama), r (torre), b (bispo), n (cavalo)','q')??'q').toLowerCase();
+      const move=chess.move({from,to:square.dataset.square,...(promotion?{promotion}:{})});
+      state.selectedSquare=null;state.legalTargets=[];submitMove(move);
+    });
+  });
 }
 function renderStudy() {
   chooseCard();
@@ -48,7 +118,9 @@ function renderStudy() {
     return;
   }
   const card = state.current;
-  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${card.ply}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${boardMarkup(state.boardFen ?? card.fen)}<div class="board-controls"><span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div><div class="move-entry"><input id="move-answer" placeholder="Digite seu lance em SAN (ex.: Nf3)" autocomplete="off" ${state.revealed?'disabled':''}/><button class="button" id="check-move">${state.revealed?'Resposta':'Conferir'}</button></div><p class="hint" id="feedback">Informe o lance que faz parte do seu repertório. A validação considera a posição legal, não apenas o texto digitado.</p>${state.revealed?`<div class="rating-row" style="display:flex;gap:7px;flex-wrap:wrap;margin-top:14px"><button class="button" data-rating="1">De novo</button><button class="button button-quiet" data-rating="2">Difícil</button><button class="button button-quiet" data-rating="3">Bom</button><button class="button button-quiet" data-rating="4">Fácil</button></div>`:''}</div><div class="side-stack"><div class="card"><div class="eyebrow">NA FILA</div><div class="metric">${state.positions.filter(p=>(state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color==='both' || !state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color || p.color===state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color) && isDue(p.schedule)).length}</div><div class="metric-label">posições vencidas ou novas</div></div><div class="card"><div class="eyebrow">REVISÕES FEITAS</div><div class="metric">${state.positions.reduce((n,p)=>n+p.reps,0)}</div><div class="metric-label">respostas registradas neste repertório</div></div><div class="card"><div class="eyebrow">COMO FUNCIONA</div><p class="hint">O agendador FSRS calcula o próximo intervalo. Sua avaliação registra a dificuldade de recuperação da posição.</p></div></div></div>`;
+  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${card.ply}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${boardMarkup(state.boardFen ?? card.fen)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button><span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div><div class="move-entry"><input id="move-answer" placeholder="Digite seu lance em SAN (ex.: Nf3)" autocomplete="off" ${state.revealed?'disabled':''}/><button class="button" id="check-move">${state.revealed?'Resposta':'Conferir'}</button></div><p class="hint" id="feedback">Informe o lance que faz parte do seu repertório. A validação considera a posição legal, não apenas o texto digitado.</p>${state.revealed?`<div class="rating-row" style="display:flex;gap:7px;flex-wrap:wrap;margin-top:14px"><button class="button" data-rating="1">De novo</button><button class="button button-quiet" data-rating="2">Difícil</button><button class="button button-quiet" data-rating="3">Bom</button><button class="button button-quiet" data-rating="4">Fácil</button></div>`:''}</div><div class="side-stack"><div class="card"><div class="eyebrow">NA FILA</div><div class="metric">${state.positions.filter(p=>(state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color==='both' || !state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color || p.color===state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color) && isDue(p.schedule)).length}</div><div class="metric-label">posições vencidas ou novas</div></div><div class="card"><div class="eyebrow">REVISÕES FEITAS</div><div class="metric">${state.positions.reduce((n,p)=>n+p.reps,0)}</div><div class="metric-label">respostas registradas neste repertório</div></div><div class="card"><div class="eyebrow">COMO FUNCIONA</div><p class="hint">O agendador FSRS calcula o próximo intervalo. Sua avaliação registra a dificuldade de recuperação da posição.</p></div></div></div>`;
+  bindInteractiveBoard();
+  $('#flip-board').addEventListener('click',()=>{state.boardFlipped=!state.boardFlipped;renderStudy();});
   $('#check-move').addEventListener('click', checkMove);
   $('#move-answer').addEventListener('keydown', e => { if(e.key==='Enter') checkMove(); });
   document.querySelectorAll('[data-rating]').forEach(btn => btn.addEventListener('click', () => rateCard(Number(btn.dataset.rating))));
@@ -56,41 +128,44 @@ function renderStudy() {
 function checkMove() {
   const card = state.current; if (!card || state.revealed) return;
   const answer = $('#move-answer').value.trim();
-  if (!answer) { $('#feedback').textContent = 'Digite um lance primeiro.'; return; }
+  if (!answer) { $('#feedback').textContent = 'Digite um lance ou mova uma peça no tabuleiro.'; return; }
   try {
     const chess = new Chess(card.fen);
     const move = chess.move(answer, { strict: true });
     if (!move) throw new Error('Lance não reconhecido.');
-    const uci = move.from + move.to + (move.promotion ?? '');
-    const accepted = card.acceptedMoves ?? [{ san: card.expectedSan, uci: card.expectedUci }];
-    const correct = accepted.some(answer => answer.uci === uci);
-    if (correct) {
-      const accepted = card.acceptedMoves ?? [{ san: card.expectedSan, uci: card.expectedUci }];
-      const acceptedText = accepted.map(answer => answer.san).join(' / ');
-      const continuation = (card.continuations ?? []).find(item => item.afterUci === uci);
-      const playedGame = new Chess(card.fen);
-      playedGame.move({ from: move.from, to: move.to, promotion: move.promotion });
-      state.lastPlayedMoves = [move.san];
-      let replyMessage = 'Não há resposta adversária cadastrada após este lance.';
-      if (continuation) {
-        const reply = continuation.replyUci;
-        const replyMove = playedGame.move({ from: reply.slice(0,2), to: reply.slice(2,4), ...(reply.length > 4 ? { promotion: reply[4] } : {}) });
-        if (replyMove) {
-          state.lastPlayedMoves.push(replyMove.san);
-          replyMessage = `Resposta do adversário reproduzida automaticamente: ${replyMove.san}.`;
-        }
-      }
-      state.boardFen = playedGame.fen();
-      state.revealed = true; renderStudy();
-      $('#feedback').textContent = `Correto! ${replyMessage} Respostas aceitas: ${acceptedText}. Avalie sua recuperação.`;
-    } else {
-      $('#feedback').textContent = `Esse lance é legal, mas não é o lance cadastrado no seu repertório. Tente novamente.`;
-      $('#feedback').style.color = 'var(--red)';
-    }
+    submitMove(move);
   } catch {
     $('#feedback').textContent = 'Lance ilegal ou formato SAN inválido nesta posição. Tente novamente.';
     $('#feedback').style.color = 'var(--red)';
   }
+}
+function submitMove(move) {
+  const card = state.current; if (!card || state.revealed || !move) return;
+  const uci = move.from + move.to + (move.promotion ?? '');
+  const accepted = card.acceptedMoves ?? [{ san: card.expectedSan, uci: card.expectedUci }];
+  if (!accepted.some(answer => answer.uci === uci)) {
+    state.selectedSquare=null;state.legalTargets=[];
+    renderStudy();
+    $('#feedback').textContent='Esse lance é legal, mas não faz parte do repertório nesta posição. Tente novamente.';
+    $('#feedback').style.color='var(--red)';
+    return;
+  }
+  const acceptedText = accepted.map(answer => answer.san).join(' / ');
+  const playedGame = new Chess(card.fen);
+  playedGame.move({ from: move.from, to: move.to, promotion: move.promotion });
+  state.lastPlayedMoves = [move.san];
+  state.lastMoveSquares = [move.from,move.to];
+  let replyMessage = 'Não há resposta adversária cadastrada após este lance.';
+  const continuation=(card.continuations ?? []).find(item=>item.afterUci===uci);
+  if (continuation) {
+    const reply=continuation.replyUci;
+    const replyMove=playedGame.move({from:reply.slice(0,2),to:reply.slice(2,4),...(reply.length>4?{promotion:reply[4]}:{})});
+    if(replyMove){state.lastPlayedMoves.push(replyMove.san);state.lastMoveSquares=[replyMove.from,replyMove.to];replyMessage='Resposta do adversário reproduzida automaticamente: '+replyMove.san+'.';}
+  }
+  state.boardFen=playedGame.fen();
+  state.selectedSquare=null;state.legalTargets=[];
+  state.revealed=true;renderStudy();
+  $('#feedback').textContent='Correto! '+replyMessage+' Respostas aceitas: '+acceptedText+'. Avalie sua recuperação.';
 }
 async function rateCard(value) {
   const card = state.current; if (!card) return;
