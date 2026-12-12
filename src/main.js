@@ -1,7 +1,7 @@
 import './styles.css';
 import { Chess } from 'chess.js';
 import { addReview, exportData, getAllPositions, importData, putPosition } from './storage.js';
-import { newScheduleCard, reviewCard, ReviewRating, isDue } from './scheduler.js';
+import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } from './scheduler.js';
 import { normalizeFen, parsePgnCollection } from './pgn.js';
 
 const $ = selector => document.querySelector(selector);
@@ -19,7 +19,7 @@ function refreshCounts() {
   $('#daily-progress').style.width = state.positions.length ? `${Math.min(100, done / state.positions.length * 100)}%` : '0%';
 }
 function chooseCard() {
-  state.current = state.positions.filter(p => isDue(p.schedule)).sort((a,b) => new Date(a.schedule?.due ?? 0) - new Date(b.schedule?.due ?? 0))[0] ?? null;
+  state.current = state.positions.filter(p => isDue(p.schedule)).sort((a,b) => new Date(a.schedule?.dueAt ?? 0) - new Date(b.schedule?.dueAt ?? 0))[0] ?? null;
   state.revealed = false;
 }
 function boardMarkup(fen) {
@@ -70,7 +70,7 @@ async function rateCard(value) {
   const card = state.current; if (!card) return;
   const mapping = {1:ReviewRating.AGAIN,2:ReviewRating.HARD,3:ReviewRating.GOOD,4:ReviewRating.EASY};
   const now = new Date();
-  const result = reviewCard(card.schedule ?? newScheduleCard(now), mapping[value], now);
+  const result = await reviewCard(card.schedule ?? await newScheduleCard(now), mapping[value], now);
   card.schedule = result.card; card.reps += 1;
   if (value === 1) card.lapses += 1;
   await putPosition(card);
@@ -82,7 +82,7 @@ async function importPgnFile(file) {
   const parsed = parsePgnCollection(source);
   if (!parsed.positions.length) throw new Error(parsed.errors[0]?.message ?? 'Nenhuma posição válida encontrada.');
   for (const position of parsed.positions) {
-    position.schedule = newScheduleCard();
+    position.schedule = await newScheduleCard();
     await putPosition(position);
   }
   await loadPositions();
@@ -107,7 +107,7 @@ function render() {
   const config={study:['TREINO DIÁRIO','Hora de jogar.','Recupere as posições do seu repertório.',renderStudy],repertoire:['SEU BANCO DE POSIÇÕES','Seu repertório.','As posições importadas e suas respostas esperadas.',renderRepertoire],stats:['ACOMPANHAMENTO','Consistência vence.','Acompanhe suas revisões e cuide dos seus dados.',renderStats]}[state.view];
   $('#section-kicker').textContent=config[0];$('#page-title').textContent=config[1];$('#page-subtitle').textContent=config[2];config[3]();
 }
-async function loadPositions(){state.positions=await getAllPositions();refreshCounts();}
+async function loadPositions(){state.positions=(await getAllPositions()).map(p=>({...p,schedule:hydrateSchedule(p.schedule)}));refreshCounts();}
 document.querySelectorAll('.nav-item').forEach(btn=>btn.addEventListener('click',()=>{state.view=btn.dataset.view;render();}));
 $('#import-trigger').addEventListener('click',()=>$('#pgn-file').click());
 $('#pgn-file').addEventListener('change',async e=>{try{if(e.target.files[0])await importPgnFile(e.target.files[0]);}catch(err){toast(`Erro no PGN: ${err.message}`);}finally{e.target.value='';}});
