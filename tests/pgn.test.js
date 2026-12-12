@@ -22,18 +22,26 @@ describe('PGN import with variations', () => {
 
   it('keeps multiple legal answers when separate games transpose to the same position', () => {
     const pgn = [
-      '[Event "A"]\n[Result "*"]\n\n1. Nf3 d5 2. g3 *',
-      '[Event "B"]\n[Result "*"]\n\n1. g3 d5 2. Nf3 *'
+      '[Event "A"]\n[Result "*"]\n\n1. Nf3 d5 2. g3 Nf6 3. Bg2 *',
+      '[Event "B"]\n[Result "*"]\n\n1. g3 Nf6 2. Nf3 d5 3. d4 *'
     ].join('\n\n');
     const result = parsePgnCollection(pgn);
-    const start = result.positions.find(position => position.ply === 1 && position.color === 'w');
-    expect(start.acceptedMoves.map(answer => answer.san)).toEqual(expect.arrayContaining(['Nf3', 'g3']));
+    const transposed = result.positions.find(position => position.acceptedMoves.some(answer => answer.san === 'Bg2' || answer.san === 'd4'));
+    expect(transposed.acceptedMoves.map(answer => answer.san)).toEqual(expect.arrayContaining(['Bg2', 'd4']));
+    expect(transposed.sourceGames).toHaveLength(2);
   });
 
   it('rejects illegal moves inside a variation instead of silently skipping them', () => {
     const result = parsePgnCollection('[Event "Bad RAV"]\n\n1. e4 (1. e5) e5 *');
     expect(result.positions).toHaveLength(0);
     expect(result.errors.length).toBeGreaterThan(0);
+  });
+
+  it('retains comments and NAG annotations on imported positions', () => {
+    const result = parsePgnCollection('[Event "Notes"]\\n[Result "*"]\\n\\n1. e4! {Central control} e5 *');
+    const first = result.positions.find(position => position.expectedSan === 'e4');
+    expect(first.comments).toContain('Central control');
+    expect(first.annotations).toContain('!');
   });
 
   it('normalizes FEN to its four position-defining fields', () => {
