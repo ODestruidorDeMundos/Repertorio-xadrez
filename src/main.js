@@ -2,7 +2,7 @@ import './styles.css';
 import { Chess } from 'chess.js';
 import { addReview, exportData, getAllPositions, importData, putPosition } from './storage.js';
 import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } from './scheduler.js';
-import { normalizeFen, parsePgnCollection } from './pgn.js';
+import { normalizeFen, parsePgnCollection, mergePosition } from './pgn.js';
 
 const $ = selector => document.querySelector(selector);
 const state = { view: 'study', positions: [], current: null, revealed: false, game: new Chess(), stats: [] };
@@ -56,10 +56,14 @@ function checkMove() {
     const chess = new Chess(card.fen);
     const move = chess.move(answer, { strict: true });
     if (!move) throw new Error('Lance não reconhecido.');
-    const correct = move.san === card.expectedSan;
+    const uci = move.from + move.to + (move.promotion ?? '');
+    const accepted = card.acceptedMoves ?? [{ san: card.expectedSan, uci: card.expectedUci }];
+    const correct = accepted.some(answer => answer.uci === uci);
     if (correct) {
-      $('#feedback').textContent = 'Lance correto. Agora avalie como foi recuperar esta posição.';
+      const accepted = card.acceptedMoves ?? [{ san: card.expectedSan, uci: card.expectedUci }];
+      const acceptedText = accepted.map(answer => answer.san).join(' / ');
       state.revealed = true; renderStudy();
+      $('#feedback').textContent = `Correto! Respostas aceitas nesta posição: ${acceptedText}. Avalie sua recuperação.`;
     } else {
       $('#feedback').textContent = `Esse lance é legal, mas não é o lance cadastrado no seu repertório. Tente novamente.`;
       $('#feedback').style.color = 'var(--red)';
@@ -84,17 +88,34 @@ async function importPgnFile(file) {
   const source = await file.text();
   const parsed = parsePgnCollection(source);
   if (!parsed.positions.length) throw new Error(parsed.errors[0]?.message ?? 'Nenhuma posição válida encontrada.');
-  for (const position of parsed.positions) {
-    position.schedule = await newScheduleCard();
-    await putPosition(position);
+  const existingPositions = await getAllPositions();
+  const existingByKey = new Map(existingPositions.map(position => [position.positionKey ?? normalizeFen(position.fen), position]));
+  let newCards = 0;
+  let addedAnswers = 0;
+  for (const imported of parsed.positions) {
+    const key = imported.positionKey ?? normalizeFen(imported.fen);
+    const existing = existingByKey.get(key);
+    if (existing) {
+      const before = (existing.acceptedMoves ?? [{ uci: existing.expectedUci }]).length;
+      const merged = mergePosition(existing, imported);
+      addedAnswers += Math.max(0, merged.acceptedMoves.length - before);
+      await putPosition(merged);
+      existingByKey.set(key, merged);
+    } else {
+      imported.schedule = await newScheduleCard();
+      await putPosition(imported);
+      existingByKey.set(key, imported);
+      newCards += 1;
+    }
   }
   await loadPositions();
   const failures = parsed.errors.length ? ` ${parsed.errors.length} partida(s) não foram importadas.` : '';
-  toast(`${parsed.positions.length} posições importadas.${failures}`);
+  const variants = parsed.positions.reduce((sum, position) => sum + (position.lines?.filter(line => line.path !== 'mainline').length ?? 0), 0);
+  toast(`${newCards} novas posições, ${addedAnswers} respostas adicionais e ${variants} linhas alternativas.${failures}`);
   renderStudy();
 }
 function renderRepertoire() {
-  $('#view-root').innerHTML = state.positions.length ? `<div class="stat-grid"><div class="stat-card"><span>POSIÇÕES</span><strong>${state.positions.length}</strong></div><div class="stat-card"><span>ABERTURAS</span><strong>${new Set(state.positions.map(p=>p.opening)).size}</strong></div><div class="stat-card"><span>LAPSOS</span><strong>${state.positions.reduce((n,p)=>n+p.lapses,0)}</strong></div></div><div style="height:16px"></div><div class="list">${state.positions.slice(0,100).map(p=>`<div class="list-row"><span>${p.opening} · ply ${p.ply}</span><small>${p.expectedSan} · ${p.color==='w'?'Brancas':'Pretas'}</small></div>`).join('')}</div>` : `<div class="empty-state"><div class="empty-icon">♜</div><h2>Nenhuma posição cadastrada</h2><p>Importe um PGN para começar a montar seu repertório.</p><button class="button" id="empty-import">Importar PGN</button></div>`;
+  $('#view-root').innerHTML = state.positions.length ? `<div class="stat-grid"><div class="stat-card"><span>POSIÇÕES</span><strong>${state.positions.length}</strong></div><div class="stat-card"><span>ABERTURAS</span><strong>${new Set(state.positions.map(p=>p.opening)).size}</strong></div><div class="stat-card"><span>LAPSOS</span><strong>${state.positions.reduce((n,p)=>n+p.lapses,0)}</strong></div></div><div style="height:16px"></div><div class="list">${state.positions.slice(0,100).map(p=>`<div class="list-row"><span>${p.opening} · ply ${p.ply}</span><small>${(p.acceptedMoves?.length ?? 1)} resposta(s) · ${(p.acceptedMoves ?? [{san:p.expectedSan}]).map(a=>a.san).join(' / ')} · ${p.color==='w'?'Brancas':'Pretas'}</small></div>`).join('')}</div>` : `<div class="empty-state"><div class="empty-icon">♜</div><h2>Nenhuma posição cadastrada</h2><p>Importe um PGN para começar a montar seu repertório.</p><button class="button" id="empty-import">Importar PGN</button></div>`;
   $('#empty-import')?.addEventListener('click',()=>$('#pgn-file').click());
 }
 function renderStats() {
