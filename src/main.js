@@ -1,11 +1,11 @@
 import './styles.css';
 import { Chess } from 'chess.js';
-import { addReview, exportData, getAllPositions, importData, putPosition } from './storage.js';
+import { addReview, exportData, getAllPositions, getAllRepertoires, importData, putPosition, putRepertoire, getSetting, setSetting, LEGACY_REPERTOIRE_ID } from './storage.js';
 import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } from './scheduler.js';
 import { normalizeFen, parsePgnCollection, mergePosition } from './pgn.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], current: null, revealed: false, game: new Chess(), stats: [] };
+const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, game: new Chess(), stats: [] };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 
 function toast(message) {
@@ -88,12 +88,13 @@ async function importPgnFile(file) {
   const source = await file.text();
   const parsed = parsePgnCollection(source);
   if (!parsed.positions.length) throw new Error(parsed.errors[0]?.message ?? 'Nenhuma posição válida encontrada.');
-  const existingPositions = await getAllPositions();
+  const existingPositions = (await getAllPositions()).filter(position => position.repertoireId === state.activeRepertoireId);
   const existingByKey = new Map(existingPositions.map(position => [position.positionKey ?? normalizeFen(position.fen), position]));
   let newCards = 0;
   let addedAnswers = 0;
   for (const imported of parsed.positions) {
     const key = imported.positionKey ?? normalizeFen(imported.fen);
+    imported.repertoireId = state.activeRepertoireId;
     const existing = existingByKey.get(key);
     if (existing) {
       const before = (existing.acceptedMoves ?? [{ uci: existing.expectedUci }]).length;
@@ -115,8 +116,21 @@ async function importPgnFile(file) {
   renderStudy();
 }
 function renderRepertoire() {
-  $('#view-root').innerHTML = state.positions.length ? `<div class="stat-grid"><div class="stat-card"><span>POSIÇÕES</span><strong>${state.positions.length}</strong></div><div class="stat-card"><span>ABERTURAS</span><strong>${new Set(state.positions.map(p=>p.opening)).size}</strong></div><div class="stat-card"><span>LAPSOS</span><strong>${state.positions.reduce((n,p)=>n+p.lapses,0)}</strong></div></div><div style="height:16px"></div><div class="list">${state.positions.slice(0,100).map(p=>`<div class="list-row"><span>${p.opening} · ply ${p.ply}</span><small>${(p.acceptedMoves?.length ?? 1)} resposta(s) · ${(p.acceptedMoves ?? [{san:p.expectedSan}]).map(a=>a.san).join(' / ')} · ${p.color==='w'?'Brancas':'Pretas'}</small></div>`).join('')}</div>` : `<div class="empty-state"><div class="empty-icon">♜</div><h2>Nenhuma posição cadastrada</h2><p>Importe um PGN para começar a montar seu repertório.</p><button class="button" id="empty-import">Importar PGN</button></div>`;
+  const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
+  const repertoireControls = `<div class="card" style="margin-bottom:16px"><div class="eyebrow">REPERTÓRIOS</div><div style="display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:10px"><select id="repertoire-select" class="repertoire-select">${state.repertoires.filter(item=>!item.archived).map(item=>`<option value="${item.id}" ${item.id===state.activeRepertoireId?'selected':''}>${item.name} · ${item.color==='w'?'Brancas':item.color==='b'?'Pretas':'Ambas'}</option>`).join('')}</select><button class="button button-quiet" id="create-repertoire">＋ Novo repertório</button><button class="button button-quiet" id="rename-repertoire">Renomear</button><button class="button button-quiet" id="archive-repertoire">Arquivar</button></div><p class="hint" style="margin-bottom:0">${active?.opening ?? ''} · Cada repertório mantém seus próprios cartões e histórico FSRS.</p></div>`;
+  $('#view-root').innerHTML = repertoireControls + (state.positions.length ? `<div class="stat-grid"><div class="stat-card"><span>POSIÇÕES</span><strong>${state.positions.length}</strong></div><div class="stat-card"><span>ABERTURAS</span><strong>${new Set(state.positions.map(p=>p.opening)).size}</strong></div><div class="stat-card"><span>LAPSOS</span><strong>${state.positions.reduce((n,p)=>n+p.lapses,0)}</strong></div></div><div style="height:16px"></div><div class="list">${state.positions.slice(0,100).map(p=>`<div class="list-row"><span>${p.opening} · ply ${p.ply}</span><small>${(p.acceptedMoves?.length ?? 1)} resposta(s) · ${(p.acceptedMoves ?? [{san:p.expectedSan}]).map(a=>a.san).join(' / ')} · ${p.color==='w'?'Brancas':'Pretas'}</small></div>`).join('')}</div>` : `<div class="empty-state"><div class="empty-icon">♜</div><h2>Nenhuma posição cadastrada</h2><p>Importe um PGN para começar a montar seu repertório.</p><button class="button" id="empty-import">Importar PGN</button></div>`;
   $('#empty-import')?.addEventListener('click',()=>$('#pgn-file').click());
+  $('#repertoire-select')?.addEventListener('change', async e => { state.activeRepertoireId=e.target.value; await setSetting('activeRepertoireId', state.activeRepertoireId); await loadPositions(); render(); });
+  $('#create-repertoire')?.addEventListener('click', async () => {
+    const name = prompt('Nome do repertório (ex.: Defesa Siciliana)'); if (!name?.trim()) return;
+    const opening = prompt('Abertura ou descrição (opcional)', name.trim()) ?? name.trim();
+    const color = prompt('Cor para estudar: w = Brancas, b = Pretas, both = Ambas', 'w');
+    if (!['w','b','both'].includes(color)) { toast('Cor inválida. Use w, b ou both.'); return; }
+    const repertoire = { id: globalThis.crypto?.randomUUID?.() ?? `rep-${Date.now()}`, name:name.trim(), opening:opening.trim(), color, archived:false, createdAt:new Date().toISOString() };
+    await putRepertoire(repertoire); state.activeRepertoireId=repertoire.id; await setSetting('activeRepertoireId', repertoire.id); await loadPositions(); render();
+  });
+  $('#rename-repertoire')?.addEventListener('click', async () => { const active=state.repertoires.find(item=>item.id===state.activeRepertoireId); if(!active)return; const name=prompt('Novo nome do repertório',active.name); if(name?.trim()){await putRepertoire({...active,name:name.trim()});await loadPositions();render();} });
+  $('#archive-repertoire')?.addEventListener('click', async () => { const active=state.repertoires.find(item=>item.id===state.activeRepertoireId); if(!active || active.legacy){toast('O repertório com dados anteriores não pode ser arquivado.');return;} if(!confirm('Arquivar este repertório? Os cartões e o histórico serão preservados.'))return; await putRepertoire({...active,archived:true}); state.activeRepertoireId=LEGACY_REPERTOIRE_ID; await setSetting('activeRepertoireId',state.activeRepertoireId); await loadPositions(); render(); });
 }
 function renderStats() {
   const total = state.positions.length, reviews = state.positions.reduce((n,p)=>n+p.reps,0), lapses = state.positions.reduce((n,p)=>n+p.lapses,0);
@@ -131,7 +145,16 @@ function render() {
   const config={study:['TREINO DIÁRIO','Hora de jogar.','Recupere as posições do seu repertório.',renderStudy],repertoire:['SEU BANCO DE POSIÇÕES','Seu repertório.','As posições importadas e suas respostas esperadas.',renderRepertoire],stats:['ACOMPANHAMENTO','Consistência vence.','Acompanhe suas revisões e cuide dos seus dados.',renderStats]}[state.view];
   $('#section-kicker').textContent=config[0];$('#page-title').textContent=config[1];$('#page-subtitle').textContent=config[2];config[3]();
 }
-async function loadPositions(){state.positions=(await getAllPositions()).map(p=>({...p,schedule:hydrateSchedule(p.schedule)}));refreshCounts();}
+async function loadPositions(){
+  state.repertoires=await getAllRepertoires();
+  if(!state.repertoires.length){const legacy={id:LEGACY_REPERTOIRE_ID,name:'Meu repertório anterior',opening:'Importações anteriores',color:'both',archived:false,legacy:true,createdAt:new Date().toISOString()};await putRepertoire(legacy);state.repertoires=[legacy];}
+  const saved=await getSetting('activeRepertoireId');
+  if(saved && state.repertoires.some(item=>item.id===saved && !item.archived)) state.activeRepertoireId=saved;
+  if(!state.repertoires.some(item=>item.id===state.activeRepertoireId && !item.archived)) state.activeRepertoireId=state.repertoires.find(item=>!item.archived)?.id ?? LEGACY_REPERTOIRE_ID;
+  state.positions=(await getAllPositions()).filter(p=>(p.repertoireId??LEGACY_REPERTOIRE_ID)===state.activeRepertoireId).map(p=>({...p,schedule:hydrateSchedule(p.schedule)}));
+  if(state.current && !state.positions.some(p=>p.id===state.current.id)) state.current=null;
+  refreshCounts();
+}
 document.querySelectorAll('.nav-item').forEach(btn=>btn.addEventListener('click',()=>{state.view=btn.dataset.view;render();}));
 $('#import-trigger').addEventListener('click',()=>$('#pgn-file').click());
 $('#pgn-file').addEventListener('change',async e=>{try{if(e.target.files[0])await importPgnFile(e.target.files[0]);}catch(err){toast(`Erro no PGN: ${err.message}`);}finally{e.target.value='';}});
