@@ -31,6 +31,27 @@ describe('PGN import with variations', () => {
     expect(transposed.sourceGames).toHaveLength(2);
   });
 
+
+  it('records the opponent reply linked to the repertoire move that precedes it', () => {
+    const result = parsePgnCollection('[Event "Autoplay"]\\n[Result "*"]\\n\\n1. e4 e5 2. Nf3 Nc6 *');
+    expect(result.errors).toHaveLength(0);
+    const first = result.positions.find(position => position.expectedSan === 'e4');
+    expect(first.continuations).toEqual(expect.arrayContaining([
+      expect.objectContaining({ afterUci: 'e2e4', replySan: 'e5', replyUci: 'e7e5' })
+    ]));
+    expect(first.continuations[0].resultingFen).toContain(' b ');
+  });
+
+  it('keeps distinct opponent replies when the same repertoire move appears in multiple games', () => {
+    const pgn = [
+      '[Event "Reply A"]\\n[Result "*"]\\n\\n1. e4 e5 *',
+      '[Event "Reply B"]\\n[Result "*"]\\n\\n1. e4 c5 *'
+    ].join('\\n\\n');
+    const result = parsePgnCollection(pgn);
+    const first = result.positions.find(position => position.expectedSan === 'e4');
+    expect(first.continuations.map(item => item.replySan)).toEqual(expect.arrayContaining(['e5', 'c5']));
+  });
+
   it('rejects illegal moves inside a variation instead of silently skipping them', () => {
     const result = parsePgnCollection('[Event "Bad RAV"]\n\n1. e4 (1. e5) e5 *');
     expect(result.positions).toHaveLength(0);
