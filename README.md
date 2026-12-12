@@ -1,14 +1,42 @@
 # Repertório de Xadrez — V3
 
-Treinador local de repertório com repetição espaçada baseada na biblioteca **FSRS**. O projeto é gratuito e não exige conta nem backend.
+Treinador local e gratuito de repertório de xadrez, com repetição espaçada FSRS-7. Não exige conta nem servidor: repertórios, revisões e histórico ficam no IndexedDB do navegador.
 
-## Desenvolvimento
+## O que já está implementado
 
-Requer Node.js 24 ou superior (exigência do ts-fsrs v6).
+- Importação de PGNs com múltiplas partidas, variantes RAV recursivas, comentários e NAGs.
+- Validação de lances legais com `chess.js`.
+- Reconhecimento conservador de transposições por FEN e união de respostas alternativas.
+- Repertórios separados, com seleção de estudo por Brancas, Pretas ou Ambas.
+- Agendamento FSRS-7, avaliações Again / Hard / Good / Easy e histórico de revisões.
+- Tabuleiro interativo: selecionar peças por clique/toque, visualizar destinos legais, mover por clique/toque ou arrastar no computador e girar o tabuleiro.
+- Reprodução automática da primeira resposta adversária cadastrada após um lance correto.
+- Exportação e restauração de backup JSON.
+
+## Abrir e testar
+
+### Versão de demonstração no navegador
+
+A publicação de teste é feita pelo GitHub Actions / GitHub Pages a partir da branch `feat/v3-fsrs-trainer`. Depois que a primeira execução do workflow terminar com sucesso e o GitHub Pages estiver configurado para usar GitHub Actions, o endereço será:
+
+https://odestruidordemundos.github.io/Repertorio-xadrez/
+
+Os dados são armazenados localmente no navegador utilizado. Para não perder seu repertório, exporte backups JSON regularmente. Limpar os dados do site ou usar outro navegador/dispositivo não transfere os dados automaticamente.
+
+### Executar localmente
+
+Requer Node.js 24 ou superior.
 
 ```bash
 npm install
 npm run dev
+```
+
+Abra o endereço local informado pelo Vite no terminal (normalmente `http://localhost:5173`).
+
+### Testes automatizados
+
+```bash
 npm test
 npm run build
 ```
@@ -16,28 +44,22 @@ npm run build
 ## Arquitetura
 
 - **Interface:** Vite + JavaScript nativo.
-- **Regras de xadrez:** `chess.js`, usado para validar SAN e reproduzir lances legais.
-- **Agendamento:** `ts-fsrs`, implementação oficial em TypeScript do FSRS-7 via ts-fsrs v6.
-- **Persistência:** IndexedDB no navegador.
-- **Backup:** exportação e restauração em JSON.
+- **Regras de xadrez:** `chess.js`.
+- **Agendamento:** `ts-fsrs v6`, implementação do FSRS-7.
+- **Persistência:** IndexedDB.
+- **Backup:** JSON.
 
-## Escopo da fundação V3
+## Limitações e validação pendente
 
-- Importação multi-partida de PGN com validação de legalidade e variantes RAV recursivas.\n- Preservação de comentários e NAGs nos cartões.\n- Reconhecimento de transposições por FEN normalizado e união de respostas alternativas em um único cartão.\n- Reimportação sem reiniciar o histórico FSRS de cartões já existentes.
-- Criação de cartões por posição anterior ao lance esperado.
-- Avaliações Again / Hard / Good / Easy encaminhadas ao FSRS.
-- Banco local e backup JSON.
-- Estatísticas iniciais do repertório.
-
-## Limitações conhecidas — trabalho em andamento
-
-Esta primeira etapa importa a **linha principal** do PGN. Preservação integral de árvores RAV/variantes, comentários e NAGs, deduplicação de transposições com política de repertório, interface de tabuleiro interativa, análise Stockfish e suíte ampliada de regressão ainda são etapas planejadas. Não trate esta fundação como versão final para importar um repertório complexo sem conferir os dados.
-
-A resposta é comparada por UCI com todas as continuações importadas para aquela posição. A importação de cada partida é atômica: se uma variante contém lance ilegal, nenhuma posição daquela partida é adicionada. Ainda é necessário ampliar os testes com PGNs reais de diferentes exportadores e revisar casos especiais de FEN/Chess960.
+- O arrastar de peças está implementado para mouse/desktop; em telas touch, use selecionar a peça e tocar na casa de destino.
+- A promoção ainda usa uma caixa de diálogo simples do navegador.
+- Ainda precisamos validar visualmente o tabuleiro em navegadores e dispositivos reais e ampliar os testes com PGNs exportados por diferentes programas.
+- Stockfish/análise de engine e Chess960 não estão implementados.
+- A equivalência de transposição é conservadora: considera peças, lado a jogar, direitos de roque e en passant; não modela semântica de repetição ou regra dos 50 lances.
 
 ## Privacidade
 
-Os dados de treino permanecem no armazenamento local do navegador. Limpar os dados do site pode apagá-los; mantenha backups JSON fora do navegador.
+O aplicativo não envia seu repertório para um servidor. Os dados permanecem no armazenamento local do navegador. Exporte backups JSON antes de limpar os dados do site ou trocar de dispositivo.
 
 ## Licença
 
