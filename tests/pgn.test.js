@@ -1,20 +1,52 @@
 import { describe, expect, it } from 'vitest';
-import { normalizeFen, parsePgnCollection } from '../src/pgn.js';
+import { normalizeFen, parsePgnCollection, mergePosition } from '../src/pgn.js';
 
-describe('PGN import', () => {
-  it('validates a legal main line and creates one card per ply', () => {
+describe('PGN import with variations', () => {
+  it('validates a legal main line and creates one card per unique position', () => {
     const result = parsePgnCollection('[Event "Test"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 Nc6 *');
     expect(result.errors).toHaveLength(0);
     expect(result.positions).toHaveLength(4);
     expect(result.positions[0].expectedSan).toBe('e4');
     expect(result.positions[2].expectedSan).toBe('Nf3');
   });
-  it('rejects illegal SAN rather than silently adding positions', () => {
-    const result = parsePgnCollection('[Event "Bad"]\n\n1. e5 *');
-    expect(result.positions).toHaveLength(0);
-    expect(result.errors).toHaveLength(1);
+
+  it('imports RAV alternatives from the position before the replaced move', () => {
+    const pgn = '[Event "RAV"]\n[Result "*"]\n\n1. e4 (1. d4 d5) e5 2. Nf3 *';
+    const result = parsePgnCollection(pgn);
+    expect(result.errors).toHaveLength(0);
+    const start = result.positions.find(position => position.ply === 1);
+    expect(start.acceptedMoves.map(answer => answer.san)).toContain('e4');
+    expect(start.acceptedMoves.map(answer => answer.san)).toContain('d4');
+    expect(result.positions.some(position => position.expectedSan === 'd5')).toBe(true);
   });
+
+  it('keeps multiple legal answers when separate games transpose to the same position', () => {
+    const pgn = [
+      '[Event "A"]\n[Result "*"]\n\n1. Nf3 d5 2. g3 *',
+      '[Event "B"]\n[Result "*"]\n\n1. g3 d5 2. Nf3 *'
+    ].join('\n\n');
+    const result = parsePgnCollection(pgn);
+    const start = result.positions.find(position => position.ply === 1 && position.color === 'w');
+    expect(start.acceptedMoves.map(answer => answer.san)).toEqual(expect.arrayContaining(['Nf3', 'g3']));
+  });
+
+  it('rejects illegal moves inside a variation instead of silently skipping them', () => {
+    const result = parsePgnCollection('[Event "Bad RAV"]\n\n1. e4 (1. e5) e5 *');
+    expect(result.positions).toHaveLength(0);
+    expect(result.errors.length).toBeGreaterThan(0);
+  });
+
   it('normalizes FEN to its four position-defining fields', () => {
     expect(normalizeFen('8/8/8/8/8/8/8/K6k w - - 0 1')).toBe('8/8/8/8/8/8/8/K6k w - -');
+  });
+
+  it('merges answers without resetting an existing schedule or review count', () => {
+    const old = { id: 'old', expectedSan: 'Nf3', expectedUci: 'g1f3', reps: 4, schedule: { stability: 10 } };
+    const incoming = { acceptedMoves: [{ san: 'g3', uci: 'g2g3' }] };
+    const merged = mergePosition(old, incoming);
+    expect(merged.id).toBe('old');
+    expect(merged.reps).toBe(4);
+    expect(merged.schedule.stability).toBe(10);
+    expect(merged.acceptedMoves).toHaveLength(2);
   });
 });
