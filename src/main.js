@@ -28,6 +28,7 @@ function chooseCard() {
     state.revealed = false;
     state.boardFen = state.current?.fen ?? null;
     state.lastPlayedMoves = [];
+    state.lastMoveSquares = [];
   }
 }
 function boardMarkup(fen) {
@@ -40,7 +41,7 @@ function boardMarkup(fen) {
     for (const file of files) {
       const squareName = file + (8-rankIndex);
       const square = board[rankIndex][file.charCodeAt(0)-97];
-      const isLight = (rankIndex + (file.charCodeAt(0)-97)) % 2 === 0;
+      const isLight = (rankIndex + (file.charCodeAt(0)-97)) % 2 === 1;
       const symbol = square ? piece[square.type] : '';
       const glyph = square && square.color === 'w' ? symbol.replace('♟','♙').replace('♜','♖').replace('♞','♘').replace('♝','♗').replace('♛','♕').replace('♚','♔') : symbol;
       const selected = state.selectedSquare === squareName;
