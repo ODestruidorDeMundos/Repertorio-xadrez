@@ -78,8 +78,8 @@ function addPosition(index, fen, move, metadata, branchPath, notation) {
   return position;
 }
 
-function walkNotationList(chess, notationList, metadata, branchPath, index, plyState) {
-  let previousMove = null;
+function walkNotationList(chess, notationList, metadata, branchPath, index, plyState, initialPreviousMove = null) {
+  let previousMove = initialPreviousMove;
   for (const tuple of notationList ?? []) {
     const [moveNumber, whiteMove, blackMove] = tuple;
     for (const notation of [whiteMove, blackMove]) {
@@ -94,6 +94,7 @@ function walkNotationList(chess, notationList, metadata, branchPath, index, plyS
         ply: (moveNumber - 1) * 2 + (played.color === 'w' ? 1 : 2)
       }, branchPath, notation);
       const playedUci = played.from + played.to + (played.promotion ?? '');
+      const previousMoveBeforeCurrent = previousMove;
       if (previousMove) {
         const continuation = {
           afterUci: previousMove.uci,
@@ -113,7 +114,7 @@ function walkNotationList(chess, notationList, metadata, branchPath, index, plyS
       for (let variantIndex = 0; variantIndex < (notation.variants ?? []).length; variantIndex += 1) {
         const branch = new Chess(before);
         const nextPath = `${branchPath} / ${moveNumber}${played.color === 'w' ? '.' : '...'} ${played.san} → var ${variantIndex + 1}`;
-        walkNotationList(branch, notation.variants[variantIndex], metadata, nextPath, index, { value: plyState.value });
+        walkNotationList(branch, notation.variants[variantIndex], metadata, nextPath, index, { value: plyState.value }, previousMoveBeforeCurrent);
       }
     }
   }
