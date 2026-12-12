@@ -42,6 +42,14 @@ describe('PGN import with variations', () => {
     expect(first.continuations[0].resultingFen).toContain(' b ');
   });
 
+
+  it('includes alternative opponent replies from PGN variations', () => {
+    const result = parsePgnCollection('[Event "Reply variation"]\\n[Result "*"]\\n\\n1. e4 e5 (1... c5) *');
+    expect(result.errors).toHaveLength(0);
+    const first = result.positions.find(position => position.expectedSan === 'e4');
+    expect(first.continuations.map(item => item.replySan)).toEqual(expect.arrayContaining(['e5', 'c5']));
+  });
+
   it('keeps distinct opponent replies when the same repertoire move appears in multiple games', () => {
     const pgn = [
       '[Event "Reply A"]\\n[Result "*"]\\n\\n1. e4 e5 *',
