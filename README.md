@@ -23,7 +23,7 @@ npm run build
 
 ## Escopo da fundação V3
 
-- Importação de PGN com validação de legalidade da linha principal.
+- Importação multi-partida de PGN com validação de legalidade e variantes RAV recursivas.\n- Preservação de comentários e NAGs nos cartões.\n- Reconhecimento de transposições por FEN normalizado e união de respostas alternativas em um único cartão.\n- Reimportação sem reiniciar o histórico FSRS de cartões já existentes.
 - Criação de cartões por posição anterior ao lance esperado.
 - Avaliações Again / Hard / Good / Easy encaminhadas ao FSRS.
 - Banco local e backup JSON.
@@ -33,7 +33,7 @@ npm run build
 
 Esta primeira etapa importa a **linha principal** do PGN. Preservação integral de árvores RAV/variantes, comentários e NAGs, deduplicação de transposições com política de repertório, interface de tabuleiro interativa, análise Stockfish e suíte ampliada de regressão ainda são etapas planejadas. Não trate esta fundação como versão final para importar um repertório complexo sem conferir os dados.
 
-A comparação de lances é estrita: um lance legal diferente do lance cadastrado não é aceito como resposta correta. O modelo de múltiplas respostas por posição será desenvolvido junto com o suporte a variantes.
+A resposta é comparada por UCI com todas as continuações importadas para aquela posição. A importação de cada partida é atômica: se uma variante contém lance ilegal, nenhuma posição daquela partida é adicionada. Ainda é necessário ampliar os testes com PGNs reais de diferentes exportadores e revisar casos especiais de FEN/Chess960.
 
 ## Privacidade
 
