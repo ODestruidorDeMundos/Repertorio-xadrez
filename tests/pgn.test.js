@@ -38,8 +38,14 @@ describe('PGN import with variations', () => {
   });
 
   it('retains comments and NAG annotations on imported positions', () => {
-    const result = parsePgnCollection('[Event "Notes"]\\n[Result "*"]\\n\\n1. e4! {Central control} e5 *');
+    const pgn = `[Event "Notes"]
+[Result "*"]
+
+1. e4! {Central control} e5 *`;
+    const result = parsePgnCollection(pgn);
+    expect(result.errors).toHaveLength(0);
     const first = result.positions.find(position => position.expectedSan === 'e4');
+    expect(first).toBeTruthy();
     expect(first.comments).toContain('Central control');
     expect(first.annotations).toContain('!');
   });
