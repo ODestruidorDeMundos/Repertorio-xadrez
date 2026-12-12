@@ -1,52 +1,157 @@
+import parse from '@echecs/pgn';
 import { Chess } from 'chess.js';
+
+const PIECE = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k' };
+const SAN_PIECE = { pawn: '', knight: 'N', bishop: 'B', rook: 'R', queen: 'Q', king: 'K' };
 
 function makeId() {
   return globalThis.crypto?.randomUUID?.() ?? `pos-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 }
 
+/** Ignore move counters: they do not change the legal position. */
+export function normalizeFen(fen) {
+  const parts = fen.trim().split(/\s+/);
+  if (parts.length < 4) throw new Error('FEN incompleta.');
+  return parts.slice(0, 4).join(' ');
+}
+
+function fromMatches(moveFrom, disambiguation) {
+  if (!disambiguation) return true;
+  if (disambiguation.length === 2) return moveFrom === disambiguation;
+  if (disambiguation.length === 1) return moveFrom[0] === disambiguation || moveFrom[1] === disambiguation;
+  return false;
+}
+
+/** Resolve a parsed SAN descriptor against the legal move list for this exact position. */
+function resolveLegalMove(chess, notation) {
+  const candidates = chess.moves({ verbose: true }).filter(move => {
+    if (notation.castling) {
+      return notation.long ? move.san === 'O-O-O' : move.san === 'O-O';
+    }
+    if (move.to !== notation.to || move.piece !== PIECE[notation.piece]) return false;
+    if (!fromMatches(move.from, notation.from)) return false;
+    const capture = move.isCapture() || move.isEnPassant();
+    if (Boolean(notation.capture) !== capture) return false;
+    if ((move.promotion ?? undefined) !== (notation.promotion ? PIECE[notation.promotion] : undefined)) return false;
+    return true;
+  });
+  if (candidates.length !== 1) {
+    throw new Error(candidates.length ? 'Notação ambígua na posição.' : `Lance ilegal ou incompatível com a posição: ${notation.piece} ${notation.to ?? 'roque'}.`);
+  }
+  return candidates[0];
+}
+
+function addPosition(index, fen, move, metadata, branchPath) {
+  const key = normalizeFen(fen);
+  let position = index.get(key);
+  if (!position) {
+    position = {
+      id: makeId(), positionKey: key, fen,
+      expectedSan: move.san,
+      expectedUci: move.from + move.to + (move.promotion ?? ''),
+      acceptedMoves: [],
+      ply: metadata.ply, color: move.color,
+      opening: metadata.opening,
+      sourceGames: [], lines: [],
+      schedule: null, lapses: 0, reps: 0,
+      createdAt: new Date().toISOString()
+    };
+    index.set(key, position);
+  }
+  const uci = move.from + move.to + (move.promotion ?? '');
+  if (!position.acceptedMoves.some(answer => answer.uci === uci)) {
+    position.acceptedMoves.push({ san: move.san, uci });
+  }
+  if (!position.sourceGames.includes(metadata.gameIndex + 1)) position.sourceGames.push(metadata.gameIndex + 1);
+  const line = { game: metadata.gameIndex + 1, path: branchPath };
+  if (!position.lines.some(item => item.game === line.game && item.path === line.path)) position.lines.push(line);
+  // Compatibility with earlier V3 cards: first accepted move remains the display default.
+  position.expectedSan = position.acceptedMoves[0].san;
+  position.expectedUci = position.acceptedMoves[0].uci;
+}
+
+function walkNotationList(chess, notationList, metadata, branchPath, index, plyState) {
+  for (const tuple of notationList ?? []) {
+    const [moveNumber, whiteMove, blackMove] = tuple;
+    for (const notation of [whiteMove, blackMove]) {
+      if (!notation) continue;
+      const before = chess.fen();
+      const legal = resolveLegalMove(chess, notation);
+      const played = chess.move({ from: legal.from, to: legal.to, promotion: legal.promotion });
+      if (!played) throw new Error(`Falha ao aplicar ${legal.san}.`);
+      plyState.value += 1;
+      addPosition(index, before, played, {
+        ...metadata,
+        ply: (moveNumber - 1) * 2 + (played.color === 'w' ? 1 : 2)
+      }, branchPath);
+
+      // A RAV is an alternative to this move, so it starts from the pre-move FEN.
+      for (let variantIndex = 0; variantIndex < (notation.variants ?? []).length; variantIndex += 1) {
+        const branch = new Chess(before);
+        const nextPath = `${branchPath} / ${moveNumber}${played.color === 'w' ? '.' : '...'} ${played.san} → var ${variantIndex + 1}`;
+        walkNotationList(branch, notation.variants[variantIndex], metadata, nextPath, index, { value: plyState.value });
+      }
+    }
+  }
+}
+
 /**
- * Imports one PGN game at a time and validates its main line with chess.js.
- * Chess.js is the legality authority: invalid SAN never becomes a study card.
- * Variant-tree preservation is intentionally a separate parser milestone.
+ * Parse multi-game PGN including recursive RAVs, comments and NAGs.
+ * Every move is replayed against chess.js legal moves before a card is emitted.
+ * Transpositions are merged by canonical FEN while preserving all accepted UCI moves.
  */
 export function parsePgnCollection(source) {
   if (typeof source !== 'string' || !source.trim()) throw new Error('O arquivo PGN está vazio.');
-  const chunks = source.trim().split(/(?=\s*\[Event\s)/).map(part => part.trim()).filter(Boolean);
-  const games = [];
   const errors = [];
+  const warnings = [];
+  const games = parse(source, {
+    onError(error) { errors.push({ game: null, message: error.message, line: error.line, column: error.column }); },
+    onWarning(warning) { warnings.push({ message: warning.message, line: warning.line, column: warning.column }); }
+  });
+  if (!games.length) return { games: [], errors: errors.length ? errors : [{ game: null, message: 'Nenhuma partida PGN reconhecida.' }], warnings, positions: [] };
 
-  chunks.forEach((pgn, gameIndex) => {
+  const index = new Map();
+  const validGames = [];
+  games.forEach((game, gameIndex) => {
     try {
-      const chess = new Chess();
-      chess.loadPgn(pgn, { strict: true });
-      const headers = chess.getHeaders();
-      const history = chess.history({ verbose: true });
-      if (!history.length) throw new Error('Nenhum lance válido foi encontrado.');
-      const replay = new Chess();
-      const positions = [];
-      history.forEach((move, ply) => {
-        const before = replay.fen();
-        const played = replay.move({ from: move.from, to: move.to, promotion: move.promotion });
-        if (!played) throw new Error(`Lance ilegal no ply ${ply + 1}.`);
-        positions.push({
-          id: makeId(), fen: before, expectedSan: played.san,
-          expectedUci: played.from + played.to + (played.promotion ?? ''),
-          ply: ply + 1, color: played.color, opening: headers.Opening ?? headers.ECO ?? 'Sem classificação',
-          variation: 'mainline', sourceGame: gameIndex + 1,
-          schedule: null, lapses: 0, reps: 0, createdAt: new Date().toISOString()
-        });
+      const headers = game.meta ?? {};
+      const initialFen = headers.FEN && headers.SetUp === '1' ? headers.FEN : undefined;
+      const chess = initialFen ? new Chess(initialFen) : new Chess();
+      const beforeCount = index.size;
+      walkNotationList(chess, game.moves, {
+        gameIndex,
+        opening: headers.Opening ?? headers.ECO ?? 'Sem classificação'
+      }, 'mainline', index, { value: 0 });
+      if (index.size === beforeCount && !game.moves?.length) {
+        throw new Error('A partida não contém lances.');
+      }
+      validGames.push({
+        headers,
+        result: game.result,
+        moveCount: game.moves.reduce((sum, tuple) => sum + Number(Boolean(tuple[1])) + Number(Boolean(tuple[2])), 0)
       });
-      games.push({ headers, positions, result: headers.Result ?? '*', moveCount: history.length });
     } catch (error) {
       errors.push({ game: gameIndex + 1, message: error.message });
     }
   });
-  return { games, errors, positions: games.flatMap(game => game.positions) };
+
+  const positions = [...index.values()];
+  return { games: validGames, errors, warnings, positions };
 }
 
-export function normalizeFen(fen) {
-  const parts = fen.trim().split(/\s+/);
-  if (parts.length < 4) throw new Error('FEN incompleta.');
-  // Keep side-to-move, castling rights and en-passant: all affect legal moves.
-  return parts.slice(0, 4).join(' ');
+/** Merge imported answers into existing cards without resetting FSRS history. */
+export function mergePosition(existing, incoming) {
+  if (!existing) return incoming;
+  const acceptedMoves = [...(existing.acceptedMoves ?? [{ san: existing.expectedSan, uci: existing.expectedUci }])];
+  for (const answer of incoming.acceptedMoves ?? []) {
+    if (!acceptedMoves.some(item => item.uci === answer.uci)) acceptedMoves.push(answer);
+  }
+  return {
+    ...existing,
+    acceptedMoves,
+    expectedSan: acceptedMoves[0].san,
+    expectedUci: acceptedMoves[0].uci,
+    sourceGames: [...new Set([...(existing.sourceGames ?? []), ...(incoming.sourceGames ?? [])])],
+    lines: [...(existing.lines ?? []), ...(incoming.lines ?? []).filter(line => !(existing.lines ?? []).some(old => old.game === line.game && old.path === line.path))]
+  };
 }
