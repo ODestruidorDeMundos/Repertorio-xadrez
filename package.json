@@ -1,0 +1,22 @@
+{
+  "name": "repertorio-xadrez",
+  "version": "3.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Treinador local de repertório de xadrez com repetição espaçada FSRS.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "test:watch": "vitest"
+  },
+  "dependencies": {
+    "chess.js": "^1.4.0",
+    "ts-fsrs": "^5.2.0"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0",
+    "vitest": "^2.1.0"
+  }
+}
