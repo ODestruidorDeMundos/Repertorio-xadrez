@@ -12,7 +12,7 @@
     "test:watch": "vitest"
   },
   "dependencies": {
-    "@echecs/pgn": "^1.0.0",
+    "@echecs/pgn": "^5.0.0",
     "chess.js": "^1.4.0",
     "ts-fsrs": "^6.0.1"
   },
