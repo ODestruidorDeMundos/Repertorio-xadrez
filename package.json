@@ -3,7 +3,7 @@
   "version": "3.0.0",
   "private": true,
   "type": "module",
-  "description": "Treinador local de repertório de xadrez com repetição espaçada FSRS.",
+  "description": "Treinador de repertório de xadrez com repetição espaçada FSRS.",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
@@ -13,10 +13,13 @@
   },
   "dependencies": {
     "chess.js": "^1.4.0",
-    "ts-fsrs": "^5.2.0"
+    "ts-fsrs": "^6.0.1"
   },
   "devDependencies": {
     "vite": "^6.0.0",
     "vitest": "^2.1.0"
+  },
+  "engines": {
+    "node": ">=24.0.0"
   }
 }
