@@ -39,7 +39,7 @@ describe('PGN import with variations', () => {
     expect(first.continuations).toEqual(expect.arrayContaining([
       expect.objectContaining({ afterUci: 'e2e4', replySan: 'e5', replyUci: 'e7e5' })
     ]));
-    expect(first.continuations[0].resultingFen).toContain(' b ');
+    expect(first.continuations[0].resultingFen).toContain(' w ');
   });
 
 
