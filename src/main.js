@@ -19,8 +19,11 @@ function refreshCounts() {
   $('#daily-progress').style.width = state.positions.length ? `${Math.min(100, done / state.positions.length * 100)}%` : '0%';
 }
 function chooseCard() {
-  state.current = state.positions.filter(p => isDue(p.schedule)).sort((a,b) => new Date(a.schedule?.dueAt ?? 0) - new Date(b.schedule?.dueAt ?? 0))[0] ?? null;
-  state.revealed = false;
+  const queue = state.positions.filter(p => isDue(p.schedule)).sort((a,b) => new Date(a.schedule?.dueAt ?? 0) - new Date(b.schedule?.dueAt ?? 0));
+  if (!state.current || !queue.some(p => p.id === state.current.id)) {
+    state.current = queue[0] ?? null;
+    state.revealed = false;
+  }
 }
 function boardMarkup(fen) {
   const chess = new Chess(fen);
