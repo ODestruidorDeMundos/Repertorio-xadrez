@@ -41,7 +41,7 @@ function resolveLegalMove(chess, notation) {
   return candidates[0];
 }
 
-function addPosition(index, fen, move, metadata, branchPath) {
+function addPosition(index, fen, move, metadata, branchPath, notation) {
   const key = normalizeFen(fen);
   let position = index.get(key);
   if (!position) {
@@ -52,7 +52,7 @@ function addPosition(index, fen, move, metadata, branchPath) {
       acceptedMoves: [],
       ply: metadata.ply, color: move.color,
       opening: metadata.opening,
-      sourceGames: [], lines: [],
+      sourceGames: [], lines: [], comments: [], annotations: [],
       schedule: null, lapses: 0, reps: 0,
       createdAt: new Date().toISOString()
     };
@@ -63,6 +63,10 @@ function addPosition(index, fen, move, metadata, branchPath) {
     position.acceptedMoves.push({ san: move.san, uci });
   }
   if (!position.sourceGames.includes(metadata.gameIndex + 1)) position.sourceGames.push(metadata.gameIndex + 1);
+  if (notation?.comment && !position.comments.includes(notation.comment)) position.comments.push(notation.comment);
+  for (const annotation of notation?.annotations ?? []) {
+    if (!position.annotations.includes(annotation)) position.annotations.push(annotation);
+  }
   const line = { game: metadata.gameIndex + 1, path: branchPath };
   if (!position.lines.some(item => item.game === line.game && item.path === line.path)) position.lines.push(line);
   // Compatibility with earlier V3 cards: first accepted move remains the display default.
@@ -83,7 +87,7 @@ function walkNotationList(chess, notationList, metadata, branchPath, index, plyS
       addPosition(index, before, played, {
         ...metadata,
         ply: (moveNumber - 1) * 2 + (played.color === 'w' ? 1 : 2)
-      }, branchPath);
+      }, branchPath, notation);
 
       // A RAV is an alternative to this move, so it starts from the pre-move FEN.
       for (let variantIndex = 0; variantIndex < (notation.variants ?? []).length; variantIndex += 1) {
@@ -114,6 +118,7 @@ export function parsePgnCollection(source) {
   const validGames = [];
   games.forEach((game, gameIndex) => {
     try {
+      const gameIndexMap = new Map();
       const headers = game.meta ?? {};
       const initialFen = headers.FEN && headers.SetUp === '1' ? headers.FEN : undefined;
       const chess = initialFen ? new Chess(initialFen) : new Chess();
@@ -121,9 +126,20 @@ export function parsePgnCollection(source) {
       walkNotationList(chess, game.moves, {
         gameIndex,
         opening: headers.Opening ?? headers.ECO ?? 'Sem classificação'
-      }, 'mainline', index, { value: 0 });
+      }, 'mainline', gameIndexMap, { value: 0 });
       if (index.size === beforeCount && !game.moves?.length) {
         throw new Error('A partida não contém lances.');
+      }
+      for (const [key, incoming] of gameIndexMap) {
+        const existing = index.get(key);
+        if (!existing) index.set(key, incoming);
+        else {
+          existing.acceptedMoves = [...existing.acceptedMoves, ...incoming.acceptedMoves.filter(answer => !existing.acceptedMoves.some(old => old.uci === answer.uci))];
+          existing.sourceGames = [...new Set([...existing.sourceGames, ...incoming.sourceGames])];
+          existing.lines.push(...incoming.lines.filter(line => !existing.lines.some(old => old.game === line.game && old.path === line.path)));
+          existing.comments = [...new Set([...existing.comments, ...incoming.comments])];
+          existing.annotations = [...new Set([...existing.annotations, ...incoming.annotations])];
+        }
       }
       validGames.push({
         headers,
@@ -152,6 +168,8 @@ export function mergePosition(existing, incoming) {
     expectedSan: acceptedMoves[0].san,
     expectedUci: acceptedMoves[0].uci,
     sourceGames: [...new Set([...(existing.sourceGames ?? []), ...(incoming.sourceGames ?? [])])],
-    lines: [...(existing.lines ?? []), ...(incoming.lines ?? []).filter(line => !(existing.lines ?? []).some(old => old.game === line.game && old.path === line.path))]
+    lines: [...(existing.lines ?? []), ...(incoming.lines ?? []).filter(line => !(existing.lines ?? []).some(old => old.game === line.game && old.path === line.path))],
+    comments: [...new Set([...(existing.comments ?? []), ...(incoming.comments ?? [])])],
+    annotations: [...new Set([...(existing.annotations ?? []), ...(incoming.annotations ?? [])])]
   };
 }
