@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#111713" />
+    <meta name="description" content="Treine seu repertório de xadrez com repetição espaçada FSRS, localmente e sem conta." />
+    <title>Repertório — Chess Trainer</title>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <a class="brand" href="#" aria-label="Repertório início"><span class="brand-mark">♞</span><span>repertório<span class="brand-dot">.</span></span></a>
+        <div class="top-meta"><span class="local-indicator"></span> LOCAL · PRIVADO</div>
+      </header>
+      <main class="layout">
+        <aside class="sidebar">
+          <div class="eyebrow">SEU TREINAMENTO</div>
+          <nav class="nav">
+            <button class="nav-item active" data-view="study"><span>◈</span> Estudar <kbd>1</kbd></button>
+            <button class="nav-item" data-view="repertoire"><span>♜</span> Repertório <kbd>2</kbd></button>
+            <button class="nav-item" data-view="stats"><span>▥</span> Estatísticas <kbd>3</kbd></button>
+          </nav>
+          <div class="sidebar-bottom">
+            <div class="side-label">SESSÃO DE HOJE</div>
+            <div class="today-count"><strong id="due-count">0</strong><span>posições para revisar</span></div>
+            <div class="progress-track"><span id="daily-progress"></span></div>
+            <p class="privacy-note">Seus dados ficam neste dispositivo. Exporte backups regularmente.</p>
+          </div>
+        </aside>
+        <section class="main-panel">
+          <div class="page-heading">
+            <div><div class="eyebrow" id="section-kicker">TREINO DIÁRIO</div><h1 id="page-title">Hora de jogar.</h1><p id="page-subtitle">Recupere as posições do seu repertório.</p></div>
+            <button class="button button-quiet" id="import-trigger">＋ Importar PGN</button>
+          </div>
+          <div id="view-root"></div>
+        </section>
+      </main>
+      <input id="pgn-file" type="file" accept=".pgn,.txt,text/plain" hidden />
+      <div id="toast" role="status" aria-live="polite"></div>
+      <footer>FEITO PARA ESTUDAR MELHOR <span>·</span> SEM CONTA, SEM SERVIDOR</footer>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>
