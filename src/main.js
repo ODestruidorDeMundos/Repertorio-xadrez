@@ -2,7 +2,7 @@ import './styles.css';
 import { Chess } from 'chess.js';
 import { addReview, exportData, getAllPositions, getAllRepertoires, importData, putPosition, putRepertoire, getSetting, setSetting, LEGACY_REPERTOIRE_ID } from './storage.js';
 import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } from './scheduler.js';
-import { normalizeFen, parsePgnCollection, mergePosition } from './pgn.js';
+import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
 
 const $ = selector => document.querySelector(selector);
 const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, game: new Chess(), stats: [] };
@@ -13,7 +13,8 @@ function toast(message) {
   setTimeout(() => el.classList.remove('show'), 2600);
 }
 function refreshCounts() {
-  const due = state.positions.filter(p => isDue(p.schedule)).length;
+  const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
+  const due = state.positions.filter(p => (active?.color === 'both' || !active?.color || p.color === active.color) && isDue(p.schedule)).length;
   $('#due-count').textContent = due;
   const done = state.positions.filter(p => p.reps > 0).length;
   $('#daily-progress').style.width = state.positions.length ? `${Math.min(100, done / state.positions.length * 100)}%` : '0%';
@@ -90,11 +91,11 @@ async function importPgnFile(file) {
   const parsed = parsePgnCollection(source);
   if (!parsed.positions.length) throw new Error(parsed.errors[0]?.message ?? 'Nenhuma posição válida encontrada.');
   const existingPositions = (await getAllPositions()).filter(position => position.repertoireId === state.activeRepertoireId);
-  const existingByKey = new Map(existingPositions.map(position => [position.positionKey ?? normalizeFen(position.fen), position]));
+  const existingByKey = new Map(existingPositions.map(position => [repertoirePositionKey(state.activeRepertoireId, position.positionKey ?? position.fen), position]));
   let newCards = 0;
   let addedAnswers = 0;
   for (const imported of parsed.positions) {
-    const key = imported.positionKey ?? normalizeFen(imported.fen);
+    const key = repertoirePositionKey(state.activeRepertoireId, imported.positionKey ?? imported.fen);
     imported.repertoireId = state.activeRepertoireId;
     const existing = existingByKey.get(key);
     if (existing) {
