@@ -2,7 +2,6 @@ import parse from '@echecs/pgn';
 import { Chess } from 'chess.js';
 
 const PIECE = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k' };
-const SAN_PIECE = { pawn: '', knight: 'N', bishop: 'B', rook: 'R', queen: 'Q', king: 'K' };
 
 function makeId() {
   return globalThis.crypto?.randomUUID?.() ?? `pos-${Date.now()}-${Math.random().toString(36).slice(2)}`;
@@ -30,6 +29,10 @@ function resolveLegalMove(chess, notation) {
     }
     if (move.to !== notation.to || move.piece !== PIECE[notation.piece]) return false;
     if (!fromMatches(move.from, notation.from)) return false;
+    const givesCheck = move.san.endsWith('+') || move.san.endsWith('#');
+    const givesMate = move.san.endsWith('#');
+    if (notation.check && !givesCheck) return false;
+    if (notation.checkmate && !givesMate) return false;
     const capture = move.isCapture() || move.isEnPassant();
     if (Boolean(notation.capture) !== capture) return false;
     if ((move.promotion ?? undefined) !== (notation.promotion ? PIECE[notation.promotion] : undefined)) return false;
@@ -122,12 +125,11 @@ export function parsePgnCollection(source) {
       const headers = game.meta ?? {};
       const initialFen = headers.FEN && headers.SetUp === '1' ? headers.FEN : undefined;
       const chess = initialFen ? new Chess(initialFen) : new Chess();
-      const beforeCount = index.size;
       walkNotationList(chess, game.moves, {
         gameIndex,
         opening: headers.Opening ?? headers.ECO ?? 'Sem classificação'
       }, 'mainline', gameIndexMap, { value: 0 });
-      if (index.size === beforeCount && !game.moves?.length) {
+      if (!gameIndexMap.size && !game.moves?.length) {
         throw new Error('A partida não contém lances.');
       }
       for (const [key, incoming] of gameIndexMap) {
