@@ -5,7 +5,7 @@ import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } fro
 import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, game: new Chess(), stats: [] };
+const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], game: new Chess(), stats: [] };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 
 function toast(message) {
@@ -25,6 +25,8 @@ function chooseCard() {
   if (!state.current || !queue.some(p => p.id === state.current.id)) {
     state.current = queue[0] ?? null;
     state.revealed = false;
+    state.boardFen = state.current?.fen ?? null;
+    state.lastPlayedMoves = [];
   }
 }
 function boardMarkup(fen) {
@@ -45,7 +47,7 @@ function renderStudy() {
     return;
   }
   const card = state.current;
-  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${card.ply}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${boardMarkup(card.fen)}<div class="board-controls"><span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}</span></div><div class="move-entry"><input id="move-answer" placeholder="Digite seu lance em SAN (ex.: Nf3)" autocomplete="off" ${state.revealed?'disabled':''}/><button class="button" id="check-move">${state.revealed?'Resposta':'Conferir'}</button></div><p class="hint" id="feedback">Informe o lance que faz parte do seu repertório. A validação considera a posição legal, não apenas o texto digitado.</p>${state.revealed?`<div class="rating-row" style="display:flex;gap:7px;flex-wrap:wrap;margin-top:14px"><button class="button" data-rating="1">De novo</button><button class="button button-quiet" data-rating="2">Difícil</button><button class="button button-quiet" data-rating="3">Bom</button><button class="button button-quiet" data-rating="4">Fácil</button></div>`:''}</div><div class="side-stack"><div class="card"><div class="eyebrow">NA FILA</div><div class="metric">${state.positions.filter(p=>isDue(p.schedule)).length}</div><div class="metric-label">posições vencidas ou novas</div></div><div class="card"><div class="eyebrow">REVISÕES FEITAS</div><div class="metric">${state.positions.reduce((n,p)=>n+p.reps,0)}</div><div class="metric-label">respostas registradas neste repertório</div></div><div class="card"><div class="eyebrow">COMO FUNCIONA</div><p class="hint">O agendador FSRS calcula o próximo intervalo. Sua avaliação registra a dificuldade de recuperação da posição.</p></div></div></div>`;
+  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${card.ply}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${boardMarkup(state.boardFen ?? card.fen)}<div class="board-controls"><span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div><div class="move-entry"><input id="move-answer" placeholder="Digite seu lance em SAN (ex.: Nf3)" autocomplete="off" ${state.revealed?'disabled':''}/><button class="button" id="check-move">${state.revealed?'Resposta':'Conferir'}</button></div><p class="hint" id="feedback">Informe o lance que faz parte do seu repertório. A validação considera a posição legal, não apenas o texto digitado.</p>${state.revealed?`<div class="rating-row" style="display:flex;gap:7px;flex-wrap:wrap;margin-top:14px"><button class="button" data-rating="1">De novo</button><button class="button button-quiet" data-rating="2">Difícil</button><button class="button button-quiet" data-rating="3">Bom</button><button class="button button-quiet" data-rating="4">Fácil</button></div>`:''}</div><div class="side-stack"><div class="card"><div class="eyebrow">NA FILA</div><div class="metric">${state.positions.filter(p=>isDue(p.schedule)).length}</div><div class="metric-label">posições vencidas ou novas</div></div><div class="card"><div class="eyebrow">REVISÕES FEITAS</div><div class="metric">${state.positions.reduce((n,p)=>n+p.reps,0)}</div><div class="metric-label">respostas registradas neste repertório</div></div><div class="card"><div class="eyebrow">COMO FUNCIONA</div><p class="hint">O agendador FSRS calcula o próximo intervalo. Sua avaliação registra a dificuldade de recuperação da posição.</p></div></div></div>`;
   $('#check-move').addEventListener('click', checkMove);
   $('#move-answer').addEventListener('keydown', e => { if(e.key==='Enter') checkMove(); });
   document.querySelectorAll('[data-rating]').forEach(btn => btn.addEventListener('click', () => rateCard(Number(btn.dataset.rating))));
@@ -64,8 +66,22 @@ function checkMove() {
     if (correct) {
       const accepted = card.acceptedMoves ?? [{ san: card.expectedSan, uci: card.expectedUci }];
       const acceptedText = accepted.map(answer => answer.san).join(' / ');
+      const continuation = (card.continuations ?? []).find(item => item.afterUci === uci);
+      const playedGame = new Chess(card.fen);
+      playedGame.move({ from: move.from, to: move.to, promotion: move.promotion });
+      state.lastPlayedMoves = [move.san];
+      let replyMessage = 'Não há resposta adversária cadastrada após este lance.';
+      if (continuation) {
+        const reply = continuation.replyUci;
+        const replyMove = playedGame.move({ from: reply.slice(0,2), to: reply.slice(2,4), ...(reply.length > 4 ? { promotion: reply[4] } : {}) });
+        if (replyMove) {
+          state.lastPlayedMoves.push(replyMove.san);
+          replyMessage = `Resposta do adversário reproduzida automaticamente: ${replyMove.san}.`;
+        }
+      }
+      state.boardFen = playedGame.fen();
       state.revealed = true; renderStudy();
-      $('#feedback').textContent = `Correto! Respostas aceitas nesta posição: ${acceptedText}. Avalie sua recuperação.`;
+      $('#feedback').textContent = `Correto! ${replyMessage} Respostas aceitas: ${acceptedText}. Avalie sua recuperação.`;
     } else {
       $('#feedback').textContent = `Esse lance é legal, mas não é o lance cadastrado no seu repertório. Tente novamente.`;
       $('#feedback').style.color = 'var(--red)';
