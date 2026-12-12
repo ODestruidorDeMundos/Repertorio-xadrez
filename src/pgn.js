@@ -175,3 +175,9 @@ export function mergePosition(existing, incoming) {
     annotations: [...new Set([...(existing.annotations ?? []), ...(incoming.annotations ?? [])])]
   };
 }
+
+/** A transposition is shared only inside the same repertoire. */
+export function repertoirePositionKey(repertoireId, fen) {
+  if (!repertoireId) throw new Error('Identificador do repertório obrigatório.');
+  return `${repertoireId}::${normalizeFen(fen)}`;
+}
