@@ -74,6 +74,11 @@ export function buildExplorerGraph(positions = []) {
     return rootsByFen.get(fenKey);
   };
 
+  for (const position of positions) {
+    if (position.replayStartFen) ensureRoot(position.replayStartFen);
+    else if (Number(position.ply) === 1 && position.fen) ensureRoot(position.fen);
+  }
+
   for (const group of orderedGroups) {
     const root = ensureRoot(group.startFen);
     const rootKey = normalizeFen(group.startFen);
