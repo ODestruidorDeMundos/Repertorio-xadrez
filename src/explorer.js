@@ -63,6 +63,7 @@ export function buildExplorerGraph(positions = []) {
   const byKey = new Map();
   const prefixNodes = new Map();
   const principalByFen = new Map();
+  const principalRoots = new Set();
   const ensureRoot = fen => {
     const fenKey = normalizeFen(fen);
     if (!rootsByFen.has(fenKey)) {
@@ -75,7 +76,9 @@ export function buildExplorerGraph(positions = []) {
 
   for (const group of orderedGroups) {
     const root = ensureRoot(group.startFen);
-    const isPrincipal = group.path === 'mainline' && !principalByFen.size;
+    const rootKey = normalizeFen(group.startFen);
+    const isPrincipal = group.path === 'mainline' && !principalRoots.has(rootKey);
+    if (isPrincipal) principalRoots.add(rootKey);
     let node = root;
     const chess = new Chess(group.startFen);
     const prefix = [];
