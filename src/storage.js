@@ -114,3 +114,46 @@ export async function importData(data) {
     tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
   });
 }
+
+
+/** Delete one repertoire and only its own cards/review history in one transaction. */
+export async function deleteRepertoireData(repertoireId) {
+  if (!repertoireId || repertoireId === LEGACY_REPERTOIRE_ID) {
+    throw new Error('O repertório anterior não pode ser excluído.');
+  }
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['positions', 'reviews', 'repertoires'], 'readwrite');
+    const positions = tx.objectStore('positions');
+    const reviews = tx.objectStore('reviews');
+    const repertoires = tx.objectStore('repertoires');
+    const positionsRequest = positions.getAll();
+    const reviewsRequest = reviews.getAll();
+    let removedPositions = 0;
+    let removedReviews = 0;
+    let ready = 0;
+    const clean = () => {
+      ready += 1;
+      if (ready !== 2) return;
+      const ids = new Set(positionsRequest.result
+        .filter(item => (item.repertoireId ?? LEGACY_REPERTOIRE_ID) === repertoireId)
+        .map(item => item.id));
+      removedPositions = ids.size;
+      for (const id of ids) positions.delete(id);
+      for (const review of reviewsRequest.result) {
+        if (ids.has(review.positionId)) {
+          reviews.delete(review.id);
+          removedReviews += 1;
+        }
+      }
+      repertoires.delete(repertoireId);
+    };
+    positionsRequest.onsuccess = clean;
+    reviewsRequest.onsuccess = clean;
+    positionsRequest.onerror = () => tx.abort();
+    reviewsRequest.onerror = () => tx.abort();
+    tx.oncomplete = () => resolve({ positions: removedPositions, reviews: removedReviews });
+    tx.onerror = () => reject(tx.error ?? new Error('Falha ao excluir o repertório.'));
+    tx.onabort = () => reject(tx.error ?? new Error('Exclusão cancelada.'));
+  });
+}
