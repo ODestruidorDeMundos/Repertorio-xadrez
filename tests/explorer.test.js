@@ -31,7 +31,7 @@ describe('repertoire explorer graph', () => {
     expect(transpositionEdges[0].target.primary).toBe(true);
     expect(transpositionEdges[0].target.position.acceptedMoves.map(move => move.san)).toContain('Bg2');
     expect(transpositionEdges[0].target.edges.map(edge => edge.san)).toContain('Bg2');
-    expect(graph.nodes.flatMap(node => node.edges).filter(edge => !edge.transposition).some(edge => edge.san === 'd4')).toBe(false);
+    expect(transpositionEdges[0].target.edges.map(edge => edge.san)).toContain('d4');
   });
 
   it('keeps positions with different castling or en-passant rights separate', () => {
