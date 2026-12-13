@@ -79,6 +79,16 @@ describe('PGN import with variations', () => {
     expect(first.annotations).toContain('!');
   });
 
+  it('imports symbolic move-quality annotations and keeps comments on the matching position', () => {
+    const result = parsePgnCollection('[Event "NAGs"]\\n[Result "*"]\\n\\n1. e4!? {Interesting move} e5?? *');
+    expect(result.errors).toHaveLength(0);
+    const whiteMove = result.positions.find(position => position.expectedSan === 'e4');
+    const blackMove = result.positions.find(position => position.expectedSan === 'e5');
+    expect(whiteMove.annotations).toContain('!?');
+    expect(whiteMove.comments).toContain('Interesting move');
+    expect(blackMove.annotations).toContain('??');
+  });
+
   it('normalizes FEN to its four position-defining fields', () => {
     expect(normalizeFen('8/8/8/8/8/8/8/K6k w - - 0 1')).toBe('8/8/8/8/8/8/8/K6k w - -');
   });
