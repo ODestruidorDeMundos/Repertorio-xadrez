@@ -21,7 +21,7 @@ describe('PGN import with variations', () => {
   });
 
   it('stores the exact move sequence on each PGN line reference', () => {
-    const result = parsePgnCollection('[Event "Line metadata"]\\n[Result "*"]\\n\\n1. e4 e5 2. Nf3 *');
+    const result = parsePgnCollection('[Event "Line metadata"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 *');
     const first = result.positions.find(position => position.expectedSan === 'Nf3');
     expect(first.lines).toEqual(expect.arrayContaining([
       expect.objectContaining({ game: 1, path: 'mainline', replayMoves: ['e2e4', 'e7e5'], uci: 'g1f3', san: 'Nf3' })
