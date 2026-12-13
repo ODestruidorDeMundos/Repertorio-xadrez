@@ -122,3 +122,7 @@
 .empty-next-review{display:grid;gap:7px;max-width:420px;margin:0 auto 20px;padding:14px;border:1px solid #52684d;border-radius:8px;background:#202b23;text-align:left}
 .empty-next-review span{font:10px 'DM Mono',monospace;letter-spacing:1px;color:#aebdad}
 .empty-next-review strong{font:600 15px Inter,ui-sans-serif,sans-serif;color:var(--green2)}
+
+/* Positional evaluations are displayed as distinct, readable PGN glyphs. */
+.move-annotations{display:inline-flex;align-items:center;gap:7px;flex-wrap:wrap}
+.move-annotations>span{min-width:22px;padding:3px 7px;border:1px solid #78936f;border-radius:6px;background:#344832;color:#e8f4c9;font:700 14px 'DM Mono',monospace;text-align:center;letter-spacing:0}
