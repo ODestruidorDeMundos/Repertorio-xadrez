@@ -86,3 +86,31 @@
 .square .piece-glyph{width:100%;height:100%;display:grid;place-items:center}
 
 /* Improved contrast for white and black piece glyphs. */
+
+
+/* Review UX: keep move notation readable and rating shortcuts discoverable. */
+.move-notation-prominent{
+  position:sticky;
+  top:10px;
+  z-index:8;
+  display:grid;
+  grid-template-columns:1fr auto;
+  align-items:center;
+  gap:6px 14px;
+  max-width:540px;
+  margin:12px auto;
+  padding:13px 16px;
+  background:#26352a;
+  border:1px solid #78936f;
+  box-shadow:0 5px 18px #0005;
+}
+.move-notation-prominent span{font:10px 'DM Mono',monospace;letter-spacing:1px;color:#b8c8b7}
+.move-notation-prominent strong{font:700 22px 'DM Mono',monospace;color:#d5f6a9}
+.move-notation-prominent small{grid-column:1/-1;color:#c3d0c3;font-size:11px}
+.rating-row kbd{display:inline-grid;place-items:center;min-width:18px;height:18px;margin-right:4px;border:1px solid currentColor;border-radius:4px;font:700 10px 'DM Mono',monospace;opacity:.8}
+.metric-small{font-size:17px;line-height:1.35;overflow-wrap:anywhere}
+@media(min-width:901px){
+  .board-card{padding:16px}
+  .board-shell{width:min(100%,490px)}
+  .move-notation-prominent{max-width:490px}
+}
