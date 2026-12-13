@@ -25,6 +25,14 @@ function moveFromUci(chess, uci) {
  * orders remain separate path nodes; alternative paths point to the
  * corresponding node on the principal line instead of merging into it.
  */
+export function findExplorerMoveEdges(graph, fen, uci, sourceKey = null) {
+  const exact = sourceKey ? graph.byKey.get(sourceKey) : null;
+  const sources = exact
+    ? [exact]
+    : graph.nodes.filter(node => normalizeFen(node.fen) === normalizeFen(fen));
+  return sources.flatMap(node => node.edges.filter(edge => edge.uci === uci));
+}
+
 export function buildExplorerGraph(positions = []) {
   const cardsByFen = new Map();
   for (const position of positions) {
