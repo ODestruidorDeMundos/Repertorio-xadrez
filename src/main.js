@@ -30,8 +30,14 @@ function chooseCard() {
     state.boardFen = state.current?.fen ?? null;
     state.lastPlayedMoves = [];
     state.lastMoveSquares = [];
-    state.hintArrow = null;
+    // New cards start with a gentle visual hint for the repertoire's first move.
+    state.hintArrow = state.current && state.current.reps === 0
+      ? expectedMoveUci(state.current)
+      : null;
   }
+}
+function expectedMoveUci(card) {
+  return (card?.acceptedMoves ?? []).find(answer => answer.uci)?.uci ?? card?.expectedUci ?? null;
 }
 function boardMarkup(fen) {
   const chess = new Chess(fen);
@@ -157,8 +163,7 @@ function checkMove() {
   }
 }
 function showExpectedMoveHint() {
-  const card = state.current;
-  const expected = (card?.acceptedMoves ?? []).find(answer => answer.uci)?.uci ?? card?.expectedUci;
+  const expected = expectedMoveUci(state.current);
   if (!expected || expected.length < 4) return;
   state.hintArrow = expected;
   renderStudy();
@@ -169,8 +174,9 @@ function submitMove(move) {
   const accepted = card.acceptedMoves ?? [{ san: card.expectedSan, uci: card.expectedUci }];
   if (!accepted.some(answer => answer.uci === uci)) {
     state.selectedSquare=null;state.legalTargets=[];
+    state.hintArrow = expectedMoveUci(card);
     renderStudy();
-    $('#feedback').textContent='Esse lance é legal, mas não faz parte do repertório nesta posição. Tente novamente.';
+    $('#feedback').textContent='Esse lance é legal, mas não faz parte do repertório nesta posição. A seta mostra um lance aceito pelo repertório.';
     $('#feedback').style.color='var(--red)';
     return;
   }
