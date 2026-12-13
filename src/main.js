@@ -406,7 +406,7 @@ function renderExplorer() {
     state.explorerInitialized = true;
   }
   const selectedKey = state.explorerSelectedKey;
-  if (!graph.byKey.has(selectedKey)) {
+  if (selectedKey && !graph.byKey.has(selectedKey)) {
     state.explorerFen = graph.roots[0].fen;
     state.explorerSelectedKey = graph.roots[0].key;
     state.explorerHistory = [{ fen: graph.roots[0].fen, key: graph.roots[0].key, lastMove: [] }];
@@ -525,14 +525,14 @@ function renderExplorer() {
     if (state.explorerHistoryIndex <= 0) return;
     state.explorerHistoryIndex -= 1;
     const entry = state.explorerHistory[state.explorerHistoryIndex];
-    state.explorerFen = entry.fen; state.explorerSelectedKey = entry.key; state.explorerLastMove = [...entry.lastMove]; state.explorerMatchedEdgeKeys = [...(entry.matchedEdgeKeys ?? [])]; state.explorerOffBook = Boolean(entry.offBook); state.explorerSelectedSquare = null; state.explorerLegalTargets = [];
+    state.explorerFen = entry.fen; state.explorerSelectedKey = entry.key; state.explorerLastMove = [...entry.lastMove]; state.explorerMatchedEdgeKeys = [...(entry.matchedEdgeKeys ?? [])]; state.explorerOffBook = Boolean(entry.offBook); state.explorerSelectedSquare = null; state.explorerLegalTargets = []; state.explorerMatchedEdgeKeys = [...(entry.matchedEdgeKeys ?? [])]; state.explorerOffBook = Boolean(entry.offBook); state.explorerSelectedSquare = null; state.explorerLegalTargets = [];
     renderExplorer();
   });
   $('#explorer-forward').addEventListener('click', () => {
     if (state.explorerHistoryIndex >= state.explorerHistory.length - 1) return;
     state.explorerHistoryIndex += 1;
     const entry = state.explorerHistory[state.explorerHistoryIndex];
-    state.explorerFen = entry.fen; state.explorerSelectedKey = entry.key; state.explorerLastMove = [...entry.lastMove];
+    state.explorerFen = entry.fen; state.explorerSelectedKey = entry.key; state.explorerLastMove = [...entry.lastMove]; state.explorerMatchedEdgeKeys = [...(entry.matchedEdgeKeys ?? [])]; state.explorerOffBook = Boolean(entry.offBook); state.explorerSelectedSquare = null; state.explorerLegalTargets = [];
     renderExplorer();
   });
   $('#explorer-flip').addEventListener('click', () => {
