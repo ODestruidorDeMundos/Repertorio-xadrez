@@ -309,7 +309,7 @@ async function rateCard(value) {
     card.schedule = result.card; card.reps += 1;
     if (value === 1) card.lapses += 1;
     await putPosition(card);
-    await addReview({ positionId: card.id, rating: value, reviewedAt: now.toISOString(), due: result.card.due, log: result.log });
+    await addReview({ positionId: card.id, rating: value, reviewedAt: now.toISOString(), due: result.card.dueAt.toISOString(), log: result.log });
     refreshCounts(); renderStudy();
   } catch (error) {
     toast('Não foi possível salvar a avaliação: ' + error.message);
