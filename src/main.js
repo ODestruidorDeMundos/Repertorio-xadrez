@@ -1,12 +1,13 @@
 import './styles.css';
 import { Chess } from 'chess.js';
-import { addReview, deleteRepertoireData, exportData, getAllPositions, getAllRepertoires, importData, putPosition, putRepertoire, getSetting, setSetting, LEGACY_REPERTOIRE_ID } from './storage.js';
+import { addReview, deleteRepertoireData, exportData, getAllPositions, getAllRepertoires, getAllReviews, importData, putPosition, putRepertoire, getSetting, setSetting, LEGACY_REPERTOIRE_ID } from './storage.js';
 import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } from './scheduler.js';
 import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
 import { buildExplorerGraph, findExplorerMoveEdges, formatExplorerMoveLabel } from './explorer.js';
+import { buildPerformanceStats } from './performance.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false };
+const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, statsPeriod: 30 };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 
 function toast(message) {
@@ -623,12 +624,68 @@ function renderRepertoire() {
     } catch (error) { toast('Não foi possível excluir: ' + error.message); }
   });
 }
-function renderStats() {
-  const total = state.positions.length, reviews = state.positions.reduce((n,p)=>n+p.reps,0), lapses = state.positions.reduce((n,p)=>n+p.lapses,0);
-  $('#view-root').innerHTML = `<div class="stat-grid"><div class="stat-card"><span>POSIÇÕES NO REPERTÓRIO</span><strong>${total}</strong></div><div class="stat-card"><span>REVISÕES REGISTRADAS</span><strong>${reviews}</strong></div><div class="stat-card"><span>LAPSOS (DE NOVO)</span><strong>${lapses}</strong></div></div><div class="card" style="margin-top:14px"><div class="eyebrow">DADOS E PRIVACIDADE</div><p class="hint">O banco fica no IndexedDB deste navegador. Exporte um backup para transferir ou proteger seu repertório.</p><div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:15px"><button class="button" id="export-backup">Exportar backup JSON</button><button class="button button-quiet" id="import-backup">Restaurar backup</button><input type="file" id="backup-file" accept=".json,application/json" hidden></div></div>`;
+async function renderStats() {
+  const repertoireId = state.activeRepertoireId;
+  const positions = [...state.positions];
+  const period = [7, 30, 90].includes(state.statsPeriod) ? state.statsPeriod : 30;
+  $('#view-root').innerHTML = '<div class="empty-state"><div class="empty-icon">▥</div><h2>Preparando seu painel…</h2><p>Reunindo seu histórico de revisões deste repertório.</p></div>';
+  let allReviews;
+  try { allReviews = await getAllReviews(); }
+  catch (error) {
+    $('#view-root').innerHTML = '<div class="empty-state"><h2>Não foi possível carregar as estatísticas</h2><p>' + escapeHtml(error.message) + '</p></div>';
+    return;
+  }
+  if (state.view !== 'stats' || state.activeRepertoireId !== repertoireId) return;
+  const stats = buildPerformanceStats(positions, allReviews, { now: new Date(), days: period });
+  const ratingTotal = stats.ratings.again + stats.ratings.hard + stats.ratings.good + stats.ratings.easy;
+  const percent = value => ratingTotal ? Math.round(value / ratingTotal * 100) : 0;
+  const maxDaily = Math.max(1, ...stats.daily.map(item => item.count));
+  const chart = stats.daily.map((item, index) => {
+    const height = item.count ? Math.max(5, item.count / maxDaily * 100) : 2;
+    const label = new Date(item.date + 'T12:00:00Z').toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'UTC' });
+    const showLabel = period <= 7 || index === 0 || index === stats.daily.length - 1 || index % (period <= 30 ? 5 : 15) === 0;
+    return '<div class="performance-bar-column" title="' + label + ': ' + item.count + ' revisão(ões)"><span class="performance-bar-value">' + (item.count || '') + '</span><div class="performance-bar-track"><span style="height:' + height + '%"></span></div><small>' + (showLabel ? label : '') + '</small></div>';
+  }).join('');
+  const openingRows = stats.byOpening.length
+    ? stats.byOpening.map(item => '<div class="performance-list-row"><div><strong>' + escapeHtml(item.name) + '</strong><small>' + item.positions + ' posições · ' + item.reviews + ' revisões</small></div><span class="performance-lapse">' + item.lapses + ' lapsos</span></div>').join('')
+    : '<p class="hint">As aberturas aparecerão aqui conforme você importar e revisar posições.</p>';
+  const hardestRows = stats.hardestPositions.length
+    ? stats.hardestPositions.map(item => '<div class="performance-list-row"><div><strong>' + escapeHtml(item.opening) + '</strong><small>Posição ' + escapeHtml(item.ply ?? '—') + ' · ' + item.reviews + ' revisões</small></div><span class="performance-lapse">' + item.lapses + ' ' + (item.lapses === 1 ? 'lapso' : 'lapsos') + '</span></div>').join('')
+    : '<p class="hint">Ainda não há lapsos registrados neste repertório. Continue treinando para identificar as posições mais difíceis.</p>';
+  const upcomingRows = [
+    ['Vencidas ou disponíveis agora', stats.upcoming.overdue],
+    ['Próximos 7 dias', stats.upcoming.next7Days],
+    ['De 8 a 30 dias', stats.upcoming.days8to30],
+    ['Depois de 30 dias', stats.upcoming.later],
+    ['Sem agendamento', stats.upcoming.unscheduled]
+  ].map(item => '<div class="performance-list-row"><span>' + item[0] + '</span><strong>' + item[1] + '</strong></div>').join('');
+  const recall = stats.recallRate === null ? '—' : Math.round(stats.recallRate * 100) + '%';
+  const periodButtons = [7, 30, 90].map(value => '<button type="button" data-stats-period="' + value + '" class="' + (period === value ? 'active' : '') + '">' + value + ' dias</button>').join('');
+  const ratingRows = [['De novo',stats.ratings.again,'again'],['Difícil',stats.ratings.hard,'hard'],['Bom',stats.ratings.good,'good'],['Fácil',stats.ratings.easy,'easy']].map(item =>
+    '<div class="rating-distribution-row"><div><span>' + item[0] + '</span><strong>' + item[1] + ' · ' + percent(item[1]) + '%</strong></div><div class="rating-distribution-track"><span class="rating-segment-' + item[2] + '" style="width:' + percent(item[1]) + '%"></span></div></div>'
+  ).join('');
+  const html = [
+    '<div class="performance-intro"><div><div class="eyebrow">VISÃO GERAL DO REPERTÓRIO</div><p>Seu progresso é calculado a partir das revisões registradas, sem alterar os agendamentos FSRS.</p></div><div class="performance-period" role="group" aria-label="Período do gráfico">' + periodButtons + '</div></div>',
+    '<div class="stat-grid performance-kpis">',
+    '<div class="stat-card"><span>POSIÇÕES CADASTRADAS</span><strong>' + stats.totalPositions + '</strong><small>' + stats.newPositions + ' novas · ' + stats.reviewedPositions + ' já revisadas</small></div>',
+    '<div class="stat-card"><span>REVISÕES REGISTRADAS</span><strong>' + stats.totalReviews + '</strong><small>Histórico deste repertório</small></div>',
+    '<div class="stat-card"><span>RECUPERAÇÃO BEM-SUCEDIDA</span><strong>' + recall + '</strong><small>' + stats.successfulReviews + ' de ' + ratingTotal + ' avaliações sem “De novo”</small></div>',
+    '<div class="stat-card"><span>LAPSOS REGISTRADOS</span><strong>' + positions.reduce((sum, item) => sum + (Number(item.lapses) || 0), 0) + '</strong><small>Respostas avaliadas como “De novo”</small></div></div>',
+    '<div class="performance-section card"><div class="performance-section-heading"><div><div class="eyebrow">RITMO DE ESTUDO</div><h2>Revisões por dia</h2></div><span class="muted">' + period + ' dias</span></div><div class="performance-chart" role="img" aria-label="Quantidade de revisões por dia nos últimos ' + period + ' dias">' + chart + '</div><p class="hint">Cada barra representa a quantidade de avaliações salvas naquele dia. Dias sem barra tiveram zero revisões.</p></div>',
+    '<div class="performance-two-columns"><section class="card performance-section"><div class="eyebrow">COMO VOCÊ RECUPERA</div><h2>Distribuição das avaliações</h2><div class="rating-distribution">' + ratingRows + '</div><p class="hint">Difícil, Bom e Fácil contam como recuperação bem-sucedida; De novo conta como lapso. Isso descreve suas avaliações, não uma medição independente da memória.</p></section>',
+    '<section class="card performance-section"><div class="eyebrow">CALENDÁRIO FSRS</div><h2>Próximas revisões</h2><div class="performance-list">' + upcomingRows + '</div><p class="hint">O calendário mostra os vencimentos atuais dos cartões, sem recalcular nem modificar os intervalos.</p></section></div>',
+    '<div class="performance-two-columns"><section class="card performance-section"><div class="eyebrow">PONTOS DE ATENÇÃO</div><h2>Posições com mais lapsos</h2><div class="performance-list">' + hardestRows + '</div></section>',
+    '<section class="card performance-section"><div class="eyebrow">VISÃO POR ABERTURA</div><h2>Onde estão os lapsos</h2><div class="performance-list">' + openingRows + '</div></section></div>',
+    '<div class="card performance-section performance-privacy"><div class="eyebrow">DADOS E PRIVACIDADE</div><p class="hint">O histórico fica no IndexedDB deste navegador. O painel apenas lê os dados existentes; exporte um backup para proteger ou transferir seu repertório.</p><div class="performance-actions"><button class="button" id="export-backup">Exportar backup JSON</button><button class="button button-quiet" id="import-backup">Restaurar backup</button><input type="file" id="backup-file" accept=".json,application/json" hidden></div></div>'
+  ].join('');
+  $('#view-root').innerHTML = html;
+  $('#view-root').querySelectorAll('[data-stats-period]').forEach(button => button.addEventListener('click', () => {
+    state.statsPeriod = Number(button.dataset.statsPeriod);
+    renderStats();
+  }));
   $('#export-backup').addEventListener('click', async()=>{const data=await exportData();downloadBlob(JSON.stringify(data,null,2),'repertorio-backup.json','application/json');});
   $('#import-backup').addEventListener('click',()=>$('#backup-file').click());
-  $('#backup-file').addEventListener('change',async e=>{try{await importData(JSON.parse(await e.target.files[0].text()));await loadPositions();renderStats();toast('Backup restaurado.');}catch(err){toast(err.message);}});
+  $('#backup-file').addEventListener('change',async e=>{try{if(e.target.files[0]){await importData(JSON.parse(await e.target.files[0].text()));await loadPositions();renderStats();toast('Backup restaurado.');}}catch(err){toast(err.message);}finally{e.target.value='';}});
 }
 function downloadBlob(text, name, type) { const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();URL.revokeObjectURL(url); }
 function render() {
