@@ -24,7 +24,9 @@ describe('repertoire explorer graph', () => {
       '[Event "Route B"]\\n[Result "*"]\\n\\n1. g3 g6 2. Nf3 Nf6 3. d4 *'
     ].join('\\n\\n');
     const parsed = parsePgnCollection(pgn);
+    console.log('ROUTES', JSON.stringify(parsed.positions.map(position => ({ fen: position.fen, lines: position.lines.map(line => ({ game: line.game, path: line.path, sequence: [...(line.replayMoves ?? []), line.uci] })) }))));
     const graph = buildExplorerGraph(parsed.positions);
+    console.log('EDGES', JSON.stringify(graph.nodes.flatMap(node => node.edges).map(edge => ({ san: edge.san, transposition: edge.transposition, fen: edge.fen }))));
     const transpositionEdges = graph.nodes.flatMap(node => node.edges).filter(edge => edge.transposition);
 
     expect(transpositionEdges).toHaveLength(1);
