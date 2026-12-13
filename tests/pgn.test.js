@@ -80,7 +80,10 @@ describe('PGN import with variations', () => {
   });
 
   it('imports symbolic move-quality annotations and keeps comments on the matching position', () => {
-    const result = parsePgnCollection('[Event "NAGs"]\\n[Result "*"]\\n\\n1. e4!? {Interesting move} e5?? *');
+    const result = parsePgnCollection(`[Event "NAGs"]
+[Result "*"]
+
+1. e4!? {Interesting move} e5?? *`);
     expect(result.errors).toHaveLength(0);
     const whiteMove = result.positions.find(position => position.expectedSan === 'e4');
     const blackMove = result.positions.find(position => position.expectedSan === 'e5');
