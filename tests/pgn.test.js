@@ -92,6 +92,21 @@ describe('PGN import with variations', () => {
     expect(blackMove.annotations).toContain('??');
   });
 
+  it('imports positional evaluation symbols from standard PGN NAG codes', () => {
+    const result = parsePgnCollection(`[Event "Position evaluations"]
+[Result "*"]
+
+1. e4 $14 e5 $15 2. Nf3 $16 Nc6 $17 3. Bb5 $18 a6 $19 *`);
+    expect(result.errors).toHaveLength(0);
+    const byMove = san => result.positions.find(position => position.expectedSan === san);
+    expect(byMove('e4').annotations).toContain(14);
+    expect(byMove('e5').annotations).toContain(15);
+    expect(byMove('Nf3').annotations).toContain(16);
+    expect(byMove('Nc6').annotations).toContain(17);
+    expect(byMove('Bb5').annotations).toContain(18);
+    expect(byMove('a6').annotations).toContain(19);
+  });
+
   it('normalizes FEN to its four position-defining fields', () => {
     expect(normalizeFen('8/8/8/8/8/8/8/K6k w - - 0 1')).toBe('8/8/8/8/8/8/8/K6k w - -');
   });
