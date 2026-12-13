@@ -3,7 +3,7 @@ import { Chess } from 'chess.js';
 import { addReview, deleteRepertoireData, exportData, getAllPositions, getAllRepertoires, importData, putPosition, putRepertoire, getSetting, setSetting, LEGACY_REPERTOIRE_ID } from './storage.js';
 import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } from './scheduler.js';
 import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
-import { buildExplorerGraph } from './explorer.js';
+import { buildExplorerGraph, formatExplorerMoveLabel } from './explorer.js';
 
 const $ = selector => document.querySelector(selector);
 const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0 };
@@ -350,11 +350,6 @@ async function importPgnFile(file) {
   renderStudy();
 }
 
-function explorerMoveLabel(position, san) {
-  if (!position) return san;
-  const moveNumber = Math.ceil(Number(position.ply ?? 1) / 2);
-  return position.color === 'b' ? moveNumber + '... ' + san : moveNumber + '. ' + san;
-}
 function renderExplorerNode(node, depth, rendered, arrivedBy = '') {
   const nodeId = state.explorerNodes.push(node) - 1;
   if (rendered.has(node.key)) {
@@ -371,7 +366,7 @@ function renderExplorerNode(node, depth, rendered, arrivedBy = '') {
   if (expanded && hasMoves) {
     content = '<div class="tree-branches">' + node.edges.map((edge, edgeIndex) => {
       const edgeId = state.explorerEdges.push(edge) - 1;
-      const moveLabel = explorerMoveLabel(node.position, edge.san);
+      const moveLabel = formatExplorerMoveLabel(node.fen, edge.san);
       const active = state.explorerSelectedKey === edge.target.key ? ' tree-move-selected' : '';
       const annotations = annotationLabels({ annotations: edge.annotations });
       const annotationMarkup = annotations.length
