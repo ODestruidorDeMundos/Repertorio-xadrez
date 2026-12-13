@@ -5,7 +5,7 @@ import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } fro
 import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], game: new Chess(), stats: [] };
+const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [] };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 
 function toast(message) {
@@ -30,6 +30,7 @@ function chooseCard() {
     state.boardFen = state.current?.fen ?? null;
     state.lastPlayedMoves = [];
     state.lastMoveSquares = [];
+    state.hintArrow = null;
   }
 }
 function boardMarkup(fen) {
@@ -54,7 +55,19 @@ function boardMarkup(fen) {
       squares.push('<button type="button" class="square '+(isLight?'light':'dark')+' '+(selected?'selected':'')+' '+(last?'last-move':'')+' '+(target?'legal-target':'')+'" data-square="'+squareName+'" aria-label="'+squareName+(square?', peça '+square.type:', vazia')+'" draggable="'+Boolean(square && square.color === chess.turn() && !state.revealed)+'">'+(glyph?'<span class="piece-glyph '+(square.color==='w'?'piece-white':'piece-black')+'">'+glyph+'</span>':'')+(fileLabel?'<span class="coord file-coord">'+file+'</span>':'')+(rankLabel?'<span class="coord rank-coord">'+(8-rankIndex)+'</span>':'')+'</button>');
     }
   }
-  return '<div class="board-shell"><div class="board '+(state.boardFlipped?'board-flipped':'')+'" id="interactive-board" role="group" aria-label="Tabuleiro de xadrez interativo">'+squares.join('')+'</div></div>';
+  let arrow = '';
+  if (state.hintArrow) {
+    const fromFile = state.hintArrow.slice(0,1).charCodeAt(0)-97;
+    const fromRank = Number(state.hintArrow[1]);
+    const toFile = state.hintArrow.slice(2,3).charCodeAt(0)-97;
+    const toRank = Number(state.hintArrow[3]);
+    const col = file => state.boardFlipped ? 7-file : file;
+    const row = rank => state.boardFlipped ? rank-1 : 8-rank;
+    const x1 = (col(fromFile)+0.5)*100, y1 = (row(fromRank)+0.5)*100;
+    const x2 = (col(toFile)+0.5)*100, y2 = (row(toRank)+0.5)*100;
+    arrow = '<svg class="board-arrow" viewBox="0 0 800 800" aria-label="Lance esperado"><defs><marker id="expected-arrow-head" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#f05b43"/></marker></defs><path d="M'+x1*8+','+y1*8+' L'+x2*8+','+y2*8+'" marker-end="url(#expected-arrow-head)"/></svg>';
+  }
+  return '<div class="board-shell"><div class="board '+(state.boardFlipped?'board-flipped':'')+'" id="interactive-board" role="group" aria-label="Tabuleiro de xadrez interativo">'+squares.join('')+arrow+'</div></div>';
 }
 function selectBoardSquare(squareName) {
   if (!state.current || state.revealed) return;
@@ -138,9 +151,17 @@ function checkMove() {
     if (!move) throw new Error('Lance não reconhecido.');
     submitMove(move);
   } catch {
-    $('#feedback').textContent = 'Lance ilegal ou formato SAN inválido nesta posição. Tente novamente.';
+    showExpectedMoveHint();
+    $('#feedback').textContent = 'Lance ilegal ou formato SAN inválido nesta posição. Veja a seta: ela indica o lance esperado.';
     $('#feedback').style.color = 'var(--red)';
   }
+}
+function showExpectedMoveHint() {
+  const card = state.current;
+  const expected = (card?.acceptedMoves ?? []).find(answer => answer.uci)?.uci ?? card?.expectedUci;
+  if (!expected || expected.length < 4) return;
+  state.hintArrow = expected;
+  renderStudy();
 }
 function submitMove(move) {
   const card = state.current; if (!card || state.revealed || !move) return;
@@ -153,7 +174,7 @@ function submitMove(move) {
     $('#feedback').style.color='var(--red)';
     return;
   }
-  const acceptedText = accepted.map(answer => answer.san).join(' / ');
+  state.hintArrow = null;\n  const acceptedText = accepted.map(answer => answer.san).join(' / ');
   const playedGame = new Chess(card.fen);
   playedGame.move({ from: move.from, to: move.to, promotion: move.promotion });
   state.lastPlayedMoves = [move.san];
