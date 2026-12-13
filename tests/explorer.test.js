@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Chess } from 'chess.js';
 import { parsePgnCollection, normalizeFen } from '../src/pgn.js';
-import { buildExplorerGraph, formatExplorerMoveLabel } from '../src/explorer.js';
+import { buildExplorerGraph, findExplorerMoveEdges, formatExplorerMoveLabel } from '../src/explorer.js';
 
 describe('repertoire explorer graph', () => {
   it('builds legal move edges and reaches the exact resulting FEN', () => {
@@ -16,6 +16,23 @@ describe('repertoire explorer graph', () => {
     const expected = new Chess();
     expected.move('e4');
     expect(normalizeFen(e4.fen)).toBe(normalizeFen(expected.fen()));
+  });
+
+  it('finds the recorded continuations for a move played on the board', () => {
+    const parsed = parsePgnCollection('[Event "Board navigation"]\\n[Result "*"]\\n\\n1. e4 e5 2. Nf3 Nc6 *');
+    const graph = buildExplorerGraph(parsed.positions);
+    const root = graph.roots[0];
+
+    expect(findExplorerMoveEdges(graph, root.fen, 'e2e4', root.key).map(edge => edge.san)).toEqual(['e4']);
+    expect(findExplorerMoveEdges(graph, root.fen, 'd2d4', root.key)).toHaveLength(0);
+  });
+
+  it('can find a continuation by position when free exploration reaches a transposed node', () => {
+    const parsed = parsePgnCollection('[Event "Transposed lookup"]\\n[Result "*"]\\n\\n1. Nf3 Nf6 2. g3 g6 3. Bg2 *');
+    const graph = buildExplorerGraph(parsed.positions);
+    const afterNf3 = graph.roots[0].edges.find(edge => edge.san === 'Nf3').target;
+
+    expect(findExplorerMoveEdges(graph, afterNf3.fen, 'g2g3').map(edge => edge.san)).toContain('g3');
   });
 
   it('keeps transposed routes separate and links the alternative to the principal line', () => {
