@@ -62,9 +62,9 @@ function boardMarkup(fen) {
       const fromRank = fromSquare ? Number(fromSquare[1]) : 1;
       const toFile = file.charCodeAt(0)-97;
       const toRank = Number(squareName[1]);
-      const displayCol = value => state.boardFlipped ? 7-value : value;
-      const displayRow = value => state.boardFlipped ? value-1 : 8-value;
-      const moveStyle = movedTo ? ' style="--move-x:'+((displayCol(fromFile)-displayCol(toFile))*100)+'%;--move-y:'+((displayRow(fromRank)-displayRow(toRank))*100)+'%"' : '';
+      const screenCol = value => state.boardFlipped ? 7-value : value;
+      const screenRow = value => state.boardFlipped ? value-1 : 8-value;
+      const moveStyle = movedTo ? ' style="--move-x:'+((screenCol(fromFile)-screenCol(toFile))*100)+'%;--move-y:'+((screenRow(fromRank)-screenRow(toRank))*100)+'%"' : '';
       const fileLabel = displayRow === 7;
       const rankLabel = state.boardFlipped ? displayCol === 7 : displayCol === 0;
       squares.push('<button type="button" class="square '+(isLight?'light':'dark')+' '+(selected?'selected':'')+' '+(last?'last-move':'')+' '+(target?'legal-target':'')+'" data-square="'+squareName+'" aria-label="'+squareName+(square?', peça '+square.type:', vazia')+'" draggable="'+Boolean(square && square.color === chess.turn() && !state.revealed)+'">'+(glyph?'<span class="piece-glyph '+(square.color==='w'?'piece-white':'piece-black')+(movedTo?' piece-animate':'')+'"'+moveStyle+'>'+glyph+'</span>':'')+(fileLabel?'<span class="coord file-coord">'+file+'</span>':'')+(rankLabel?'<span class="coord rank-coord">'+(8-rankIndex)+'</span>':'')+'</button>');
