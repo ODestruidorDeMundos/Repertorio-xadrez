@@ -170,3 +170,6 @@
 /* Transposition references jump to the matching node on the principal line. */
 .tree-transposition{cursor:pointer;text-align:left;font:600 10px 'DM Mono',monospace}
 .tree-transposition:hover{border-color:#b7ed73;background:#31452f;color:#e5f3c9}
+
+.explorer-move-feedback{margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--panel2);color:var(--muted);font-size:12px;line-height:1.5}
+.explorer-board-card .square{touch-action:manipulation}
