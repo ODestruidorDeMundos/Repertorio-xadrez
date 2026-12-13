@@ -585,15 +585,18 @@ document.querySelectorAll('.nav-item').forEach(btn=>btn.addEventListener('click'
 $('#import-trigger').addEventListener('click',()=>$('#pgn-file').click());
 $('#pgn-file').addEventListener('change',async e=>{try{if(e.target.files[0])await importPgnFile(e.target.files[0]);}catch(err){toast(`Erro no PGN: ${err.message}`);}finally{e.target.value='';}});
 document.addEventListener('keydown', e => {
-  const target = e.target;
-  if ((target instanceof Element && target.closest('input,textarea,select,[contenteditable="true"]')) || e.altKey || e.ctrlKey || e.metaKey) return;
   const ratingKey = ({ Digit1: '1', Digit2: '2', Digit3: '3', Digit4: '4', Numpad1: '1', Numpad2: '2', Numpad3: '3', Numpad4: '4' })[e.code] ?? e.key;
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  // Depois de conferir o lance, o foco pode continuar no campo de SAN (agora desabilitado).
+  // Nesse estado, os atalhos de avaliação precisam funcionar mesmo com esse campo focado.
   if (state.view === 'study' && state.revealed && ['1','2','3','4'].includes(ratingKey)) {
     e.preventDefault();
     e.stopImmediatePropagation();
     rateCard(Number(ratingKey));
     return;
   }
+  const target = e.target;
+  if (target instanceof Element && target.closest('input,textarea,select,[contenteditable="true"]')) return;
   const view = { '1': 'study', '2': 'repertoire', '3': 'stats' }[ratingKey];
   if (view && !state.revealed) { state.view = view; render(); }
 }, true);
