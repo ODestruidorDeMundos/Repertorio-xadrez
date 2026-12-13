@@ -353,7 +353,7 @@ async function importPgnFile(file) {
 function renderExplorerNode(node, depth, rendered, arrivedBy = '') {
   const nodeId = state.explorerNodes.push(node) - 1;
   if (rendered.has(node.key)) {
-    return '<button type="button" class="tree-transposition" data-tree-select="' + nodeId + '" title="Esta posição já aparece em outro ramo">↗ Transposição · ver posição compartilhada</button>';
+    return '<button type="button" class="tree-transposition" data-tree-select="' + nodeId + '" title="Esta posição já aparece em outro ramo">↗ Posição compartilhada · ver</button>';
   }
   rendered.add(node.key);
   const hasMoves = node.edges.length > 0;
@@ -362,33 +362,60 @@ function renderExplorerNode(node, depth, rendered, arrivedBy = '') {
   const turn = node.position ? (node.position.color === 'w' ? 'Brancas jogam' : 'Pretas jogam') : 'Fim da linha';
   const selected = state.explorerSelectedKey === node.key ? ' tree-node-selected' : '';
   const status = node.position ? (Number(node.position.reps ?? 0) > 0 ? 'REVISADA' : 'NOVA') : 'FINAL';
-  let content = '';
-  if (expanded && hasMoves) {
-    content = '<div class="tree-branches">' + node.edges.map((edge, edgeIndex) => {
-      const edgeId = state.explorerEdges.push(edge) - 1;
-      const moveLabel = formatExplorerMoveLabel(node.fen, edge.san);
-      const edgeKey = edge.source.key + '|' + edge.uci + '|' + edge.target.key;
-      const matched = state.explorerMatchedEdgeKeys.includes(edgeKey);
-      const active = matched || state.explorerSelectedKey === edge.target.key ? ' tree-move-selected' : '';
-      const autoMatch = matched ? ' tree-move-auto-match' : '';
-      const annotations = annotationLabels({ annotations: edge.annotations });
-      const annotationMarkup = annotations.length
-        ? '<span class="tree-annotations">' + annotations.map(item => '<span title="' + escapeHtml(item.label) + '">' + escapeHtml(item.symbol) + '</span>').join('') + '</span>'
-        : '';
-      const comments = edge.comments.length
-        ? '<span class="tree-comment">' + edge.comments.map(escapeHtml).join(' · ') + '</span>'
-        : '';
-      const child = edge.transposition
-        ? '<button type="button" class="tree-transposition" data-tree-edge="' + edgeId + '" title="Ir para a posição equivalente na linha principal">↗ Transpõe para a linha principal · ir ao lance correspondente</button>'
-        : renderExplorerNode(edge.target, depth + 1, rendered, moveLabel);
-      return '<div class="tree-branch"><div class="tree-move-row"><button type="button" class="tree-move' + active + autoMatch + '" data-tree-edge="' + edgeId + '"><span>' + escapeHtml(moveLabel) + '</span>' + annotationMarkup + '</button>' + (node.edges.length > 1 ? '<span class="tree-line-kind">' + (edgeIndex === 0 ? 'Principal' : 'Alternativa') + '</span>' : '') + (edge.sourceGames.length ? '<span class="tree-source">PGN ' + edge.sourceGames.join(', ') + '</span>' : '') + '</div>' + comments + child + '</div>';
-    }).join('') + '</div>';
-  } else if (hasMoves) {
-    content = '<div class="tree-collapsed-note">' + node.edges.length + ' continuação(ões) recolhida(s)</div>';
-  } else {
-    content = '<div class="tree-collapsed-note">Nenhum lance seguinte cadastrado.</div>';
+  const branches = expanded && hasMoves
+    ? '<div class="tree-branches">' + node.edges.map((edge, index) => renderExplorerBranch(edge, depth + 1, rendered, index, node.edges.length)).join('') + '</div>'
+    : hasMoves
+      ? '<div class="tree-collapsed-note">' + node.edges.length + ' continuação(ões) recolhida(s)</div>'
+      : '<div class="tree-collapsed-note">Nenhum lance seguinte cadastrado.</div>';
+  return '<section class="tree-node' + selected + '" style="--tree-depth:' + Math.min(depth, 12) + '"><div class="tree-node-heading"><button type="button" class="tree-node-toggle" data-tree-toggle="' + nodeId + '" ' + (!hasMoves ? 'disabled' : '') + '>' + (hasMoves ? (expanded ? '⊖' : '⊕') : '•') + '</button><button type="button" class="tree-node-title" data-tree-select="' + nodeId + '">' + escapeHtml(heading) + '</button><span class="tree-turn">' + turn + '</span><span class="tree-status">' + status + '</span></div>' + branches + '</section>';
+}
+function renderExplorerBranch(firstEdge, depth, rendered, branchIndex, siblingCount) {
+  const parts = [];
+  let edge = firstEdge;
+  let first = true;
+  let nested = '';
+  while (edge) {
+    const edgeId = state.explorerEdges.push(edge) - 1;
+    const moveLabel = formatExplorerMoveLabel(edge.source.fen, edge.san);
+    const edgeKey = edge.source.key + '|' + edge.uci + '|' + edge.target.key;
+    const matched = state.explorerMatchedEdgeKeys.includes(edgeKey);
+    const active = matched || state.explorerSelectedKey === edge.target.key ? ' tree-move-selected' : '';
+    const autoMatch = matched ? ' tree-move-auto-match' : '';
+    const annotations = annotationLabels({ annotations: edge.annotations });
+    const annotationMarkup = annotations.length
+      ? '<span class="tree-annotations">' + annotations.map(item => '<span title="' + escapeHtml(item.label) + '">' + escapeHtml(item.symbol) + '</span>').join('') + '</span>'
+      : '';
+    const comments = edge.comments.length
+      ? '<span class="tree-comment">' + edge.comments.map(escapeHtml).join(' · ') + '</span>'
+      : '';
+    const kind = first && siblingCount > 1
+      ? '<span class="tree-line-kind">' + (branchIndex === 0 ? 'Principal' : 'Alternativa') + '</span>'
+      : '';
+    const source = first && edge.sourceGames.length ? '<span class="tree-source">PGN ' + edge.sourceGames.join(', ') + '</span>' : '';
+    const transposition = edge.transposition
+      ? '<button type="button" class="tree-transposition" data-tree-edge="' + edgeId + '" title="Ir para a posição equivalente na linha principal">↗ Transpõe para a linha principal</button>'
+      : '';
+    parts.push('<span class="tree-ply"><button type="button" class="tree-move' + active + autoMatch + '" data-tree-edge="' + edgeId + '"><span>' + escapeHtml(moveLabel) + '</span>' + annotationMarkup + '</button>' + kind + source + comments + '</span>');
+    if (edge.transposition) {
+      nested = transposition;
+      break;
+    }
+    const target = edge.target;
+    if (rendered.has(target.key)) {
+      const targetId = state.explorerNodes.push(target) - 1;
+      nested = '<button type="button" class="tree-transposition" data-tree-select="' + targetId + '" title="Esta posição já aparece em outro ramo">↗ Posição compartilhada · ver</button>';
+      break;
+    }
+    if (target.edges.length === 1) {
+      rendered.add(target.key);
+      edge = target.edges[0];
+      first = false;
+      continue;
+    }
+    nested = renderExplorerNode(target, depth, rendered, moveLabel);
+    break;
   }
-  return '<section class="tree-node' + selected + '" style="--tree-depth:' + Math.min(depth, 12) + '"><div class="tree-node-heading"><button type="button" class="tree-node-toggle" data-tree-toggle="' + nodeId + '" ' + (!hasMoves ? 'disabled' : '') + '>' + (hasMoves ? (expanded ? '▾ ' : '▸ ') : '• ') + escapeHtml(heading) + '</button><span class="tree-turn">' + turn + '</span><button type="button" class="tree-position-button" data-tree-select="' + nodeId + '">Ver</button></div>' + content + '</section>';
+  return '<div class="tree-branch"><div class="tree-line' + (branchIndex === 0 ? ' tree-line-principal' : '') + '">' + parts.join('<span class="tree-sequence-link" aria-hidden="true"></span>') + '</div>' + (nested ? '<div class="tree-line-continuation">' + nested + '</div>' : '') + '</div>';
 }
 function renderExplorer() {
   const graph = buildExplorerGraph(state.positions);
