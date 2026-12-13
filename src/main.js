@@ -228,12 +228,27 @@ function renderRepertoire() {
   $('#archive-repertoire')?.addEventListener('click', async () => { const active=state.repertoires.find(item=>item.id===state.activeRepertoireId); if(!active || active.legacy){toast('O repertório com dados anteriores não pode ser arquivado.');return;} if(!confirm('Arquivar este repertório? Os cartões e o histórico serão preservados.'))return; await putRepertoire({...active,archived:true}); state.activeRepertoireId=LEGACY_REPERTOIRE_ID; await setSetting('activeRepertoireId',state.activeRepertoireId); await loadPositions(); render(); });
   $('#delete-repertoire')?.addEventListener('click', async () => {
     const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
-    if (!active || active.legacy) { toast('O repertório anterior é protegido contra exclusão.'); return; }
+    if (!active) { toast('Selecione um repertório para excluir.'); return; }
     const count = state.positions.length;
-    if (!confirm('Excluir definitivamente "' + active.name + '" e suas ' + count + ' posições? O histórico FSRS ligado a elas também será apagado. Esta ação não pode ser desfeita. Recomendamos exportar um backup antes.')) return;
+    const legacyWarning = active.legacy
+      ? ' ATENÇÃO: este é o repertório legado, com seus estudos anteriores. '
+      : ' ';
+    const confirmation = 'Excluir definitivamente "' + active.name + '"?' + legacyWarning +
+      'Serão apagadas ' + count + ' posições e todo o histórico FSRS ligado a elas. ' +
+      'Os outros repertórios e os arquivos de backup exportados continuarão intactos. ' +
+      'Esta ação não pode ser desfeita. Recomendamos exportar um backup JSON antes.';
+    if (!confirm(confirmation)) return;
     try {
       await deleteRepertoireData(active.id);
-      const next = state.repertoires.find(item => item.id !== active.id && !item.archived) ?? state.repertoires.find(item => item.id === LEGACY_REPERTOIRE_ID);
+      let next = state.repertoires.find(item => item.id !== active.id && !item.archived);
+      if (!next) {
+        next = {
+          id: globalThis.crypto?.randomUUID?.() ?? `rep-${Date.now()}`,
+          name: 'Meu novo repertório', opening: 'Novo repertório', color: 'both',
+          archived: false, createdAt: new Date().toISOString()
+        };
+        await putRepertoire(next);
+      }
       state.activeRepertoireId = next.id;
       state.current = null; state.revealed = false; state.boardFen = null;
       state.selectedSquare = null; state.legalTargets = []; state.lastPlayedMoves = []; state.lastMoveSquares = [];
