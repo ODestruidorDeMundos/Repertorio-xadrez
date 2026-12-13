@@ -46,4 +46,13 @@ describe('repertoire explorer graph', () => {
     expect(graph.roots).toHaveLength(2);
     expect(graph.roots[0].key).not.toBe(graph.roots[1].key);
   });
+  it('formats move numbers from the actual FEN, not the shared node card', () => {
+    const chess = new Chess();
+    ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6'].forEach(san => chess.move(san));
+    expect(formatExplorerMoveLabel(chess.fen(), 'Be2')).toBe('4. Be2');
+
+    chess.move('d3');
+    expect(formatExplorerMoveLabel(chess.fen(), 'Be7')).toBe('4... Be7');
+  });
+
 });
