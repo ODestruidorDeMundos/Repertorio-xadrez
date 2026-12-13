@@ -5,7 +5,7 @@ import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } fro
 import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [] };
+const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 
 function toast(message) {
@@ -24,6 +24,8 @@ function chooseCard() {
   const activeRepertoire = state.repertoires.find(item => item.id === state.activeRepertoireId);
   const queue = state.positions.filter(p => (activeRepertoire?.color === 'both' || !activeRepertoire?.color || p.color === activeRepertoire.color) && isDue(p.schedule)).sort((a,b) => new Date(a.schedule?.dueAt ?? 0) - new Date(b.schedule?.dueAt ?? 0));
   if (!state.current || !queue.some(p => p.id === state.current.id)) {
+    if (state.playbackTimer) clearTimeout(state.playbackTimer);
+    state.playbackTimer = null; state.isPlayingLine = false;
     state.current = queue[0] ?? null;
     state.revealed = false;
     state.boardFlipped = state.current?.color === 'b';
@@ -98,7 +100,7 @@ function boardMarkup(fen) {
   return '<div class="board-shell"><div class="board '+(state.boardFlipped?'board-flipped':'')+'" id="interactive-board" role="group" aria-label="Tabuleiro de xadrez interativo">'+squares.join('')+arrow+'</div></div>';
 }
 function selectBoardSquare(squareName) {
-  if (!state.current || state.revealed) return;
+  if (!state.current || state.revealed || state.isPlayingLine) return;
   const chess = new Chess(state.boardFen ?? state.current.fen);
   const pieceAt = chess.get(squareName);
   if (state.selectedSquare && state.legalTargets.includes(squareName)) {
@@ -154,6 +156,44 @@ function bindInteractiveBoard() {
     });
   });
 }
+function startLinePlayback() {
+  const card = state.current;
+  if (!card?.replayMoves?.length || !card.replayStartFen || state.isPlayingLine) return;
+  if (state.playbackTimer) clearTimeout(state.playbackTimer);
+  state.isPlayingLine = true;
+  state.replayIndex = 0;
+  state.boardFen = card.replayStartFen;
+  state.lastPlayedMoves = [];
+  state.lastMoveSquares = [];
+  renderStudy();
+  const step = () => {
+    if (!state.isPlayingLine || state.current?.id !== card.id) return;
+    if (state.replayIndex >= card.replayMoves.length) {
+      state.boardFen = card.fen;
+      state.isPlayingLine = false;
+      state.playbackTimer = null;
+      renderStudy();
+      const feedback = $('#feedback');
+      if (feedback) feedback.textContent = 'Chegamos à posição ' + card.ply + '. Agora tente lembrar o lance do repertório.';
+      return;
+    }
+    const uci = card.replayMoves[state.replayIndex++];
+    try {
+      const chess = new Chess(state.boardFen);
+      const move = chess.move({ from: uci.slice(0,2), to: uci.slice(2,4), ...(uci.length > 4 ? { promotion: uci[4] } : {}) });
+      if (!move) throw new Error('Lance inválido na sequência');
+      state.boardFen = chess.fen();
+      state.lastPlayedMoves = [move.san];
+      state.lastMoveSquares = [move.from, move.to];
+      renderStudy();
+      state.playbackTimer = setTimeout(step, 190);
+    } catch (error) {
+      state.isPlayingLine = false; state.playbackTimer = null; state.boardFen = card.fen;
+      renderStudy(); toast('Não foi possível reproduzir esta linha: ' + error.message);
+    }
+  };
+  state.playbackTimer = setTimeout(step, 180);
+}
 function renderStudy() {
   chooseCard();
   if (!state.current) {
@@ -162,15 +202,16 @@ function renderStudy() {
     return;
   }
   const card = state.current;
-  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${card.ply}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${boardMarkup(state.boardFen ?? card.fen)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button><span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div><div class="move-notation move-notation-prominent" aria-live="polite"><span>POSIÇÃO ${card.ply} · LANCE ESPERADO</span><strong>${card.expectedSan ?? '—'}</strong>${state.lastPlayedMoves.length ? '<small>Últimos lances: '+state.lastPlayedMoves.join(' · ')+'</small>' : ''}</div><div class="move-entry"><input id="move-answer" placeholder="Digite seu lance em SAN (ex.: Nf3)" autocomplete="off" ${state.revealed?'disabled':''}/><button class="button" id="check-move">${state.revealed?'Lance registrado':'Conferir'}</button></div><p class="hint" id="feedback">${state.revealed?'Lance registrado! Escolha uma avaliação (De novo, Difícil, Bom ou Fácil) para salvar no FSRS e avançar para a próxima posição.': 'Mova uma peça com clique/toque ou arraste no computador. Você também pode digitar o lance em SAN. Os destinos legais ficam destacados.'}</p>${state.revealed?`<div class="rating-row" role="group" aria-label="Avalie sua recuperação"><button class="button rating-again" data-rating="1"><kbd>1</kbd> De novo</button><button class="button button-quiet" data-rating="2"><kbd>2</kbd> Difícil</button><button class="button button-quiet" data-rating="3"><kbd>3</kbd> Bom</button><button class="button rating-easy" data-rating="4"><kbd>4</kbd> Fácil</button></div>`:''}</div><div class="side-stack"><div class="card"><div class="eyebrow">NA FILA</div><div class="metric">${state.positions.filter(p=>(state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color==='both' || !state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color || p.color===state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color) && isDue(p.schedule)).length}</div><div class="metric-label">posições vencidas ou novas</div></div><div class="card"><div class="eyebrow">REVISÕES FEITAS</div><div class="metric">${state.positions.reduce((n,p)=>n+p.reps,0)}</div><div class="metric-label">respostas registradas neste repertório</div></div><div class="card"><div class="eyebrow">PRÓXIMA REVISÃO</div><div class="metric metric-small" id="next-review-countdown">${nextReviewLabel()}</div><div class="metric-label">estimativa baseada nos vencimentos FSRS</div></div><div class="card"><div class="eyebrow">COMO FUNCIONA</div><p class="hint">O agendador FSRS calcula o próximo intervalo. Sua avaliação registra a dificuldade de recuperação da posição.</p></div></div></div>`;
+  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${card.ply}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${boardMarkup(state.boardFen ?? card.fen)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button>${card.replayMoves?.length ? '<button class="icon-button" id="play-line" type="button" '+(state.isPlayingLine?'disabled':'')+'>'+(state.isPlayingLine?'▶ Reproduzindo…':'▶ Reproduzir linha até aqui')+'</button>' : ''}<span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div><div class="move-notation move-notation-prominent" aria-live="polite"><span>POSIÇÃO ${card.ply} · LANCE ESPERADO</span><strong>${card.expectedSan ?? '—'}</strong>${state.lastPlayedMoves.length ? '<small>Últimos lances: '+state.lastPlayedMoves.join(' · ')+'</small>' : ''}</div><div class="move-entry"><input id="move-answer" placeholder="Digite seu lance em SAN (ex.: Nf3)" autocomplete="off" ${state.revealed?'disabled':''}/><button class="button" id="check-move">${state.revealed?'Lance registrado':'Conferir'}</button></div><p class="hint" id="feedback">${state.revealed?'Lance registrado! Escolha uma avaliação (De novo, Difícil, Bom ou Fácil) para salvar no FSRS e avançar para a próxima posição.': 'Mova uma peça com clique/toque ou arraste no computador. Você também pode digitar o lance em SAN. Os destinos legais ficam destacados.'}</p>${state.revealed?`<div class="rating-row" role="group" aria-label="Avalie sua recuperação"><button class="button rating-again" data-rating="1"><kbd>1</kbd> De novo</button><button class="button button-quiet" data-rating="2"><kbd>2</kbd> Difícil</button><button class="button button-quiet" data-rating="3"><kbd>3</kbd> Bom</button><button class="button rating-easy" data-rating="4"><kbd>4</kbd> Fácil</button></div>`:''}</div><div class="side-stack"><div class="card"><div class="eyebrow">NA FILA</div><div class="metric">${state.positions.filter(p=>(state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color==='both' || !state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color || p.color===state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color) && isDue(p.schedule)).length}</div><div class="metric-label">posições vencidas ou novas</div></div><div class="card"><div class="eyebrow">REVISÕES FEITAS</div><div class="metric">${state.positions.reduce((n,p)=>n+p.reps,0)}</div><div class="metric-label">respostas registradas neste repertório</div></div><div class="card"><div class="eyebrow">PRÓXIMA REVISÃO</div><div class="metric metric-small" id="next-review-countdown">${nextReviewLabel()}</div><div class="metric-label">estimativa baseada nos vencimentos FSRS</div></div><div class="card"><div class="eyebrow">COMO FUNCIONA</div><p class="hint">O agendador FSRS calcula o próximo intervalo. Sua avaliação registra a dificuldade de recuperação da posição.</p></div></div></div>`;
   bindInteractiveBoard();
   $('#flip-board').addEventListener('click',()=>{state.boardFlipped=!state.boardFlipped;renderStudy();});
+  $('#play-line')?.addEventListener('click', startLinePlayback);
   $('#check-move').addEventListener('click', checkMove);
   $('#move-answer').addEventListener('keydown', e => { if(e.key==='Enter') checkMove(); });
   document.querySelectorAll('[data-rating]').forEach(btn => btn.addEventListener('click', () => rateCard(Number(btn.dataset.rating))));
 }
 function checkMove() {
-  const card = state.current; if (!card || state.revealed) return;
+  const card = state.current; if (!card || state.revealed || state.isPlayingLine) return;
   const answer = $('#move-answer').value.trim();
   if (!answer) { $('#feedback').textContent = 'Digite um lance ou mova uma peça no tabuleiro.'; return; }
   try {
