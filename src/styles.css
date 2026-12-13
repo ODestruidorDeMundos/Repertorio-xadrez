@@ -84,3 +84,5 @@
 
 /* Make the animated piece occupy its full square so percentage travel equals square-to-square distance. */
 .square .piece-glyph{width:100%;height:100%;display:grid;place-items:center}
+
+/* Improved contrast for white and black piece glyphs. */
