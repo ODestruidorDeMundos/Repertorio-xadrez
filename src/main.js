@@ -236,6 +236,7 @@ function renderStudy() {
   if (!state.current) {
     $('#view-root').innerHTML = `<div class="empty-state"><div class="empty-icon">♞</div><h2>Seu repertório está em dia!</h2><p>Não há posições pendentes para revisar neste momento. Quando chegar o próximo vencimento, o treino aparecerá aqui automaticamente.</p><div class="empty-next-review"><span>PRÓXIMA SESSÃO DE TREINO</span><strong id="next-review-countdown">${escapeHtml(nextReviewLabel())}</strong></div><button class="button" id="empty-import">＋ Importar PGN</button></div>`;
     $('#empty-import')?.addEventListener('click', () => $('#pgn-file').click());
+    renderWorkspaceRails();
     return;
   }
   const card = state.current;
@@ -243,6 +244,7 @@ function renderStudy() {
   bindInteractiveBoard();
   $('#flip-board').addEventListener('click',()=>{state.boardFlipped=!state.boardFlipped;renderStudy();});
   $('#play-line')?.addEventListener('click', startLinePlayback);
+  renderWorkspaceRails();
 }
 function checkMove() {
   const card = state.current; if (!card || state.revealed || state.isPlayingLine) return;
