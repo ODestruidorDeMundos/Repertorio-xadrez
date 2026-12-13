@@ -39,6 +39,19 @@ function chooseCard() {
 function expectedMoveUci(card) {
   return (card?.acceptedMoves ?? []).find(answer => answer.uci)?.uci ?? card?.expectedUci ?? null;
 }
+function nextReviewLabel() {
+  const next = state.positions.map(p => p.schedule?.dueAt ? new Date(p.schedule.dueAt) : null)
+    .filter(date => date && Number.isFinite(date.getTime())).sort((a,b) => a-b)[0];
+  if (!next) return 'Ainda não há revisão futura agendada';
+  const ms = next.getTime() - Date.now();
+  if (ms <= 0) return 'Há posições para revisar agora';
+  const minutes = Math.ceil(ms / 60000);
+  if (minutes < 60) return 'Em aproximadamente ' + minutes + ' min';
+  const hours = Math.ceil(minutes / 60);
+  if (hours < 24) return 'Em aproximadamente ' + hours + ' h';
+  const days = Math.ceil(hours / 24);
+  return 'Em aproximadamente ' + days + ' dia(s)';
+}
 function boardMarkup(fen) {
   const chess = new Chess(fen);
   const board = chess.board();
@@ -149,7 +162,7 @@ function renderStudy() {
     return;
   }
   const card = state.current;
-  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${card.ply}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${boardMarkup(state.boardFen ?? card.fen)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button><span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div>${state.lastPlayedMoves.length ? '<div class="move-notation" aria-live="polite"><span>ÚLTIMOS LANCES</span><strong>'+state.lastPlayedMoves.map((san,index)=>(index+1)+'. '+san).join('　')+'</strong></div>' : ''}<div class="move-entry"><input id="move-answer" placeholder="Digite seu lance em SAN (ex.: Nf3)" autocomplete="off" ${state.revealed?'disabled':''}/><button class="button" id="check-move">${state.revealed?'Lance registrado':'Conferir'}</button></div><p class="hint" id="feedback">${state.revealed?'Lance registrado! Escolha uma avaliação (De novo, Difícil, Bom ou Fácil) para salvar no FSRS e avançar para a próxima posição.': 'Mova uma peça com clique/toque ou arraste no computador. Você também pode digitar o lance em SAN. Os destinos legais ficam destacados.'}</p>${state.revealed?`<div class="rating-row" role="group" aria-label="Avalie sua recuperação"><button class="button rating-again" data-rating="1">De novo</button><button class="button button-quiet" data-rating="2">Difícil</button><button class="button button-quiet" data-rating="3">Bom</button><button class="button rating-easy" data-rating="4">Fácil</button></div>`:''}</div><div class="side-stack"><div class="card"><div class="eyebrow">NA FILA</div><div class="metric">${state.positions.filter(p=>(state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color==='both' || !state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color || p.color===state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color) && isDue(p.schedule)).length}</div><div class="metric-label">posições vencidas ou novas</div></div><div class="card"><div class="eyebrow">REVISÕES FEITAS</div><div class="metric">${state.positions.reduce((n,p)=>n+p.reps,0)}</div><div class="metric-label">respostas registradas neste repertório</div></div><div class="card"><div class="eyebrow">COMO FUNCIONA</div><p class="hint">O agendador FSRS calcula o próximo intervalo. Sua avaliação registra a dificuldade de recuperação da posição.</p></div></div></div>`;
+  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${card.ply}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${boardMarkup(state.boardFen ?? card.fen)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button><span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div><div class="move-notation move-notation-prominent" aria-live="polite"><span>POSIÇÃO ${card.ply} · LANCE ESPERADO</span><strong>${card.expectedSan ?? '—'}</strong>${state.lastPlayedMoves.length ? '<small>Últimos lances: '+state.lastPlayedMoves.join(' · ')+'</small>' : ''}</div><div class="move-entry"><input id="move-answer" placeholder="Digite seu lance em SAN (ex.: Nf3)" autocomplete="off" ${state.revealed?'disabled':''}/><button class="button" id="check-move">${state.revealed?'Lance registrado':'Conferir'}</button></div><p class="hint" id="feedback">${state.revealed?'Lance registrado! Escolha uma avaliação (De novo, Difícil, Bom ou Fácil) para salvar no FSRS e avançar para a próxima posição.': 'Mova uma peça com clique/toque ou arraste no computador. Você também pode digitar o lance em SAN. Os destinos legais ficam destacados.'}</p>${state.revealed?`<div class="rating-row" role="group" aria-label="Avalie sua recuperação"><button class="button rating-again" data-rating="1"><kbd>1</kbd> De novo</button><button class="button button-quiet" data-rating="2"><kbd>2</kbd> Difícil</button><button class="button button-quiet" data-rating="3"><kbd>3</kbd> Bom</button><button class="button rating-easy" data-rating="4"><kbd>4</kbd> Fácil</button></div>`:''}</div><div class="side-stack"><div class="card"><div class="eyebrow">NA FILA</div><div class="metric">${state.positions.filter(p=>(state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color==='both' || !state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color || p.color===state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color) && isDue(p.schedule)).length}</div><div class="metric-label">posições vencidas ou novas</div></div><div class="card"><div class="eyebrow">REVISÕES FEITAS</div><div class="metric">${state.positions.reduce((n,p)=>n+p.reps,0)}</div><div class="metric-label">respostas registradas neste repertório</div></div><div class="card"><div class="eyebrow">PRÓXIMA REVISÃO</div><div class="metric metric-small" id="next-review-countdown">${nextReviewLabel()}</div><div class="metric-label">estimativa baseada nos vencimentos FSRS</div></div><div class="card"><div class="eyebrow">COMO FUNCIONA</div><p class="hint">O agendador FSRS calcula o próximo intervalo. Sua avaliação registra a dificuldade de recuperação da posição.</p></div></div></div>`;
   bindInteractiveBoard();
   $('#flip-board').addEventListener('click',()=>{state.boardFlipped=!state.boardFlipped;renderStudy();});
   $('#check-move').addEventListener('click', checkMove);
@@ -323,6 +336,13 @@ async function loadPositions(){
 document.querySelectorAll('.nav-item').forEach(btn=>btn.addEventListener('click',()=>{state.view=btn.dataset.view;render();}));
 $('#import-trigger').addEventListener('click',()=>$('#pgn-file').click());
 $('#pgn-file').addEventListener('change',async e=>{try{if(e.target.files[0])await importPgnFile(e.target.files[0]);}catch(err){toast(`Erro no PGN: ${err.message}`);}finally{e.target.value='';}});
-window.addEventListener('keydown',e=>{if(e.target.matches('input,textarea'))return;const view={'1':'study','2':'repertoire','3':'stats'}[e.key];if(view){state.view=view;render();}});
+window.addEventListener('keydown',e=>{
+  if(e.target.matches('input,textarea,select,[contenteditable="true"]') || e.altKey || e.ctrlKey || e.metaKey) return;
+  if(state.view==='study' && state.revealed && ['1','2','3','4'].includes(e.key)) {
+    e.preventDefault(); rateCard(Number(e.key)); return;
+  }
+  const view={'1':'study','2':'repertoire','3':'stats'}[e.key];
+  if(view && !state.revealed){state.view=view;render();}
+});
 async function initialize() { await loadPositions(); render(); }
 initialize().catch(error => toast(`Falha ao iniciar o banco local: ${error.message}`));
