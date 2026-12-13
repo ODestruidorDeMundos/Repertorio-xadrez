@@ -3,13 +3,8 @@ import { normalizeFen } from './pgn.js';
 
 const START_FEN = new Chess().fen();
 
-/**
- * Formats a move using the actual position's FEN, not the representative
- * card stored on a shared node. This keeps move numbers correct after
- * transpositions reached through different move orders.
- */
 export function formatExplorerMoveLabel(fen, san) {
-  const fields = String(fen ?? '').trim().split(/\s+/);
+  const fields = String(fen ?? '').trim().split(/\\s+/);
   const sideToMove = fields[1];
   const moveNumber = Number(fields[5]);
   if (!Number.isInteger(moveNumber) || moveNumber < 1 || !['w', 'b'].includes(sideToMove)) return san;
@@ -19,87 +14,115 @@ export function formatExplorerMoveLabel(fen, san) {
 function moveFromUci(chess, uci) {
   if (!uci || uci.length < 4) return null;
   try {
-    return chess.move({
-      from: uci.slice(0, 2),
-      to: uci.slice(2, 4),
-      ...(uci.length > 4 ? { promotion: uci[4] } : {})
-    });
+    return chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), ...(uci.length > 4 ? { promotion: uci[4] } : {}) });
   } catch {
     return null;
   }
 }
 
 /**
- * Builds a repertoire graph from the already imported position cards.
- * Nodes are keyed by the first four FEN fields, so transpositions share
- * one node while every distinct move remains an incoming/outgoing edge.
- * This is a read-only projection: it never changes IndexedDB cards or FSRS.
+ * Builds a path-oriented tree. Equal positions reached by different move
+ * orders remain separate path nodes; alternative paths point to the
+ * corresponding node on the principal line instead of merging into it.
  */
 export function buildExplorerGraph(positions = []) {
-  const byKey = new Map();
+  const cardsByFen = new Map();
+  for (const position of positions) {
+    const fen = position.fen ?? position.positionKey;
+    if (fen) cardsByFen.set(normalizeFen(fen), position);
+  }
 
-  const ensureNode = fen => {
-    const key = normalizeFen(fen);
-    if (!byKey.has(key)) {
-      byKey.set(key, { key, fen, position: null, edges: [] });
-    }
-    return byKey.get(key);
-  };
-
+  const groups = new Map();
   for (const position of positions) {
     const fen = position.fen ?? position.positionKey;
     if (!fen) continue;
-    const node = ensureNode(fen);
-    node.position = node.position ?? position;
-    node.fen = position.fen ?? node.fen;
-  }
-
-  const rootFens = new Map();
-  for (const position of positions) {
-    if (position.replayStartFen) {
-      const key = normalizeFen(position.replayStartFen);
-      if (!rootFens.has(key)) rootFens.set(key, position.replayStartFen);
-    } else if (Number(position.ply) === 1 && position.fen) {
-      const key = normalizeFen(position.fen);
-      if (!rootFens.has(key)) rootFens.set(key, position.fen);
-    }
-  }
-  if (!rootFens.size && positions.length) rootFens.set(normalizeFen(START_FEN), START_FEN);
-
-  for (const fen of rootFens.values()) ensureNode(fen);
-
-  // Create edges only after all imported position nodes exist, so a move can
-  // point to the same shared node regardless of which PGN line reached it.
-  for (const node of [...byKey.values()]) {
-    if (!node.position) continue;
-    const position = node.position;
-    const answers = position.acceptedMoves?.length
-      ? position.acceptedMoves
-      : (position.expectedUci ? [{ uci: position.expectedUci, san: position.expectedSan }] : []);
-    for (const answer of answers) {
-      const chess = new Chess(position.fen);
-      const move = moveFromUci(chess, answer.uci);
-      if (!move) continue;
-      const destinationFen = chess.fen();
-      const target = ensureNode(destinationFen);
-      const edge = {
-        uci: answer.uci,
-        san: move.san || answer.san || answer.uci,
-        from: move.from,
-        to: move.to,
-        fen: destinationFen,
-        target,
-        source: node,
-        annotations: [...(position.annotations ?? [])],
-        comments: [...(position.comments ?? [])],
-        sourceGames: [...(position.sourceGames ?? [])]
-      };
-      if (!node.edges.some(existing => existing.uci === edge.uci && existing.target.key === target.key)) {
-        node.edges.push(edge);
+    const lines = (position.lines ?? []).filter(line => line.uci && Array.isArray(line.replayMoves));
+    if (lines.length) {
+      for (const line of lines) {
+        const id = line.game + '|' + line.path;
+        if (!groups.has(id)) groups.set(id, { id, game: Number(line.game) || 1, path: line.path, startFen: line.replayStartFen ?? position.replayStartFen ?? START_FEN, records: [] });
+        groups.get(id).records.push({ sequence: [...line.replayMoves, line.uci], position, line });
       }
+    } else {
+      const uci = position.expectedUci ?? position.acceptedMoves?.[0]?.uci;
+      if (!uci) continue;
+      const id = 'legacy|' + (position.id ?? normalizeFen(fen));
+      groups.set(id, { id, game: Number(position.sourceGames?.[0]) || 1, path: 'mainline', startFen: position.replayStartFen ?? START_FEN, records: [{ sequence: [...(position.replayMoves ?? []), uci], position, line: null }] });
     }
   }
 
-  const roots = [...rootFens.values()].map(fen => ensureNode(fen));
-  return { roots, nodes: [...byKey.values()], byKey };
+  const orderedGroups = [...groups.values()].map(group => {
+    group.records.sort((a, b) => a.sequence.length - b.sequence.length);
+    group.sequence = group.records.reduce((best, item) => item.sequence.length > best.length ? item.sequence : best, []);
+    return group;
+  }).filter(group => group.sequence.length)
+    .sort((a, b) => Number(b.path === 'mainline') - Number(a.path === 'mainline') || a.game - b.game || a.sequence.length - b.sequence.length);
+
+  const rootsByFen = new Map();
+  const nodes = [];
+  const byKey = new Map();
+  const prefixNodes = new Map();
+  const principalByFen = new Map();
+  const ensureRoot = fen => {
+    const fenKey = normalizeFen(fen);
+    if (!rootsByFen.has(fenKey)) {
+      const node = { key: 'root:' + fenKey, fen, position: cardsByFen.get(fenKey) ?? null, edges: [], primary: true };
+      rootsByFen.set(fenKey, node); nodes.push(node); byKey.set(node.key, node);
+      prefixNodes.set('root:' + fenKey, node);
+    }
+    return rootsByFen.get(fenKey);
+  };
+
+  for (const group of orderedGroups) {
+    const root = ensureRoot(group.startFen);
+    const isPrincipal = group.path === 'mainline' && !principalByFen.size;
+    let node = root;
+    const chess = new Chess(group.startFen);
+    const prefix = [];
+    for (const uci of group.sequence) {
+      const sourceFen = chess.fen();
+      const move = moveFromUci(chess, uci);
+      if (!move) break;
+      prefix.push(uci);
+      const targetFen = chess.fen();
+      const targetFenKey = normalizeFen(targetFen);
+      const sourceCard = cardsByFen.get(normalizeFen(sourceFen));
+      const targetPrincipal = principalByFen.get(targetFenKey);
+      const edge = {
+        uci, san: move.san, from: move.from, to: move.to, fen: targetFen,
+        source: node, annotations: [...(sourceCard?.annotations ?? [])],
+        comments: [...(sourceCard?.comments ?? [])],
+        sourceGames: [...(sourceCard?.sourceGames ?? [group.game])],
+        target: null, transposition: false
+      };
+
+      if (!isPrincipal && targetPrincipal && targetPrincipal !== node) {
+        edge.target = targetPrincipal;
+        edge.transposition = true;
+        if (!node.edges.some(item => item.uci === uci && item.target?.key === targetPrincipal.key)) node.edges.push(edge);
+        break;
+      }
+
+      const prefixKey = normalizeFen(group.startFen) + '|' + prefix.join(' ');
+      let target = prefixNodes.get(prefixKey);
+      if (!target) {
+        target = {
+          key: 'path:' + group.game + ':' + group.path + ':' + prefix.join('-'),
+          fen: targetFen,
+          position: cardsByFen.get(targetFenKey) ?? null,
+          edges: [],
+          primary: isPrincipal
+        };
+        prefixNodes.set(prefixKey, target);
+        nodes.push(target); byKey.set(target.key, target);
+      }
+      edge.target = target;
+      if (!node.edges.some(item => item.uci === uci && item.target?.key === target.key)) node.edges.push(edge);
+      node = target;
+      if (isPrincipal && !principalByFen.has(targetFenKey)) principalByFen.set(targetFenKey, target);
+    }
+  }
+
+  const roots = [...rootsByFen.values()];
+  return { roots, nodes, byKey, principalByFen };
 }
