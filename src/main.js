@@ -50,7 +50,7 @@ function boardMarkup(fen) {
       const file = files[displayCol];
       const squareName = file + (8-rankIndex);
       const square = board[rankIndex][file.charCodeAt(0)-97];
-      const isLight = (rankIndex + (file.charCodeAt(0)-97)) % 2 === 1;
+      const isLight = (rankIndex + (file.charCodeAt(0)-97)) % 2 === 0;
       const symbol = square ? piece[square.type] : '';
       const glyph = square && square.color === 'w' ? symbol.replace('♟','♙').replace('♜','♖').replace('♞','♘').replace('♝','♗').replace('♛','♕').replace('♚','♔') : symbol;
       const selected = state.selectedSquare === squareName;
@@ -71,7 +71,7 @@ function boardMarkup(fen) {
     const row = rank => state.boardFlipped ? rank-1 : 8-rank;
     const x1 = (col(fromFile)+0.5)*100, y1 = (row(fromRank)+0.5)*100;
     const x2 = (col(toFile)+0.5)*100, y2 = (row(toRank)+0.5)*100;
-    arrow = '<svg class="board-arrow" viewBox="0 0 800 800" aria-label="Lance esperado"><defs><marker id="expected-arrow-head" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#f05b43"/></marker></defs><path d="M'+x1*8+','+y1*8+' L'+x2*8+','+y2*8+'" marker-end="url(#expected-arrow-head)"/></svg>';
+    arrow = '<svg class="board-arrow" viewBox="0 0 800 800" aria-label="Lance esperado"><defs><marker id="expected-arrow-head" markerWidth="7" markerHeight="7" refX="5" refY="3" orient="auto"><path d="M0,0 L6,3 L0,6 Z" fill="#f05b43"/></marker></defs><path d="M'+x1+','+y1+' L'+x2+','+y2+'" marker-end="url(#expected-arrow-head)"/></svg>';
   }
   return '<div class="board-shell"><div class="board '+(state.boardFlipped?'board-flipped':'')+'" id="interactive-board" role="group" aria-label="Tabuleiro de xadrez interativo">'+squares.join('')+arrow+'</div></div>';
 }
