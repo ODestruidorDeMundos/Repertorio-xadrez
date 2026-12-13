@@ -174,7 +174,8 @@ function submitMove(move) {
     $('#feedback').style.color='var(--red)';
     return;
   }
-  state.hintArrow = null;\n  const acceptedText = accepted.map(answer => answer.san).join(' / ');
+  state.hintArrow = null;
+  const acceptedText = accepted.map(answer => answer.san).join(' / ');
   const playedGame = new Chess(card.fen);
   playedGame.move({ from: move.from, to: move.to, promotion: move.promotion });
   state.lastPlayedMoves = [move.san];
