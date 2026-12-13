@@ -26,6 +26,7 @@ function chooseCard() {
   if (!state.current || !queue.some(p => p.id === state.current.id)) {
     state.current = queue[0] ?? null;
     state.revealed = false;
+    state.boardFlipped = state.current?.color === 'b';
     state.boardFen = state.current?.fen ?? null;
     state.lastPlayedMoves = [];
     state.lastMoveSquares = [];
@@ -35,10 +36,11 @@ function boardMarkup(fen) {
   const chess = new Chess(fen);
   const board = chess.board();
   const files = state.boardFlipped ? 'hgfedcba'.split('') : 'abcdefgh'.split('');
-  const ranks = state.boardFlipped ? [0,1,2,3,4,5,6,7] : [7,6,5,4,3,2,1,0];
   const squares = [];
-  for (const rankIndex of ranks) {
-    for (const file of files) {
+  for (let displayRow = 0; displayRow < 8; displayRow++) {
+    const rankIndex = state.boardFlipped ? 7 - displayRow : displayRow;
+    for (let displayCol = 0; displayCol < 8; displayCol++) {
+      const file = files[displayCol];
       const squareName = file + (8-rankIndex);
       const square = board[rankIndex][file.charCodeAt(0)-97];
       const isLight = (rankIndex + (file.charCodeAt(0)-97)) % 2 === 1;
@@ -47,12 +49,12 @@ function boardMarkup(fen) {
       const selected = state.selectedSquare === squareName;
       const target = state.legalTargets.includes(squareName);
       const last = state.lastMoveSquares.includes(squareName);
-      const fileLabel = state.boardFlipped ? file === 'h' : file === 'a';
-      const rankLabel = state.boardFlipped ? rankIndex === 7 : rankIndex === 0;
+      const fileLabel = displayRow === 7;
+      const rankLabel = state.boardFlipped ? displayCol === 7 : displayCol === 0;
       squares.push('<button type="button" class="square '+(isLight?'light':'dark')+' '+(selected?'selected':'')+' '+(last?'last-move':'')+' '+(target?'legal-target':'')+'" data-square="'+squareName+'" aria-label="'+squareName+(square?', peça '+square.type:', vazia')+'" draggable="'+Boolean(square && square.color === chess.turn() && !state.revealed)+'">'+(glyph?'<span class="piece-glyph '+(square.color==='w'?'piece-white':'piece-black')+'">'+glyph+'</span>':'')+(fileLabel?'<span class="coord file-coord">'+file+'</span>':'')+(rankLabel?'<span class="coord rank-coord">'+(8-rankIndex)+'</span>':'')+'</button>');
     }
   }
-  return '<div class="board-shell"><div class="board" id="interactive-board" role="group" aria-label="Tabuleiro de xadrez interativo">'+squares.join('')+'</div></div>';
+  return '<div class="board-shell"><div class="board '+(state.boardFlipped?'board-flipped':'')+'" id="interactive-board" role="group" aria-label="Tabuleiro de xadrez interativo">'+squares.join('')+'</div></div>';
 }
 function selectBoardSquare(squareName) {
   if (!state.current || state.revealed) return;
@@ -119,7 +121,7 @@ function renderStudy() {
     return;
   }
   const card = state.current;
-  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${card.ply}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${boardMarkup(state.boardFen ?? card.fen)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button><span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div><div class="move-entry"><input id="move-answer" placeholder="Digite seu lance em SAN (ex.: Nf3)" autocomplete="off" ${state.revealed?'disabled':''}/><button class="button" id="check-move">${state.revealed?'Lance registrado':'Conferir'}</button></div><p class="hint" id="feedback">${state.revealed?'Lance registrado! Escolha uma avaliação (De novo, Difícil, Bom ou Fácil) para salvar no FSRS e avançar para a próxima posição.': 'Mova uma peça com clique/toque ou arraste no computador. Você também pode digitar o lance em SAN. Os destinos legais ficam destacados.'}</p>${state.revealed?`<div class="rating-row" style="display:flex;gap:7px;flex-wrap:wrap;margin-top:14px"><button class="button" data-rating="1">De novo</button><button class="button button-quiet" data-rating="2">Difícil</button><button class="button button-quiet" data-rating="3">Bom</button><button class="button button-quiet" data-rating="4">Fácil</button></div>`:''}</div><div class="side-stack"><div class="card"><div class="eyebrow">NA FILA</div><div class="metric">${state.positions.filter(p=>(state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color==='both' || !state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color || p.color===state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color) && isDue(p.schedule)).length}</div><div class="metric-label">posições vencidas ou novas</div></div><div class="card"><div class="eyebrow">REVISÕES FEITAS</div><div class="metric">${state.positions.reduce((n,p)=>n+p.reps,0)}</div><div class="metric-label">respostas registradas neste repertório</div></div><div class="card"><div class="eyebrow">COMO FUNCIONA</div><p class="hint">O agendador FSRS calcula o próximo intervalo. Sua avaliação registra a dificuldade de recuperação da posição.</p></div></div></div>`;
+  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${card.ply}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${boardMarkup(state.boardFen ?? card.fen)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button><span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div><div class="move-entry"><input id="move-answer" placeholder="Digite seu lance em SAN (ex.: Nf3)" autocomplete="off" ${state.revealed?'disabled':''}/><button class="button" id="check-move">${state.revealed?'Lance registrado':'Conferir'}</button></div><p class="hint" id="feedback">${state.revealed?'Lance registrado! Escolha uma avaliação (De novo, Difícil, Bom ou Fácil) para salvar no FSRS e avançar para a próxima posição.': 'Mova uma peça com clique/toque ou arraste no computador. Você também pode digitar o lance em SAN. Os destinos legais ficam destacados.'}</p>${state.revealed?`<div class="rating-row" role="group" aria-label="Avalie sua recuperação"><button class="button rating-again" data-rating="1">De novo</button><button class="button button-quiet" data-rating="2">Difícil</button><button class="button button-quiet" data-rating="3">Bom</button><button class="button rating-easy" data-rating="4">Fácil</button></div>`:''}</div><div class="side-stack"><div class="card"><div class="eyebrow">NA FILA</div><div class="metric">${state.positions.filter(p=>(state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color==='both' || !state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color || p.color===state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color) && isDue(p.schedule)).length}</div><div class="metric-label">posições vencidas ou novas</div></div><div class="card"><div class="eyebrow">REVISÕES FEITAS</div><div class="metric">${state.positions.reduce((n,p)=>n+p.reps,0)}</div><div class="metric-label">respostas registradas neste repertório</div></div><div class="card"><div class="eyebrow">COMO FUNCIONA</div><p class="hint">O agendador FSRS calcula o próximo intervalo. Sua avaliação registra a dificuldade de recuperação da posição.</p></div></div></div>`;
   bindInteractiveBoard();
   $('#flip-board').addEventListener('click',()=>{state.boardFlipped=!state.boardFlipped;renderStudy();});
   $('#check-move').addEventListener('click', checkMove);
