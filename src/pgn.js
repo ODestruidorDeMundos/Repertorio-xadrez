@@ -80,16 +80,16 @@ function addPosition(index, fen, move, metadata, branchPath, notation) {
   return position;
 }
 
-function walkNotationList(chess, notationList, metadata, branchPath, index, plyState, initialPreviousMove = null) {
+function walkNotationList(chess, notationList, metadata, branchPath, index, plyState, initialPreviousMove = null, replayContext = null) {
   let previousMove = initialPreviousMove;
+  const replayStartFen = replayContext?.startFen ?? metadata.replayStartFen ?? new Chess().fen();
+  let replayMovesSoFar = [...(replayContext?.moves ?? [])];
   for (const tuple of notationList ?? []) {
     const [moveNumber, whiteMove, blackMove] = tuple;
     for (const notation of [whiteMove, blackMove]) {
       if (!notation) continue;
       const before = chess.fen();
-      const replayMoves = branchPath === 'mainline'
-        ? chess.history({ verbose: true }).map(item => item.from + item.to + (item.promotion ?? ''))
-        : [];
+      const replayMoves = [...replayMovesSoFar];
       const legal = resolveLegalMove(chess, notation);
       const played = chess.move({ from: legal.from, to: legal.to, promotion: legal.promotion });
       if (!played) throw new Error(`Falha ao aplicar ${legal.san}.`);
@@ -97,7 +97,7 @@ function walkNotationList(chess, notationList, metadata, branchPath, index, plyS
       const position = addPosition(index, before, played, {
         ...metadata,
         ply: (moveNumber - 1) * 2 + (played.color === 'w' ? 1 : 2),
-        replayStartFen: branchPath === 'mainline' ? metadata.replayStartFen : null,
+        replayStartFen,
         replayMoves
       }, branchPath, notation);
       const playedUci = played.from + played.to + (played.promotion ?? '');
@@ -116,12 +116,13 @@ function walkNotationList(chess, notationList, metadata, branchPath, index, plyS
         }
       }
       previousMove = { position, uci: playedUci };
+      replayMovesSoFar.push(playedUci);
 
       // A RAV is an alternative to this move, so it starts from the pre-move FEN.
       for (let variantIndex = 0; variantIndex < (notation.variants ?? []).length; variantIndex += 1) {
         const branch = new Chess(before);
         const nextPath = `${branchPath} / ${moveNumber}${played.color === 'w' ? '.' : '...'} ${played.san} → var ${variantIndex + 1}`;
-        walkNotationList(branch, notation.variants[variantIndex], metadata, nextPath, index, { value: plyState.value }, previousMoveBeforeCurrent);
+        walkNotationList(branch, notation.variants[variantIndex], metadata, nextPath, index, { value: plyState.value }, previousMoveBeforeCurrent, { startFen: replayStartFen, moves: replayMoves });
       }
     }
   }
