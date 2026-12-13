@@ -162,3 +162,7 @@
 .explorer-fen code{color:#d3e2d4;font-size:10px;line-height:1.5;overflow-wrap:anywhere;white-space:normal}
 @media(max-width:900px){.explorer-layout{grid-template-columns:1fr}.explorer-tree-card{max-height:55vh;min-height:260px}.explorer-board-card{order:2}}
 @media(max-width:560px){.explorer-tree-card{padding:12px}.tree-node{margin-left:calc(min(var(--tree-depth),12) * 5px);padding-left:6px}.tree-turn{font-size:8px}.explorer-summary{gap:6px 12px;font-size:9px}}
+
+.tree-status{padding:2px 5px;border-radius:4px;background:#293a2d;color:#a9c995;font:8px 'DM Mono',monospace;white-space:nowrap}
+.tree-line-kind{padding:2px 5px;border-radius:4px;background:#293a2d;color:#c5d4c5;font:8px 'DM Mono',monospace;white-space:nowrap}
+.board-controls .icon-button:disabled{opacity:.38;cursor:not-allowed}

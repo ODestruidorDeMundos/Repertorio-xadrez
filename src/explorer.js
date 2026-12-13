@@ -76,6 +76,7 @@ export function buildExplorerGraph(positions = []) {
         to: move.to,
         fen: destinationFen,
         target,
+        source: node,
         annotations: [...(position.annotations ?? [])],
         comments: [...(position.comments ?? [])],
         sourceGames: [...(position.sourceGames ?? [])]
