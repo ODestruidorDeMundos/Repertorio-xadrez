@@ -72,3 +72,12 @@
 .board{position:relative}
 .board-arrow{position:absolute;inset:0;width:100%;height:100%;z-index:6;overflow:visible;pointer-events:none}
 .board-arrow path{fill:none;stroke:#f05b43;stroke-width:13;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 2px 2px #172017cc)}
+
+
+/* SAN move history and short piece travel animation */
+.move-notation{display:flex;align-items:center;justify-content:space-between;gap:12px;max-width:540px;margin:12px auto 0;padding:10px 13px;border:1px solid #52684d;border-radius:8px;background:#202b23;color:#edf2e7;font-size:12px}
+.move-notation span{font:10px 'DM Mono',monospace;letter-spacing:1px;color:var(--muted)}
+.move-notation strong{font:600 13px 'DM Mono',monospace;color:var(--green2)}
+.piece-glyph.piece-animate{animation:piece-travel .28s ease-out both}
+@keyframes piece-travel{from{transform:translate(var(--move-x),var(--move-y)) translateY(-2%)}to{transform:translateY(-2%)}}
+@media(max-width:560px){.move-notation{align-items:flex-start;flex-direction:column;gap:5px}}
