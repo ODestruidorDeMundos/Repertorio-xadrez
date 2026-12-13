@@ -9,7 +9,7 @@ const START_FEN = new Chess().fen();
  * transpositions reached through different move orders.
  */
 export function formatExplorerMoveLabel(fen, san) {
-  const fields = String(fen ?? '').trim().split(/\\s+/);
+  const fields = String(fen ?? '').trim().split(/\s+/);
   const sideToMove = fields[1];
   const moveNumber = Number(fields[5]);
   if (!Number.isInteger(moveNumber) || moveNumber < 1 || !['w', 'b'].includes(sideToMove)) return san;
