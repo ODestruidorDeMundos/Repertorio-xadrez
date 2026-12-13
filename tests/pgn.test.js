@@ -20,6 +20,14 @@ describe('PGN import with variations', () => {
     expect(result.positions.some(position => position.expectedSan === 'd5')).toBe(true);
   });
 
+  it('stores the exact move sequence on each PGN line reference', () => {
+    const result = parsePgnCollection('[Event "Line metadata"]\\n[Result "*"]\\n\\n1. e4 e5 2. Nf3 *');
+    const first = result.positions.find(position => position.expectedSan === 'Nf3');
+    expect(first.lines).toEqual(expect.arrayContaining([
+      expect.objectContaining({ game: 1, path: 'mainline', replayMoves: ['e2e4', 'e7e5'], uci: 'g1f3', san: 'Nf3' })
+    ]));
+  });
+
   it('keeps multiple legal answers when separate games transpose to the same position', () => {
     const pgn = [
       '[Event "A"]\n[Result "*"]\n\n1. Nf3 d5 2. g3 Nf6 3. Bg2 *',
