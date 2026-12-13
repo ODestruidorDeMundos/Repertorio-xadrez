@@ -38,7 +38,7 @@ describe('repertoire explorer graph', () => {
     const one = 'r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1';
     const two = 'r3k2r/8/8/8/8/8/8/R3K2R w KQ - 0 1';
     const graph = buildExplorerGraph([
-      { id: 'a', fen: one, positionKey: normalizeFen(one), replayStartFen: one, replayMoves: [], ply: 1, color: 'w', expectedUci: 'e1e2', acceptedMoves: [] },
+      { id: 'a', fen: one, positionKey: normalizeFen(one), replayStartFen: one, replayMoves: [], ply: 1, color: 'w', acceptedMoves: [] },
       { id: 'b', fen: two, positionKey: normalizeFen(two), replayStartFen: two, replayMoves: [], ply: 1, color: 'w', expectedUci: 'e1e2', acceptedMoves: [] }
     ]);
     expect(graph.roots).toHaveLength(2);

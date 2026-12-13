@@ -5,11 +5,15 @@ const START_FEN = new Chess().fen();
 
 function moveFromUci(chess, uci) {
   if (!uci || uci.length < 4) return null;
-  return chess.move({
-    from: uci.slice(0, 2),
-    to: uci.slice(2, 4),
-    ...(uci.length > 4 ? { promotion: uci[4] } : {})
-  });
+  try {
+    return chess.move({
+      from: uci.slice(0, 2),
+      to: uci.slice(2, 4),
+      ...(uci.length > 4 ? { promotion: uci[4] } : {})
+    });
+  } catch {
+    return null;
+  }
 }
 
 /**
