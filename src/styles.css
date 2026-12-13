@@ -166,3 +166,7 @@
 .tree-status{padding:2px 5px;border-radius:4px;background:#293a2d;color:#a9c995;font:8px 'DM Mono',monospace;white-space:nowrap}
 .tree-line-kind{padding:2px 5px;border-radius:4px;background:#293a2d;color:#c5d4c5;font:8px 'DM Mono',monospace;white-space:nowrap}
 .board-controls .icon-button:disabled{opacity:.38;cursor:not-allowed}
+
+/* Transposition references jump to the matching node on the principal line. */
+.tree-transposition{cursor:pointer;text-align:left;font:600 10px 'DM Mono',monospace}
+.tree-transposition:hover{border-color:#b7ed73;background:#31452f;color:#e5f3c9}
