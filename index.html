@@ -22,6 +22,7 @@
             <button class="nav-item" data-view="explorer"><span>⌘</span> Explorar</button>
             <button class="nav-item" data-view="stats"><span>▥</span> Estatísticas <kbd>3</kbd></button>
           </nav>
+          <section class="repertoire-rail"><div class="side-label">MEUS REPERTÓRIOS</div><div id="repertoire-list" class="repertoire-list"></div><button class="rail-import" id="rail-import">＋ Importar PGN</button></section>
           <div class="sidebar-bottom">
             <div class="side-label">SESSÃO DE HOJE</div>
             <div class="today-count"><strong id="due-count">0</strong><span>posições para revisar</span></div>
@@ -36,6 +37,7 @@
           </div>
           <div id="view-root"></div>
         </section>
+      <aside class="workspace-rail" id="workspace-rail" aria-label="Resumo do repertório"></aside>
       </main>
       <input id="pgn-file" type="file" accept=".pgn,.txt,text/plain" hidden />
       <div id="toast" role="status" aria-live="polite"></div>
