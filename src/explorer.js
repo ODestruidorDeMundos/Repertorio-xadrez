@@ -108,7 +108,8 @@ export function buildExplorerGraph(positions = []) {
         edge.target = targetPrincipal;
         edge.transposition = true;
         if (!node.edges.some(item => item.uci === uci && item.target?.key === targetPrincipal.key)) node.edges.push(edge);
-        break;
+        node = targetPrincipal;
+        continue;
       }
 
       const prefixKey = normalizeFen(group.startFen) + '|' + prefix.join(' ');
