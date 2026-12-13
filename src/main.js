@@ -693,7 +693,7 @@ function renderWorkspaceRails() {
   const list = $('#repertoire-list');
   if (list) {
     list.innerHTML = state.repertoires.filter(item => !item.archived).map(item => {
-      const count = state.positions.filter(position => (position.repertoireId ?? LEGACY_REPERTOIRE_ID) === item.id).length;
+      const count = (state.allPositions ?? state.positions).filter(position => (position.repertoireId ?? LEGACY_REPERTOIRE_ID) === item.id).length;
       return '<button type="button" class="repertoire-rail-item ' + (item.id === state.activeRepertoireId ? 'selected' : '') + '" data-repertoire-id="' + escapeHtml(item.id) + '"><span class="repertoire-rail-name">' + escapeHtml(item.name) + '</span><span class="repertoire-rail-meta">' + count + ' posições · ' + (item.color === 'w' ? 'Brancas' : item.color === 'b' ? 'Pretas' : 'Ambas') + '</span></button>';
     }).join('') || '<p class="rail-empty">Importe um PGN para começar.</p>';
   }
@@ -716,7 +716,8 @@ async function loadPositions(){
   const saved=await getSetting('activeRepertoireId');
   if(saved && state.repertoires.some(item=>item.id===saved && !item.archived)) state.activeRepertoireId=saved;
   if(!state.repertoires.some(item=>item.id===state.activeRepertoireId && !item.archived)) state.activeRepertoireId=state.repertoires.find(item=>!item.archived)?.id ?? LEGACY_REPERTOIRE_ID;
-  state.positions=(await getAllPositions()).filter(p=>(p.repertoireId??LEGACY_REPERTOIRE_ID)===state.activeRepertoireId).map(p=>({...p,schedule:hydrateSchedule(p.schedule)}));
+  state.allPositions = await getAllPositions();
+  state.positions=state.allPositions.filter(p=>(p.repertoireId??LEGACY_REPERTOIRE_ID)===state.activeRepertoireId).map(p=>({...p,schedule:hydrateSchedule(p.schedule)}));
   state.explorerFen = null; state.explorerSelectedKey = null; state.explorerLastMove = []; state.explorerExpanded = new Set(); state.explorerInitialized = false; state.explorerHistory = []; state.explorerHistoryIndex = 0;
   if(state.current && !state.positions.some(p=>p.id===state.current.id)) state.current=null;
   refreshCounts();
