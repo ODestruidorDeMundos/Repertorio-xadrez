@@ -46,8 +46,11 @@ export function buildExplorerGraph(positions = []) {
     } else {
       const uci = position.expectedUci ?? position.acceptedMoves?.[0]?.uci;
       if (!uci) continue;
-      const id = 'legacy|' + (position.id ?? normalizeFen(fen));
-      groups.set(id, { id, game: Number(position.sourceGames?.[0]) || 1, path: 'mainline', startFen: position.replayStartFen ?? START_FEN, records: [{ sequence: [...(position.replayMoves ?? []), uci], position, line: null }] });
+      const game = Number(position.sourceGames?.[0]) || 1;
+      const legacyPath = position.lines?.[0]?.path ?? 'mainline';
+      const id = 'legacy|' + game + '|' + legacyPath;
+      if (!groups.has(id)) groups.set(id, { id, game, path: legacyPath, startFen: position.replayStartFen ?? START_FEN, records: [] });
+      groups.get(id).records.push({ sequence: [...(position.replayMoves ?? []), uci], position, line: null });
     }
   }
 
