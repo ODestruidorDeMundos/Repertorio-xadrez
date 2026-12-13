@@ -13,7 +13,7 @@ describe('repertoire explorer graph', () => {
     expect(e4).toBeTruthy();
     expect(e4.target.fen).toBe(e4.fen);
     expect(e4.target.position.expectedSan).toBe('e5');
-    expect(normalizeFen(e4.fen)).toBe(normalizeFen(new Chess().move('e4') && new Chess('rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq e3 0 1').fen()));
+    const expected = new Chess();\n    expected.move('e4');\n    expect(normalizeFen(e4.fen)).toBe(normalizeFen(expected.fen()));
   });
 
   it('unifies transposed positions reached through different move orders', () => {

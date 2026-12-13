@@ -400,6 +400,8 @@ function renderExplorer() {
     graph.roots.forEach(root => state.explorerExpanded.add(root.key));
     state.explorerFen = graph.roots[0].fen;
     state.explorerSelectedKey = graph.roots[0].key;
+    const activeRepertoire = state.repertoires.find(item => item.id === state.activeRepertoireId);
+    state.explorerFlipped = activeRepertoire?.color === 'b';
     state.explorerInitialized = true;
   }
   const selectedKey = state.explorerSelectedKey;
@@ -408,6 +410,8 @@ function renderExplorer() {
     state.explorerSelectedKey = graph.roots[0].key;
   }
   state.boardFlipped = state.explorerFlipped;
+  state.selectedSquare = null; state.legalTargets = []; state.hintArrow = null;
+  state.lastMoveSquares = [...state.explorerLastMove];
   state.explorerNodes = [];
   state.explorerEdges = [];
   const rendered = new Set();
@@ -419,7 +423,7 @@ function renderExplorer() {
   graph.nodes.forEach(node => node.edges.forEach(edge => incoming.set(edge.target.key, (incoming.get(edge.target.key) ?? 0) + 1)));
   const transpositions = [...incoming.values()].filter(count => count > 1).length;
   const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
-  $('#view-root').innerHTML = '<div class="explorer-summary"><span>' + graph.nodes.filter(node => node.position).length + ' posições cadastradas</span><span>' + transpositions + ' transposições reconhecidas</span><span>' + graph.roots.length + ' início(s) de partida</span></div><div class="explorer-layout"><section class="card explorer-tree-card"><div class="card-top"><div><div class="eyebrow">ÁRVORE DE VARIANTES</div><strong>' + escapeHtml(active?.name ?? 'Repertório') + '</strong></div><button type="button" class="icon-button" id="tree-expand-roots">Expandir início</button></div><div class="explorer-tree-scroll">' + treeMarkup + '</div></section><section class="card board-card explorer-board-card"><div class="card-top"><span class="pill">POSIÇÃO SELECIONADA</span><span class="muted">' + escapeHtml(active?.color === 'b' ? 'Pretas' : active?.color === 'w' ? 'Brancas' : 'Ambas') + '</span></div>' + boardMarkup(state.explorerFen, false) + '<div class="board-controls"><button class="icon-button" id="explorer-flip" type="button">↻ Girar tabuleiro</button><button class="icon-button" id="explorer-start" type="button">⌂ Início</button></div><div class="explorer-fen"><span>FEN DA POSIÇÃO</span><code>' + escapeHtml(state.explorerFen) + '</code></div></section></div>';
+  $('#view-root').innerHTML = '<div class="explorer-summary"><span>' + graph.nodes.filter(node => node.position).length + ' posições cadastradas</span><span>' + transpositions + ' transposições reconhecidas</span><span>' + graph.roots.length + ' início(s) de partida</span></div><div class="explorer-layout"><section class="card explorer-tree-card"><div class="card-top"><div><div class="eyebrow">ÁRVORE DE VARIANTES</div><strong>' + escapeHtml(active?.name ?? 'Repertório') + '</strong></div><button type="button" class="icon-button" id="tree-expand-roots">Expandir uma camada</button></div><div class="explorer-tree-scroll">' + treeMarkup + '</div></section><section class="card board-card explorer-board-card"><div class="card-top"><span class="pill">POSIÇÃO SELECIONADA</span><span class="muted">' + escapeHtml(active?.color === 'b' ? 'Pretas' : active?.color === 'w' ? 'Brancas' : 'Ambas') + '</span></div>' + boardMarkup(state.explorerFen, false) + '<div class="board-controls"><button class="icon-button" id="explorer-flip" type="button">↻ Girar tabuleiro</button><button class="icon-button" id="explorer-start" type="button">⌂ Início</button></div><div class="explorer-fen"><span>FEN DA POSIÇÃO</span><code>' + escapeHtml(state.explorerFen) + '</code></div></section></div>';
   $('#view-root').querySelectorAll('[data-tree-edge]').forEach(button => button.addEventListener('click', () => {
     const edge = state.explorerEdges[Number(button.dataset.treeEdge)];
     if (!edge) return;
@@ -456,7 +460,10 @@ function renderExplorer() {
     renderExplorer();
   });
   $('#tree-expand-roots').addEventListener('click', () => {
-    graph.roots.forEach(root => state.explorerExpanded.add(root.key));
+    graph.roots.forEach(root => {
+      state.explorerExpanded.add(root.key);
+      root.edges.forEach(edge => state.explorerExpanded.add(edge.target.key));
+    });
     renderExplorer();
   });
 }
