@@ -316,3 +316,17 @@ footer{background:#0d0f11;border-color:#292e33}
  .workspace-rail-heading{grid-column:1/-1}
 }
 @media(max-width:420px){.context-move{align-items:flex-start;flex-direction:column}.context-title{font-size:16px}}
+
+
+/* Training controls live in the contextual rail beside the board. */
+.context-input-label{color:#f2b65b;font:700 9px 'DM Mono',monospace;letter-spacing:1px}
+.context-move-entry{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:7px}
+.context-move-entry input{min-width:0;width:100%;padding:10px;border:1px solid #49525a;border-radius:7px;background:#15191c;color:#f1f3f4;font:12px 'DM Mono',monospace}
+.context-move-entry input:focus{outline:2px solid #b8ec78;outline-offset:1px}
+.context-move-entry input:disabled{opacity:.6}
+.context-move-entry .button{padding:9px 11px;font-size:11px;white-space:nowrap}
+.context-feedback{margin:0;padding:9px 10px;border-radius:7px;background:#292e33;color:#cbd2d7;font-size:10px;line-height:1.5}
+.context-rating-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:0;border:0;background:transparent}
+.context-rating-row .button{min-width:0;padding:9px 5px;font-size:10px}
+@media(max-width:1120px){.context-move-entry{grid-template-columns:minmax(0,1fr) auto}}
+@media(max-width:420px){.context-move-entry{grid-template-columns:1fr}.context-move-entry .button{width:100%}}
