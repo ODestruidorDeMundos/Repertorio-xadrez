@@ -213,7 +213,7 @@ export function mergePosition(existing, incoming) {
     replayMoves: existing.replayMoves?.length ? existing.replayMoves : (incoming.replayMoves ?? []),
     sourceGames: [...new Set([...(existing.sourceGames ?? []), ...(incoming.sourceGames ?? [])])],
     continuations: [...(existing.continuations ?? []), ...(incoming.continuations ?? []).filter(item => !(existing.continuations ?? []).some(old => old.afterUci === item.afterUci && old.replyUci === item.replyUci && old.resultingFen === item.resultingFen))],
-    lines: [...(existing.lines ?? []), ...(incoming.lines ?? []).filter(line => !(existing.lines ?? []).some(old => old.game === line.game && old.path === line.path))],
+    lines: [...(existing.lines ?? []).filter(old => !(incoming.lines ?? []).some(line => line.game === old.game && line.path === old.path && line.uci)), ...(incoming.lines ?? []).filter(line => !(existing.lines ?? []).some(old => old.game === line.game && old.path === line.path && old.uci))],
     comments: [...new Set([...(existing.comments ?? []), ...(incoming.comments ?? [])])],
     annotations: [...new Set([...(existing.annotations ?? []), ...(incoming.annotations ?? [])])]
   };
