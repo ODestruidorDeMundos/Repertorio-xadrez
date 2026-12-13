@@ -67,3 +67,8 @@
   .rating-row .button{padding:13px 4px;font-size:12px}
   .board.board-flipped .rank-coord{right:3px}
 }
+
+/* Expected move hint arrow */
+.board{position:relative}
+.board-arrow{position:absolute;inset:0;width:100%;height:100%;z-index:6;overflow:visible;pointer-events:none}
+.board-arrow path{fill:none;stroke:#f05b43;stroke-width:13;stroke-linecap:round;stroke-linejoin:round;filter:drop-shadow(0 2px 2px #172017cc)}
