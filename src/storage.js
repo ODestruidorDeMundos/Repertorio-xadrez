@@ -115,12 +115,9 @@ export async function importData(data) {
   });
 }
 
-
 /** Delete one repertoire and only its own cards/review history in one transaction. */
 export async function deleteRepertoireData(repertoireId) {
-  if (!repertoireId || repertoireId === LEGACY_REPERTOIRE_ID) {
-    throw new Error('O repertório anterior não pode ser excluído.');
-  }
+  if (!repertoireId) throw new Error('Repertório inválido.');
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(['positions', 'reviews', 'repertoires'], 'readwrite');
