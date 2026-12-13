@@ -368,7 +368,9 @@ function renderExplorerNode(node, depth, rendered, arrivedBy = '') {
       const edgeId = state.explorerEdges.push(edge) - 1;
       const moveLabel = formatExplorerMoveLabel(node.fen, edge.san);
       const edgeKey = edge.source.key + '|' + edge.uci + '|' + edge.target.key;
-      const active = state.explorerMatchedEdgeKeys.includes(edgeKey) || state.explorerSelectedKey === edge.target.key ? ' tree-move-selected' : '';
+      const matched = state.explorerMatchedEdgeKeys.includes(edgeKey);
+      const active = matched || state.explorerSelectedKey === edge.target.key ? ' tree-move-selected' : '';
+      const autoMatch = matched ? ' tree-move-auto-match' : '';
       const annotations = annotationLabels({ annotations: edge.annotations });
       const annotationMarkup = annotations.length
         ? '<span class="tree-annotations">' + annotations.map(item => '<span title="' + escapeHtml(item.label) + '">' + escapeHtml(item.symbol) + '</span>').join('') + '</span>'
@@ -379,7 +381,7 @@ function renderExplorerNode(node, depth, rendered, arrivedBy = '') {
       const child = edge.transposition
         ? '<button type="button" class="tree-transposition" data-tree-edge="' + edgeId + '" title="Ir para a posição equivalente na linha principal">↗ Transpõe para a linha principal · ir ao lance correspondente</button>'
         : renderExplorerNode(edge.target, depth + 1, rendered, moveLabel);
-      return '<div class="tree-branch"><div class="tree-move-row"><button type="button" class="tree-move' + active + '" data-tree-edge="' + edgeId + '"><span>' + escapeHtml(moveLabel) + '</span>' + annotationMarkup + '</button>' + (node.edges.length > 1 ? '<span class="tree-line-kind">' + (edgeIndex === 0 ? 'Principal' : 'Alternativa') + '</span>' : '') + (edge.sourceGames.length ? '<span class="tree-source">PGN ' + edge.sourceGames.join(', ') + '</span>' : '') + '</div>' + comments + child + '</div>';
+      return '<div class="tree-branch"><div class="tree-move-row"><button type="button" class="tree-move' + active + autoMatch + '" data-tree-edge="' + edgeId + '"><span>' + escapeHtml(moveLabel) + '</span>' + annotationMarkup + '</button>' + (node.edges.length > 1 ? '<span class="tree-line-kind">' + (edgeIndex === 0 ? 'Principal' : 'Alternativa') + '</span>' : '') + (edge.sourceGames.length ? '<span class="tree-source">PGN ' + edge.sourceGames.join(', ') + '</span>' : '') + '</div>' + comments + child + '</div>';
     }).join('') + '</div>';
   } else if (hasMoves) {
     content = '<div class="tree-collapsed-note">' + node.edges.length + ' continuação(ões) recolhida(s)</div>';
@@ -444,8 +446,21 @@ function renderExplorer() {
           const uci = move.from + move.to + (move.promotion ?? '');
           const matches = findExplorerMoveEdges(graph, state.explorerFen, uci, state.explorerSelectedKey);
           const nextFen = chess.fen();
-          [...new Set(matches.map(edge => edge.source.key))].forEach(key => state.explorerExpanded.add(key));
-          [...new Set(matches.map(edge => edge.target.key))].forEach(key => state.explorerExpanded.add(key));
+          const expandPathTo = targetKey => {
+            const visit = (node, ancestors, seen) => {
+              if (node.key === targetKey) {
+                ancestors.forEach(key => state.explorerExpanded.add(key));
+                state.explorerExpanded.add(node.key);
+                return true;
+              }
+              if (seen.has(node.key)) return false;
+              seen.add(node.key);
+              return node.edges.some(edge => visit(edge.target, [...ancestors, node.key], seen));
+            };
+            graph.roots.some(root => visit(root, [], new Set()));
+          };
+          [...new Set(matches.map(edge => edge.source.key))].forEach(expandPathTo);
+          [...new Set(matches.map(edge => edge.target.key))].forEach(expandPathTo);
           state.explorerFen = nextFen;
           state.explorerSelectedKey = matches[0]?.target.key ?? null;
           state.explorerLastMove = [move.from, move.to];
@@ -548,6 +563,9 @@ function renderExplorer() {
     state.explorerHistoryIndex = 0;
     renderExplorer();
   });
+  if (state.explorerMatchedEdgeKeys.length) {
+    $('#view-root').querySelector('.tree-move-auto-match')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
   $('#tree-expand-roots').addEventListener('click', () => {
     graph.roots.forEach(root => {
       state.explorerExpanded.add(root.key);
