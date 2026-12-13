@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Chess } from 'chess.js';
 import { parsePgnCollection, normalizeFen } from '../src/pgn.js';
-import { buildExplorerGraph } from '../src/explorer.js';
+import { buildExplorerGraph, formatExplorerMoveLabel } from '../src/explorer.js';
 
 describe('repertoire explorer graph', () => {
   it('builds legal move edges and reaches the exact resulting FEN', () => {
