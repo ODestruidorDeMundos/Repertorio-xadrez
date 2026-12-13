@@ -688,10 +688,27 @@ async function renderStats() {
   $('#backup-file').addEventListener('change',async e=>{try{if(e.target.files[0]){await importData(JSON.parse(await e.target.files[0].text()));await loadPositions();renderStats();toast('Backup restaurado.');}}catch(err){toast(err.message);}finally{e.target.value='';}});
 }
 function downloadBlob(text, name, type) { const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();URL.revokeObjectURL(url); }
+function renderWorkspaceRails() {
+  const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
+  const list = $('#repertoire-list');
+  if (list) {
+    list.innerHTML = state.repertoires.filter(item => !item.archived).map(item => {
+      const count = state.positions.filter(position => (position.repertoireId ?? LEGACY_REPERTOIRE_ID) === item.id).length;
+      return '<button type="button" class="repertoire-rail-item ' + (item.id === state.activeRepertoireId ? 'selected' : '') + '" data-repertoire-id="' + escapeHtml(item.id) + '"><span class="repertoire-rail-name">' + escapeHtml(item.name) + '</span><span class="repertoire-rail-meta">' + count + ' posições · ' + (item.color === 'w' ? 'Brancas' : item.color === 'b' ? 'Pretas' : 'Ambas') + '</span></button>';
+    }).join('') || '<p class="rail-empty">Importe um PGN para começar.</p>';
+  }
+  const eligible = state.positions.filter(position => active?.color === 'both' || !active?.color || position.color === active.color);
+  const due = eligible.filter(position => isDue(position.schedule)).length;
+  const reviewed = eligible.filter(position => (position.reps ?? 0) > 0).length;
+  const next = nextReviewLabel();
+  const rail = $('#workspace-rail');
+  if (rail) rail.innerHTML = '<div class="workspace-rail-heading"><span class="eyebrow">EM FOCO</span><strong>' + escapeHtml(active?.name ?? 'Seu repertório') + '</strong><span class="workspace-rail-subtitle">' + (active?.color === 'w' ? 'Repertório de brancas' : active?.color === 'b' ? 'Repertório de pretas' : 'Repertório para ambos os lados') + '</span></div><section class="rail-card"><span class="eyebrow">PARA REVISAR</span><strong class="rail-number">' + due + '</strong><span class="rail-caption">posições disponíveis agora</span></section><section class="rail-card"><span class="eyebrow">JÁ ESTUDADAS</span><strong class="rail-number">' + reviewed + '<small> / ' + eligible.length + '</small></strong><div class="rail-progress"><span style="width:' + (eligible.length ? Math.min(100, reviewed / eligible.length * 100) : 0) + '%"></span></div></section><section class="rail-card"><span class="eyebrow">PRÓXIMA REVISÃO</span><p class="rail-next-review">' + escapeHtml(next) + '</p><span class="rail-caption">Calculada pelo FSRS</span></section><section class="rail-tip"><span class="eyebrow">DICA DE ESTUDO</span><p>Use o Explorador para percorrer as variantes e identificar transposições. No treino, avalie sua lembrança com honestidade.</p></section>';
+}
 function render() {
   document.querySelectorAll('.nav-item').forEach(btn=>btn.classList.toggle('active',btn.dataset.view===state.view));
   const config={study:['TREINO DIÁRIO','Hora de jogar.','Recupere as posições do seu repertório.',renderStudy],repertoire:['SEU BANCO DE POSIÇÕES','Seu repertório.','As posições importadas e suas respostas esperadas.',renderRepertoire],explorer:['EXPLORADOR DE REPERTÓRIO','Explore suas variantes.','Navegue pelos lances, comentários e posições transpostas.',renderExplorer],stats:['ACOMPANHAMENTO','Consistência vence.','Acompanhe suas revisões e cuide dos seus dados.',renderStats]}[state.view];
   $('#section-kicker').textContent=config[0];$('#page-title').textContent=config[1];$('#page-subtitle').textContent=config[2];config[3]();
+  renderWorkspaceRails();
 }
 async function loadPositions(){
   state.repertoires=await getAllRepertoires();
@@ -706,6 +723,15 @@ async function loadPositions(){
 }
 document.querySelectorAll('.nav-item').forEach(btn=>btn.addEventListener('click',()=>{state.view=btn.dataset.view;render();}));
 $('#import-trigger').addEventListener('click',()=>$('#pgn-file').click());
+$('#rail-import')?.addEventListener('click',()=>$('#pgn-file').click());
+$('#repertoire-list')?.addEventListener('click', async event => {
+  const button = event.target.closest('[data-repertoire-id]');
+  if (!button || button.dataset.repertoireId === state.activeRepertoireId) return;
+  state.activeRepertoireId = button.dataset.repertoireId;
+  await setSetting('activeRepertoireId', state.activeRepertoireId);
+  await loadPositions();
+  render();
+});
 $('#pgn-file').addEventListener('change',async e=>{try{if(e.target.files[0])await importPgnFile(e.target.files[0]);}catch(err){toast(`Erro no PGN: ${err.message}`);}finally{e.target.value='';}});
 document.addEventListener('keydown', e => {
   const ratingKey = ({ Digit1: '1', Digit2: '2', Digit3: '3', Digit4: '4', Numpad1: '1', Numpad2: '2', Numpad3: '3', Numpad4: '4' })[e.code] ?? e.key;
