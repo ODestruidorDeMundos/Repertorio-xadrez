@@ -40,3 +40,30 @@
 .button-danger{background:transparent;color:#ff9c91;border-color:#8b4943}
 .button-danger:hover{background:#492824;color:#ffd2cc;border-color:#b85b51}
 @media(max-width:560px){.board-shell{padding:4px}.square.selected{box-shadow:inset 0 0 0 3px #f6d64a}}
+
+/* UX pass: readable coordinates, automatic black-side orientation and always-visible FSRS ratings. */
+.board.board-flipped .rank-coord{left:auto;right:3px}
+.rating-row{
+  position:fixed;
+  z-index:1000;
+  left:50%;
+  bottom:max(12px,env(safe-area-inset-bottom));
+  transform:translateX(-50%);
+  display:flex;
+  gap:8px;
+  width:min(540px,calc(100vw - 28px));
+  padding:12px;
+  border:1px solid #52684d;
+  border-radius:12px;
+  background:rgba(24,33,27,.97);
+  box-shadow:0 12px 38px #0009;
+  backdrop-filter:blur(12px);
+}
+.rating-row .button{flex:1;min-width:0;justify-content:center;padding:13px 8px;font-size:13px}
+.rating-row .rating-again{background:#f28b79;border-color:#f28b79;color:#281613}
+.rating-row .rating-easy{background:#b7ed73;border-color:#b7ed73;color:#172015}
+@media(max-width:560px){
+  .rating-row{bottom:max(8px,env(safe-area-inset-bottom));gap:6px;padding:9px}
+  .rating-row .button{padding:13px 4px;font-size:12px}
+  .board.board-flipped .rank-coord{right:3px}
+}
