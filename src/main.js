@@ -375,7 +375,9 @@ function renderExplorerNode(node, depth, rendered, arrivedBy = '') {
       const comments = edge.comments.length
         ? '<span class="tree-comment">' + edge.comments.map(escapeHtml).join(' · ') + '</span>'
         : '';
-      const child = renderExplorerNode(edge.target, depth + 1, rendered, moveLabel);
+      const child = edge.transposition
+        ? '<button type="button" class="tree-transposition" data-tree-edge="' + edgeId + '" title="Ir para a posição equivalente na linha principal">↗ Transpõe para a linha principal · ir ao lance correspondente</button>'
+        : renderExplorerNode(edge.target, depth + 1, rendered, moveLabel);
       return '<div class="tree-branch"><div class="tree-move-row"><button type="button" class="tree-move' + active + '" data-tree-edge="' + edgeId + '"><span>' + escapeHtml(moveLabel) + '</span>' + annotationMarkup + '</button>' + (node.edges.length > 1 ? '<span class="tree-line-kind">' + (edgeIndex === 0 ? 'Principal' : 'Alternativa') + '</span>' : '') + (edge.sourceGames.length ? '<span class="tree-source">PGN ' + edge.sourceGames.join(', ') + '</span>' : '') + '</div>' + comments + child + '</div>';
     }).join('') + '</div>';
   } else if (hasMoves) {
@@ -419,9 +421,7 @@ function renderExplorer() {
     '<div class="explorer-root-label">' + (graph.roots.length > 1 ? 'LINHA INICIAL ' + (index + 1) : 'INÍCIO DO REPERTÓRIO') + '</div>' +
     renderExplorerNode(root, 0, rendered)
   ).join('');
-  const incoming = new Map();
-  graph.nodes.forEach(node => node.edges.forEach(edge => incoming.set(edge.target.key, (incoming.get(edge.target.key) ?? 0) + 1)));
-  const transpositions = [...incoming.values()].filter(count => count > 1).length;
+  const transpositions = graph.nodes.reduce((count, node) => count + node.edges.filter(edge => edge.transposition).length, 0);
   const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
   $('#view-root').innerHTML = '<div class="explorer-summary"><span>' + graph.nodes.filter(node => node.position).length + ' posições cadastradas</span><span>' + transpositions + ' transposições reconhecidas</span><span>' + graph.roots.length + ' início(s) de partida</span></div><div class="explorer-layout"><section class="card explorer-tree-card"><div class="card-top"><div><div class="eyebrow">ÁRVORE DE VARIANTES</div><strong>' + escapeHtml(active?.name ?? 'Repertório') + '</strong></div><button type="button" class="icon-button" id="tree-expand-roots">Expandir uma camada</button></div><div class="explorer-tree-scroll">' + treeMarkup + '</div></section><section class="card board-card explorer-board-card"><div class="card-top"><span class="pill">POSIÇÃO SELECIONADA</span><span class="muted">' + escapeHtml(active?.color === 'b' ? 'Pretas' : active?.color === 'w' ? 'Brancas' : 'Ambas') + '</span></div>' + boardMarkup(state.explorerFen, false) + '<div class="board-controls"><button class="icon-button" id="explorer-back" type="button">← Voltar</button><button class="icon-button" id="explorer-forward" type="button">Avançar →</button><button class="icon-button" id="explorer-flip" type="button">↻ Girar</button><button class="icon-button" id="explorer-start" type="button">⌂ Início</button></div><div class="explorer-fen"><span>FEN DA POSIÇÃO</span><code>' + escapeHtml(state.explorerFen) + '</code></div></section></div>';
   $('#explorer-back').disabled = state.explorerHistoryIndex <= 0;
