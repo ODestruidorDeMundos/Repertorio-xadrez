@@ -386,4 +386,8 @@ window.addEventListener('keydown',e=>{
   if(view && !state.revealed){state.view=view;render();}
 });
 async function initialize() { await loadPositions(); render(); }
+setInterval(() => {
+  const countdown = $('#next-review-countdown');
+  if (countdown && state.view === 'study') countdown.textContent = nextReviewLabel();
+}, 60000);
 initialize().catch(error => toast(`Falha ao iniciar o banco local: ${error.message}`));
