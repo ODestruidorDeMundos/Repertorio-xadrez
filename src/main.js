@@ -700,9 +700,30 @@ function renderWorkspaceRails() {
   const eligible = state.positions.filter(position => active?.color === 'both' || !active?.color || position.color === active.color);
   const due = eligible.filter(position => isDue(position.schedule)).length;
   const reviewed = eligible.filter(position => (position.reps ?? 0) > 0).length;
-  const next = nextReviewLabel();
   const rail = $('#workspace-rail');
-  if (rail) rail.innerHTML = '<div class="workspace-rail-heading"><span class="eyebrow">EM FOCO</span><strong>' + escapeHtml(active?.name ?? 'Seu repertório') + '</strong><span class="workspace-rail-subtitle">' + (active?.color === 'w' ? 'Repertório de brancas' : active?.color === 'b' ? 'Repertório de pretas' : 'Repertório para ambos os lados') + '</span></div><section class="rail-card"><span class="eyebrow">PARA REVISAR</span><strong class="rail-number">' + due + '</strong><span class="rail-caption">posições disponíveis agora</span></section><section class="rail-card"><span class="eyebrow">JÁ ESTUDADAS</span><strong class="rail-number">' + reviewed + '<small> / ' + eligible.length + '</small></strong><div class="rail-progress"><span style="width:' + (eligible.length ? Math.min(100, reviewed / eligible.length * 100) : 0) + '%"></span></div></section><section class="rail-card"><span class="eyebrow">PRÓXIMA REVISÃO</span><p class="rail-next-review">' + escapeHtml(next) + '</p><span class="rail-caption">Calculada pelo FSRS</span></section><section class="rail-tip"><span class="eyebrow">DICA DE ESTUDO</span><p>Use o Explorador para percorrer as variantes e identificar transposições. No treino, avalie sua lembrança com honestidade.</p></section>';
+  if (!rail) return;
+  const heading = '<div class="workspace-rail-heading"><span class="eyebrow">PAINEL DE CONTEXTO</span><strong>' + escapeHtml(active?.name ?? 'Seu repertório') + '</strong><span class="workspace-rail-subtitle">' + (active?.color === 'w' ? 'Repertório de brancas' : active?.color === 'b' ? 'Repertório de pretas' : 'Repertório para ambos os lados') + '</span></div>';
+  const summary = '<section class="rail-card"><span class="eyebrow">PARA REVISAR</span><strong class="rail-number">' + due + '</strong><span class="rail-caption">posições disponíveis agora</span></section><section class="rail-card"><span class="eyebrow">JÁ ESTUDADAS</span><strong class="rail-number">' + reviewed + '<small> / ' + eligible.length + '</small></strong><div class="rail-progress"><span style="width:' + (eligible.length ? Math.min(100, reviewed / eligible.length * 100) : 0) + '%"></span></div></section>';
+  if (state.view === 'study' && state.current) {
+    const card = state.current;
+    const annotations = annotationLabels(card);
+    rail.innerHTML = heading +
+      '<section class="rail-card contextual-card"><span class="eyebrow">POSIÇÃO EM ESTUDO</span><strong class="context-title">Lance ' + card.ply + '</strong><span class="rail-caption">' + escapeHtml(card.opening ?? active?.name ?? '') + '</span><div class="context-move"><span>LANCE ESPERADO</span><strong>' + escapeHtml(card.expectedSan ?? '—') + '</strong></div>' +
+      (annotations.length ? '<div class="context-tags">' + annotations.map(item => '<span title="' + escapeHtml(item.label) + '">' + escapeHtml(item.symbol) + ' ' + escapeHtml(item.label) + '</span>').join('') + '</div>' : '') +
+      (card.comments?.length ? '<div class="context-comments">' + card.comments.map(escapeHtml).join('<br>') + '</div>' : '<p class="rail-caption">Sem comentários nesta posição.</p>') +
+      '<div class="context-divider"></div><span class="eyebrow">ATALHOS DE AVALIAÇÃO</span><div class="shortcut-row"><kbd>1</kbd> De novo</div><div class="shortcut-row"><kbd>2</kbd> Difícil</div><div class="shortcut-row"><kbd>3</kbd> Bom</div><div class="shortcut-row"><kbd>4</kbd> Fácil</div></section>' +
+      summary + '<section class="rail-card"><span class="eyebrow">PRÓXIMA REVISÃO</span><p class="rail-next-review">' + escapeHtml(nextReviewLabel()) + '</p><span class="rail-caption">Calculada pelo FSRS</span></section>';
+  } else if (state.view === 'explorer' && state.positions.length) {
+    const graph = buildExplorerGraph(state.positions);
+    const node = graph.nodes.find(item => item.key === state.explorerSelectedKey);
+    const moves = node?.edges ?? [];
+    const transpositions = graph.nodes.reduce((count, item) => count + item.edges.filter(edge => edge.transposition).length, 0);
+    rail.innerHTML = heading + '<section class="rail-card"><span class="eyebrow">POSIÇÃO ATUAL</span><strong class="context-title">' + (state.explorerOffBook ? 'Fora do repertório' : node ? 'Na árvore de variantes' : 'Exploração livre') + '</strong><span class="rail-caption">' + moves.length + ' continuações cadastradas</span></section><section class="rail-card"><span class="eyebrow">ESTRUTURA DO REPERTÓRIO</span><strong class="rail-number">' + graph.nodes.length + '</strong><span class="rail-caption">posições na árvore · ' + transpositions + ' transposições</span><div class="context-divider"></div><span class="eyebrow">PRÓXIMOS LANCES</span>' + (moves.length ? moves.slice(0,8).map(edge => '<div class="shortcut-row"><strong>' + escapeHtml(edge.san) + '</strong><span>' + (edge.transposition ? '↗ transposição' : 'continuação') + '</span></div>').join('') : '<p class="rail-caption">Faça um lance no tabuleiro para encontrar continuações.</p>') + '</section>' + summary;
+  } else if (state.view === 'stats') {
+    rail.innerHTML = heading + '<section class="rail-card"><span class="eyebrow">REPERTÓRIO ATIVO</span><strong class="rail-number">' + eligible.length + '</strong><span class="rail-caption">posições disponíveis para análise</span></section>' + summary + '<section class="rail-tip"><span class="eyebrow">COMO LER OS DADOS</span><p>Observe os lapsos e a frequência de revisões. O FSRS ajusta os intervalos conforme suas avaliações.</p></section>';
+  } else {
+    rail.innerHTML = heading + summary + '<section class="rail-card"><span class="eyebrow">PRÓXIMA REVISÃO</span><p class="rail-next-review">' + escapeHtml(nextReviewLabel()) + '</p><span class="rail-caption">Calculada pelo FSRS</span></section><section class="rail-tip"><span class="eyebrow">DICA DE ESTUDO</span><p>Use o Explorador para percorrer variantes e identificar transposições. No treino, avalie sua lembrança com honestidade.</p></section>';
+  }
 }
 function render() {
   document.querySelectorAll('.nav-item').forEach(btn=>btn.classList.toggle('active',btn.dataset.view===state.view));
