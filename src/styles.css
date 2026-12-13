@@ -114,3 +114,11 @@
   .board-shell{width:min(100%,490px)}
   .move-notation-prominent{max-width:490px}
 }
+
+
+/* Keep imported PGN comments and move-quality symbols readable. */
+.move-annotations{justify-self:end;align-self:center;padding:3px 8px;border:1px solid #78936f;border-radius:6px;background:#344832;color:#e8f4c9;font:700 13px 'DM Mono',monospace;letter-spacing:1px}
+.move-comments{grid-column:1/-1;margin:3px 0 0;padding:9px 11px;border-left:3px solid #78936f;border-radius:0 6px 6px 0;background:#1a251d;color:#d3dfd3;font-size:12px;line-height:1.55;white-space:normal}
+.empty-next-review{display:grid;gap:7px;max-width:420px;margin:0 auto 20px;padding:14px;border:1px solid #52684d;border-radius:8px;background:#202b23;text-align:left}
+.empty-next-review span{font:10px 'DM Mono',monospace;letter-spacing:1px;color:#aebdad}
+.empty-next-review strong{font:600 15px Inter,ui-sans-serif,sans-serif;color:var(--green2)}
