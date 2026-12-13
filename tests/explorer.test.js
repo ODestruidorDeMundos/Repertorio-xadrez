@@ -19,7 +19,7 @@ describe('repertoire explorer graph', () => {
   });
 
   it('finds the recorded continuations for a move played on the board', () => {
-    const parsed = parsePgnCollection('[Event "Board navigation"]\\n[Result "*"]\\n\\n1. e4 e5 2. Nf3 Nc6 *');
+    const parsed = parsePgnCollection('[Event "Board navigation"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 Nc6 *');
     const graph = buildExplorerGraph(parsed.positions);
     const root = graph.roots[0];
 
@@ -28,11 +28,11 @@ describe('repertoire explorer graph', () => {
   });
 
   it('can find a continuation by position when free exploration reaches a transposed node', () => {
-    const parsed = parsePgnCollection('[Event "Transposed lookup"]\\n[Result "*"]\\n\\n1. Nf3 Nf6 2. g3 g6 3. Bg2 *');
+    const parsed = parsePgnCollection('[Event "Transposed lookup"]\n[Result "*"]\n\n1. Nf3 Nf6 2. g3 g6 3. Bg2 *');
     const graph = buildExplorerGraph(parsed.positions);
     const afterNf3 = graph.roots[0].edges.find(edge => edge.san === 'Nf3').target;
 
-    expect(findExplorerMoveEdges(graph, afterNf3.fen, 'g2g3').map(edge => edge.san)).toContain('g3');
+    expect(findExplorerMoveEdges(graph, afterNf3.fen, 'g8f6').map(edge => edge.san)).toContain('Nf6');
   });
 
   it('keeps transposed routes separate and links the alternative to the principal line', () => {
