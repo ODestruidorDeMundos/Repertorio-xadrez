@@ -174,3 +174,43 @@
 .explorer-move-feedback{margin-top:10px;padding:10px 12px;border:1px solid var(--line);border-radius:9px;background:var(--panel2);color:var(--muted);font-size:12px;line-height:1.5}
 .explorer-board-card .square{touch-action:manipulation}
 .tree-move-auto-match{box-shadow:0 0 0 2px var(--green);position:relative;z-index:1}
+
+
+/* Performance dashboard */
+.performance-intro{display:flex;align-items:flex-end;justify-content:space-between;gap:18px;margin-bottom:16px}
+.performance-intro p{margin:7px 0 0;color:var(--muted);font-size:12px;line-height:1.55}
+.performance-period{display:flex;gap:5px;padding:4px;border:1px solid var(--line);border-radius:9px;background:var(--panel)}
+.performance-period button{border:0;border-radius:6px;background:transparent;color:var(--muted);padding:8px 11px;font-size:11px}
+.performance-period button.active{background:#30412f;color:var(--green2);font-weight:700}
+.performance-kpis{grid-template-columns:repeat(4,minmax(0,1fr));margin-bottom:14px}
+.performance-kpis .stat-card{min-width:0}
+.performance-kpis .stat-card strong{font-size:clamp(22px,2.5vw,30px)}
+.performance-kpis .stat-card small{display:block;color:var(--muted);font-size:10px;line-height:1.5;margin-top:5px}
+.performance-section{margin-bottom:14px;min-width:0}
+.performance-section h2{font:700 17px Manrope,Inter,sans-serif;margin:7px 0 16px;color:#e8eee9}
+.performance-section-heading{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.performance-section-heading h2{margin-bottom:0}
+.performance-chart{height:180px;display:flex;align-items:stretch;gap:clamp(2px,.6vw,8px);padding:12px 2px 0;overflow:hidden}
+.performance-bar-column{flex:1;min-width:0;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:5px}
+.performance-bar-value{height:13px;font:10px 'DM Mono',monospace;color:var(--muted)}
+.performance-bar-track{height:125px;width:min(100%,24px);display:flex;align-items:flex-end;justify-content:center;border-radius:5px 5px 2px 2px;background:#202c23;overflow:hidden}
+.performance-bar-track span{display:block;width:100%;min-height:2px;border-radius:5px 5px 2px 2px;background:linear-gradient(180deg,var(--green),#638c4e)}
+.performance-bar-column small{height:13px;white-space:nowrap;font:9px 'DM Mono',monospace;color:var(--muted)}
+.performance-two-columns{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+.performance-list{display:grid;gap:7px}
+.performance-list-row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 11px;border:1px solid var(--line);border-radius:8px;background:#151e18;font-size:12px}
+.performance-list-row>div{display:grid;gap:4px;min-width:0}
+.performance-list-row strong{font-size:12px;overflow-wrap:anywhere}
+.performance-list-row small{font-size:10px;color:var(--muted)}
+.performance-list-row>strong{color:var(--green2)}
+.performance-lapse{flex:none;color:#f0a08f;font-size:10px;font-weight:700}
+.rating-distribution{display:grid;gap:13px;margin:18px 0}
+.rating-distribution-row>div:first-child{display:flex;justify-content:space-between;gap:10px;font-size:11px;margin-bottom:6px}
+.rating-distribution-row strong{font:11px 'DM Mono',monospace;color:#dce6dd}
+.rating-distribution-track{height:7px;border-radius:10px;background:#29352c;overflow:hidden}
+.rating-distribution-track span{display:block;height:100%;border-radius:10px}
+.rating-segment-again{background:#e17b6c}.rating-segment-hard{background:#d5b46b}.rating-segment-good{background:#8dbd71}.rating-segment-easy{background:#b7ed73}
+.performance-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:13px}
+.performance-privacy{margin-top:0}
+@media(max-width:900px){.performance-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:600px){.performance-intro{align-items:flex-start;flex-direction:column}.performance-period{width:100%}.performance-period button{flex:1}.performance-two-columns{grid-template-columns:1fr}.performance-chart{gap:2px;height:160px}.performance-bar-track{height:110px}.performance-bar-column small{font-size:8px}.performance-kpis .stat-card{padding:13px}.performance-kpis .stat-card strong{font-size:24px}}
