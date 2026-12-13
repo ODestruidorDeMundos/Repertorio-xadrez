@@ -55,6 +55,8 @@ function addPosition(index, fen, move, metadata, branchPath, notation) {
       acceptedMoves: [],
       ply: metadata.ply, color: move.color,
       opening: metadata.opening,
+      replayStartFen: metadata.replayStartFen ?? null,
+      replayMoves: metadata.replayMoves ?? [],
       sourceGames: [], lines: [], continuations: [], comments: [], annotations: [],
       schedule: null, lapses: 0, reps: 0,
       createdAt: new Date().toISOString()
@@ -85,13 +87,18 @@ function walkNotationList(chess, notationList, metadata, branchPath, index, plyS
     for (const notation of [whiteMove, blackMove]) {
       if (!notation) continue;
       const before = chess.fen();
+      const replayMoves = branchPath === 'mainline'
+        ? chess.history({ verbose: true }).map(item => item.from + item.to + (item.promotion ?? ''))
+        : [];
       const legal = resolveLegalMove(chess, notation);
       const played = chess.move({ from: legal.from, to: legal.to, promotion: legal.promotion });
       if (!played) throw new Error(`Falha ao aplicar ${legal.san}.`);
       plyState.value += 1;
       const position = addPosition(index, before, played, {
         ...metadata,
-        ply: (moveNumber - 1) * 2 + (played.color === 'w' ? 1 : 2)
+        ply: (moveNumber - 1) * 2 + (played.color === 'w' ? 1 : 2),
+        replayStartFen: branchPath === 'mainline' ? metadata.replayStartFen : null,
+        replayMoves
       }, branchPath, notation);
       const playedUci = played.from + played.to + (played.promotion ?? '');
       const previousMoveBeforeCurrent = previousMove;
@@ -145,7 +152,8 @@ export function parsePgnCollection(source) {
       const chess = initialFen ? new Chess(initialFen) : new Chess();
       walkNotationList(chess, game.moves, {
         gameIndex,
-        opening: headers.Opening ?? headers.ECO ?? 'Sem classificação'
+        opening: headers.Opening ?? headers.ECO ?? 'Sem classificação',
+        replayStartFen: initialFen ?? new Chess().fen()
       }, 'mainline', gameIndexMap, { value: 0 });
       if (!gameIndexMap.size && !game.moves?.length) {
         throw new Error('A partida não contém lances.');
@@ -156,6 +164,10 @@ export function parsePgnCollection(source) {
         else {
           existing.acceptedMoves = [...existing.acceptedMoves, ...incoming.acceptedMoves.filter(answer => !existing.acceptedMoves.some(old => old.uci === answer.uci))];
           existing.sourceGames = [...new Set([...existing.sourceGames, ...incoming.sourceGames])];
+          if (!existing.replayMoves?.length && incoming.replayMoves?.length) {
+            existing.replayStartFen = incoming.replayStartFen;
+            existing.replayMoves = incoming.replayMoves;
+          }
           existing.continuations = [...(existing.continuations ?? []), ...(incoming.continuations ?? []).filter(item => !(existing.continuations ?? []).some(old => old.afterUci === item.afterUci && old.replyUci === item.replyUci && old.resultingFen === item.resultingFen))];
           existing.lines.push(...incoming.lines.filter(line => !existing.lines.some(old => old.game === line.game && old.path === line.path)));
           existing.comments = [...new Set([...existing.comments, ...incoming.comments])];
@@ -188,6 +200,8 @@ export function mergePosition(existing, incoming) {
     acceptedMoves,
     expectedSan: acceptedMoves[0].san,
     expectedUci: acceptedMoves[0].uci,
+    replayStartFen: existing.replayMoves?.length ? existing.replayStartFen : incoming.replayStartFen,
+    replayMoves: existing.replayMoves?.length ? existing.replayMoves : (incoming.replayMoves ?? []),
     sourceGames: [...new Set([...(existing.sourceGames ?? []), ...(incoming.sourceGames ?? [])])],
     continuations: [...(existing.continuations ?? []), ...(incoming.continuations ?? []).filter(item => !(existing.continuations ?? []).some(old => old.afterUci === item.afterUci && old.replyUci === item.replyUci && old.resultingFen === item.resultingFen))],
     lines: [...(existing.lines ?? []), ...(incoming.lines ?? []).filter(line => !(existing.lines ?? []).some(old => old.game === line.game && old.path === line.path))],
