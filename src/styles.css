@@ -330,3 +330,43 @@ footer{background:#0d0f11;border-color:#292e33}
 .context-rating-row .button{min-width:0;padding:9px 5px;font-size:10px}
 @media(max-width:1120px){.context-move-entry{grid-template-columns:minmax(0,1fr) auto}}
 @media(max-width:420px){.context-move-entry{grid-template-columns:1fr}.context-move-entry .button{width:100%}}
+
+
+/* Compact ChessTempo-inspired repertoire tree: horizontal move sequences and nested branches. */
+.explorer-tree-card{padding:13px 12px}
+.explorer-tree-card .card-top{align-items:center;gap:8px}
+.explorer-tree-card .card-top strong{font-size:12px}
+.explorer-tree-scroll{padding:3px 4px 14px 0}
+.explorer-root-label{margin:10px 0 6px;padding:0 5px;color:#9aa5ad;font-size:9px;letter-spacing:1.1px}
+.tree-node{margin-left:calc(min(var(--tree-depth),12) * 7px);padding-left:7px;border-left:1px solid #56616b;min-width:0}
+.tree-node-heading{display:flex;align-items:center;gap:6px;min-height:25px;padding:2px 4px;border-radius:5px}
+.tree-node-toggle{display:grid;place-items:center;flex:0 0 17px;width:17px;height:17px;padding:0;border:1px solid #77838c;border-radius:50%;background:#20262b;color:#f0b45b;font:700 13px/1 sans-serif}
+.tree-node-toggle:disabled{border-color:transparent;color:#9ba5ac}
+.tree-node-title{min-width:0;padding:3px 2px;border:0;background:transparent;color:#e6ebef;text-align:left;font-size:10px;font-weight:650}
+.tree-node-selected>.tree-node-heading{background:#303b43;box-shadow:inset 2px 0 #f2a83b}
+.tree-turn{margin-left:auto;color:#8e9aa3;font-size:8px;white-space:nowrap}
+.tree-status{font-size:7px}
+.tree-branches{display:grid;gap:3px;margin:1px 0 6px 9px;padding:3px 0 3px 9px;border-left:1px solid #46525c}
+.tree-branch{position:relative;min-width:0;padding:1px 0 3px}
+.tree-line{display:flex;align-items:center;flex-wrap:wrap;gap:3px 4px;min-width:0}
+.tree-ply{display:inline-flex;align-items:center;flex-wrap:wrap;gap:3px;min-width:0}
+.tree-move{display:inline-flex;align-items:center;gap:4px;max-width:100%;padding:4px 5px;border:1px solid transparent;border-radius:4px;background:#20262b;color:#e7edf1;text-align:left;font:600 10px 'DM Mono',monospace;white-space:nowrap}
+.tree-move:hover,.tree-move-selected{background:#35434c;border-color:#d39a48;color:#fff1d6}
+.tree-line-principal>.tree-ply:first-child .tree-move{border-left:2px solid #d69b45}
+.tree-line-kind{padding:2px 4px;border-radius:3px;background:#35312a;color:#e6b66d;font-size:7px}
+.tree-source{color:#89959d;font-size:7px;white-space:nowrap}
+.tree-annotations{display:inline-flex;gap:2px}
+.tree-annotations span{padding:1px 3px;border-radius:3px;background:#42583b;color:#e5f3c9;font-size:9px}
+.tree-comment{flex-basis:100%;margin:1px 0 2px 4px;color:#aab6be;font-size:9px;line-height:1.4;overflow-wrap:anywhere}
+.tree-sequence-link{width:5px;height:1px;background:#58636c;flex:none}
+.tree-line-continuation{margin:2px 0 0 12px;padding:2px 0 2px 8px;border-left:1px solid #56616b}
+.tree-line-continuation>.tree-node{margin-left:0}
+.tree-collapsed-note{padding:2px 7px 5px;color:#87939b;font-size:8px}
+.tree-transposition{display:inline-block;margin:2px 0 3px 5px;padding:4px 6px;border:1px dashed #b28a50;border-radius:4px;color:#f0c77f;background:#292923;font-size:9px}
+.tree-transposition:hover{border-color:#f2c16d;background:#393329}
+@media(max-width:560px){
+ .tree-node{margin-left:calc(min(var(--tree-depth),12) * 4px);padding-left:5px}
+ .tree-turn{font-size:7px}
+ .tree-move{font-size:9px;padding:4px}
+ .tree-line-kind,.tree-source{display:none}
+}
