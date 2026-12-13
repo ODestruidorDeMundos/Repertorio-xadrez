@@ -31,8 +31,8 @@
 .square.light{background:#eeeed2;color:#f8f8ef}
 .square.dark{background:#769656;color:#f8f8ef}
 .square .piece-glyph{font-family:"DejaVu Sans","Segoe UI Symbol","Noto Sans Symbols 2",serif;font-size:1em;line-height:1;transform:translateY(-2%);filter:drop-shadow(0 2px 1px #0005);pointer-events:none}
-.square .piece-white{color:#ffffff;-webkit-text-stroke:1.15px #263326;text-shadow:0 1px 2px #172017,0 0 3px #172017aa;filter:drop-shadow(0 1px 1px #172017)}
-.square .piece-black{color:#101510;-webkit-text-stroke:1.25px #fff7dc;text-shadow:0 1px 2px #fff7dc,0 0 3px #fff7dc;filter:drop-shadow(0 1px 1px #fff7dc)}
+.square .piece-white{color:#fffdf4;-webkit-text-stroke:0;text-shadow:0 1px 2px #17201799;filter:drop-shadow(0 1px 1px #17201766)}
+.square .piece-black{color:#20251f;-webkit-text-stroke:0;text-shadow:0 1px 1px #fff6;filter:drop-shadow(0 1px 1px #fff5)}
 .square.selected{box-shadow:inset 0 0 0 4px #f6d64a}
 .square.last-move{background-image:linear-gradient(#f4d84b80,#f4d84b80)}
 .square.legal-target:after{background:#243b2680}
