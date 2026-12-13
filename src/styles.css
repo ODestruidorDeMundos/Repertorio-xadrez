@@ -81,3 +81,6 @@
 .piece-glyph.piece-animate{animation:piece-travel .28s ease-out both}
 @keyframes piece-travel{from{transform:translate(var(--move-x),var(--move-y)) translateY(-2%)}to{transform:translateY(-2%)}}
 @media(max-width:560px){.move-notation{align-items:flex-start;flex-direction:column;gap:5px}}
+
+/* Make the animated piece occupy its full square so percentage travel equals square-to-square distance. */
+.square .piece-glyph{width:100%;height:100%;display:grid;place-items:center}
