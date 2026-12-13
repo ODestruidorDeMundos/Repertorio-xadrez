@@ -80,7 +80,7 @@ function boardMarkup(fen) {
     const row = rank => state.boardFlipped ? rank-1 : 8-rank;
     const x1 = (col(fromFile)+0.5)*100, y1 = (row(fromRank)+0.5)*100;
     const x2 = (col(toFile)+0.5)*100, y2 = (row(toRank)+0.5)*100;
-    arrow = '<svg class="board-arrow" viewBox="0 0 800 800" aria-label="Lance esperado"><defs><marker id="expected-arrow-head" markerWidth="22" markerHeight="22" refX="18" refY="11" orient="auto"><path d="M0,0 L22,11 L0,22 Z" fill="#f05b43"/></marker></defs><path d="M'+x1+','+y1+' L'+x2+','+y2+'" marker-end="url(#expected-arrow-head)"/></svg>';
+    arrow = '<svg class="board-arrow" viewBox="0 0 800 800" aria-label="Lance esperado"><defs><marker id="expected-arrow-head" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 Z" fill="#f05b43"/></marker></defs><path d="M'+x1+','+y1+' L'+x2+','+y2+'" marker-end="url(#expected-arrow-head)"/></svg>';
   }
   return '<div class="board-shell"><div class="board '+(state.boardFlipped?'board-flipped':'')+'" id="interactive-board" role="group" aria-label="Tabuleiro de xadrez interativo">'+squares.join('')+arrow+'</div></div>';
 }
