@@ -20,8 +20,8 @@ describe('repertoire explorer graph', () => {
 
   it('keeps transposed routes separate and links the alternative to the principal line', () => {
     const pgn = [
-      '[Event "Route A"]\\n[Result "*"]\\n\\n1. Nf3 d5 2. g3 Nf6 3. Bg2 *',
-      '[Event "Route B"]\\n[Result "*"]\\n\\n1. g3 Nf6 2. Nf3 d5 3. d4 *'
+      '[Event "Route A"]\\n[Result "*"]\\n\\n1. Nf3 Nf6 2. g3 g6 3. Bg2 *',
+      '[Event "Route B"]\\n[Result "*"]\\n\\n1. g3 g6 2. Nf3 Nf6 3. d4 *'
     ].join('\\n\\n');
     const parsed = parsePgnCollection(pgn);
     const graph = buildExplorerGraph(parsed.positions);
