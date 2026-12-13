@@ -3,9 +3,10 @@ import { Chess } from 'chess.js';
 import { addReview, deleteRepertoireData, exportData, getAllPositions, getAllRepertoires, importData, putPosition, putRepertoire, getSetting, setSetting, LEGACY_REPERTOIRE_ID } from './storage.js';
 import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } from './scheduler.js';
 import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
+import { buildExplorerGraph } from './explorer.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false };
+const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [] };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 
 function toast(message) {
@@ -89,7 +90,7 @@ function annotationLabels(card) {
     return nagLabels[key] ?? { symbol: String(value), label: 'Anotação PGN' };
   }).filter(item => item.symbol);
 }
-function boardMarkup(fen) {
+function boardMarkup(fen, interactive = true) {
   const chess = new Chess(fen);
   const board = chess.board();
   const files = state.boardFlipped ? 'hgfedcba'.split('') : 'abcdefgh'.split('');
@@ -117,7 +118,7 @@ function boardMarkup(fen) {
       const moveStyle = movedTo ? ' style="--move-x:'+((screenCol(fromFile)-screenCol(toFile))*100)+'%;--move-y:'+((screenRow(fromRank)-screenRow(toRank))*100)+'%"' : '';
       const fileLabel = displayRow === 7;
       const rankLabel = state.boardFlipped ? displayCol === 7 : displayCol === 0;
-      squares.push('<button type="button" class="square '+(isLight?'light':'dark')+' '+(selected?'selected':'')+' '+(last?'last-move':'')+' '+(target?'legal-target':'')+'" data-square="'+squareName+'" aria-label="'+squareName+(square?', peça '+square.type:', vazia')+'" draggable="'+Boolean(square && square.color === chess.turn() && !state.revealed)+'">'+(glyph?'<span class="piece-glyph '+(square.color==='w'?'piece-white':'piece-black')+(movedTo?' piece-animate':'')+'"'+moveStyle+'>'+glyph+'</span>':'')+(fileLabel?'<span class="coord file-coord">'+file+'</span>':'')+(rankLabel?'<span class="coord rank-coord">'+(8-rankIndex)+'</span>':'')+'</button>');
+      squares.push('<button type="button" class="square '+(isLight?'light':'dark')+' '+(selected?'selected':'')+' '+(last?'last-move':'')+' '+(target?'legal-target':'')+'" data-square="'+squareName+'" aria-label="'+squareName+(square?', peça '+square.type:', vazia')+'" draggable="'+Boolean(interactive && square && square.color === chess.turn() && !state.revealed)+'" tabindex="'+(interactive ? '0' : '-1')+'">'+(glyph?'<span class="piece-glyph '+(square.color==='w'?'piece-white':'piece-black')+(movedTo?' piece-animate':'')+'"'+moveStyle+'>'+glyph+'</span>':'')+(fileLabel?'<span class="coord file-coord">'+file+'</span>':'')+(rankLabel?'<span class="coord rank-coord">'+(8-rankIndex)+'</span>':'')+'</button>');
     }
   }
   let arrow = '';
@@ -348,6 +349,118 @@ async function importPgnFile(file) {
   toast(`${newCards} novas posições, ${addedAnswers} respostas adicionais e ${variants} linhas alternativas.${failures}`);
   renderStudy();
 }
+
+function explorerMoveLabel(position, san) {
+  if (!position) return san;
+  const moveNumber = Math.ceil(Number(position.ply ?? 1) / 2);
+  return position.color === 'b' ? moveNumber + '... ' + san : moveNumber + '. ' + san;
+}
+function renderExplorerNode(node, depth, rendered, arrivedBy = '') {
+  const nodeId = state.explorerNodes.push(node) - 1;
+  if (rendered.has(node.key)) {
+    return '<button type="button" class="tree-transposition" data-tree-select="' + nodeId + '" title="Esta posição já aparece em outro ramo">↗ Transposição · ver posição compartilhada</button>';
+  }
+  rendered.add(node.key);
+  const hasMoves = node.edges.length > 0;
+  const expanded = state.explorerExpanded.has(node.key);
+  const heading = arrivedBy ? 'Após ' + arrivedBy : 'Posição inicial';
+  const turn = node.position ? (node.position.color === 'w' ? 'Brancas jogam' : 'Pretas jogam') : 'Fim da linha';
+  const selected = state.explorerSelectedKey === node.key ? ' tree-node-selected' : '';
+  let content = '';
+  if (expanded && hasMoves) {
+    content = '<div class="tree-branches">' + node.edges.map(edge => {
+      const edgeId = state.explorerEdges.push(edge) - 1;
+      const moveLabel = explorerMoveLabel(node.position, edge.san);
+      const active = state.explorerSelectedKey === edge.target.key ? ' tree-move-selected' : '';
+      const annotations = annotationLabels({ annotations: edge.annotations });
+      const annotationMarkup = annotations.length
+        ? '<span class="tree-annotations">' + annotations.map(item => '<span title="' + escapeHtml(item.label) + '">' + escapeHtml(item.symbol) + '</span>').join('') + '</span>'
+        : '';
+      const comments = edge.comments.length
+        ? '<span class="tree-comment">' + edge.comments.map(escapeHtml).join(' · ') + '</span>'
+        : '';
+      const child = renderExplorerNode(edge.target, depth + 1, rendered, moveLabel);
+      return '<div class="tree-branch"><div class="tree-move-row"><button type="button" class="tree-move' + active + '" data-tree-edge="' + edgeId + '"><span>' + escapeHtml(moveLabel) + '</span>' + annotationMarkup + '</button>' + (edge.sourceGames.length ? '<span class="tree-source">PGN ' + edge.sourceGames.join(', ') + '</span>' : '') + '</div>' + comments + child + '</div>';
+    }).join('') + '</div>';
+  } else if (hasMoves) {
+    content = '<div class="tree-collapsed-note">' + node.edges.length + ' continuação(ões) recolhida(s)</div>';
+  } else {
+    content = '<div class="tree-collapsed-note">Nenhum lance seguinte cadastrado.</div>';
+  }
+  return '<section class="tree-node' + selected + '" style="--tree-depth:' + Math.min(depth, 12) + '"><div class="tree-node-heading"><button type="button" class="tree-node-toggle" data-tree-toggle="' + nodeId + '" ' + (!hasMoves ? 'disabled' : '') + '>' + (hasMoves ? (expanded ? '▾ ' : '▸ ') : '• ') + escapeHtml(heading) + '</button><span class="tree-turn">' + turn + '</span><button type="button" class="tree-position-button" data-tree-select="' + nodeId + '">Ver</button></div>' + content + '</section>';
+}
+function renderExplorer() {
+  const graph = buildExplorerGraph(state.positions);
+  if (!state.positions.length || !graph.roots.length) {
+    $('#view-root').innerHTML = '<div class="empty-state"><div class="empty-icon">♜</div><h2>Seu explorador está vazio</h2><p>Importe um PGN para visualizar as linhas, variantes e transposições do repertório.</p><button class="button" id="explorer-import">＋ Importar PGN</button></div>';
+    $('#explorer-import')?.addEventListener('click', () => $('#pgn-file').click());
+    return;
+  }
+  if (!state.explorerInitialized) {
+    graph.roots.forEach(root => state.explorerExpanded.add(root.key));
+    state.explorerFen = graph.roots[0].fen;
+    state.explorerSelectedKey = graph.roots[0].key;
+    state.explorerInitialized = true;
+  }
+  const selectedKey = state.explorerSelectedKey;
+  if (!graph.byKey.has(selectedKey)) {
+    state.explorerFen = graph.roots[0].fen;
+    state.explorerSelectedKey = graph.roots[0].key;
+  }
+  state.boardFlipped = state.explorerFlipped;
+  state.explorerNodes = [];
+  state.explorerEdges = [];
+  const rendered = new Set();
+  const treeMarkup = graph.roots.map((root, index) =>
+    '<div class="explorer-root-label">' + (graph.roots.length > 1 ? 'LINHA INICIAL ' + (index + 1) : 'INÍCIO DO REPERTÓRIO') + '</div>' +
+    renderExplorerNode(root, 0, rendered)
+  ).join('');
+  const incoming = new Map();
+  graph.nodes.forEach(node => node.edges.forEach(edge => incoming.set(edge.target.key, (incoming.get(edge.target.key) ?? 0) + 1)));
+  const transpositions = [...incoming.values()].filter(count => count > 1).length;
+  const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
+  $('#view-root').innerHTML = '<div class="explorer-summary"><span>' + graph.nodes.filter(node => node.position).length + ' posições cadastradas</span><span>' + transpositions + ' transposições reconhecidas</span><span>' + graph.roots.length + ' início(s) de partida</span></div><div class="explorer-layout"><section class="card explorer-tree-card"><div class="card-top"><div><div class="eyebrow">ÁRVORE DE VARIANTES</div><strong>' + escapeHtml(active?.name ?? 'Repertório') + '</strong></div><button type="button" class="icon-button" id="tree-expand-roots">Expandir início</button></div><div class="explorer-tree-scroll">' + treeMarkup + '</div></section><section class="card board-card explorer-board-card"><div class="card-top"><span class="pill">POSIÇÃO SELECIONADA</span><span class="muted">' + escapeHtml(active?.color === 'b' ? 'Pretas' : active?.color === 'w' ? 'Brancas' : 'Ambas') + '</span></div>' + boardMarkup(state.explorerFen, false) + '<div class="board-controls"><button class="icon-button" id="explorer-flip" type="button">↻ Girar tabuleiro</button><button class="icon-button" id="explorer-start" type="button">⌂ Início</button></div><div class="explorer-fen"><span>FEN DA POSIÇÃO</span><code>' + escapeHtml(state.explorerFen) + '</code></div></section></div>';
+  $('#view-root').querySelectorAll('[data-tree-edge]').forEach(button => button.addEventListener('click', () => {
+    const edge = state.explorerEdges[Number(button.dataset.treeEdge)];
+    if (!edge) return;
+    state.explorerFen = edge.fen;
+    state.explorerSelectedKey = edge.target.key;
+    state.explorerLastMove = [edge.from, edge.to];
+    state.explorerExpanded.add(edge.target.key);
+    renderExplorer();
+  }));
+  $('#view-root').querySelectorAll('[data-tree-toggle]').forEach(button => button.addEventListener('click', () => {
+    const node = state.explorerNodes[Number(button.dataset.treeToggle)];
+    if (!node) return;
+    if (state.explorerExpanded.has(node.key)) state.explorerExpanded.delete(node.key);
+    else state.explorerExpanded.add(node.key);
+    renderExplorer();
+  }));
+  $('#view-root').querySelectorAll('[data-tree-select]').forEach(button => button.addEventListener('click', () => {
+    const node = state.explorerNodes[Number(button.dataset.treeSelect)];
+    if (!node) return;
+    state.explorerFen = node.fen;
+    state.explorerSelectedKey = node.key;
+    state.explorerLastMove = [];
+    state.explorerExpanded.add(node.key);
+    renderExplorer();
+  }));
+  $('#explorer-flip').addEventListener('click', () => {
+    state.explorerFlipped = !state.explorerFlipped;
+    renderExplorer();
+  });
+  $('#explorer-start').addEventListener('click', () => {
+    state.explorerFen = graph.roots[0].fen;
+    state.explorerSelectedKey = graph.roots[0].key;
+    state.explorerLastMove = [];
+    renderExplorer();
+  });
+  $('#tree-expand-roots').addEventListener('click', () => {
+    graph.roots.forEach(root => state.explorerExpanded.add(root.key));
+    renderExplorer();
+  });
+}
+
 function renderRepertoire() {
   const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
   const repertoireControls = `<div class="card" style="margin-bottom:16px"><div class="eyebrow">REPERTÓRIOS</div><div style="display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:10px"><select id="repertoire-select" class="repertoire-select">${state.repertoires.filter(item=>!item.archived).map(item=>`<option value="${item.id}" ${item.id===state.activeRepertoireId?'selected':''}>${item.name} · ${item.color==='w'?'Brancas':item.color==='b'?'Pretas':'Ambas'}</option>`).join('')}</select><button class="button button-quiet" id="create-repertoire">＋ Novo repertório</button><button class="button button-quiet" id="rename-repertoire">Renomear</button><button class="button button-quiet" id="archive-repertoire">Arquivar</button><button class="button button-danger" id="delete-repertoire">Excluir</button></div><p class="hint" style="margin-bottom:0">${active?.opening ?? ''} · Cada repertório mantém seus próprios cartões e histórico FSRS.</p></div>`;
@@ -406,7 +519,7 @@ function renderStats() {
 function downloadBlob(text, name, type) { const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();URL.revokeObjectURL(url); }
 function render() {
   document.querySelectorAll('.nav-item').forEach(btn=>btn.classList.toggle('active',btn.dataset.view===state.view));
-  const config={study:['TREINO DIÁRIO','Hora de jogar.','Recupere as posições do seu repertório.',renderStudy],repertoire:['SEU BANCO DE POSIÇÕES','Seu repertório.','As posições importadas e suas respostas esperadas.',renderRepertoire],stats:['ACOMPANHAMENTO','Consistência vence.','Acompanhe suas revisões e cuide dos seus dados.',renderStats]}[state.view];
+  const config={study:['TREINO DIÁRIO','Hora de jogar.','Recupere as posições do seu repertório.',renderStudy],repertoire:['SEU BANCO DE POSIÇÕES','Seu repertório.','As posições importadas e suas respostas esperadas.',renderRepertoire],explorer:['EXPLORADOR DE REPERTÓRIO','Explore suas variantes.','Navegue pelos lances, comentários e posições transpostas.',renderExplorer],stats:['ACOMPANHAMENTO','Consistência vence.','Acompanhe suas revisões e cuide dos seus dados.',renderStats]}[state.view];
   $('#section-kicker').textContent=config[0];$('#page-title').textContent=config[1];$('#page-subtitle').textContent=config[2];config[3]();
 }
 async function loadPositions(){
@@ -416,6 +529,7 @@ async function loadPositions(){
   if(saved && state.repertoires.some(item=>item.id===saved && !item.archived)) state.activeRepertoireId=saved;
   if(!state.repertoires.some(item=>item.id===state.activeRepertoireId && !item.archived)) state.activeRepertoireId=state.repertoires.find(item=>!item.archived)?.id ?? LEGACY_REPERTOIRE_ID;
   state.positions=(await getAllPositions()).filter(p=>(p.repertoireId??LEGACY_REPERTOIRE_ID)===state.activeRepertoireId).map(p=>({...p,schedule:hydrateSchedule(p.schedule)}));
+  state.explorerFen = null; state.explorerSelectedKey = null; state.explorerLastMove = []; state.explorerExpanded = new Set(); state.explorerInitialized = false;
   if(state.current && !state.positions.some(p=>p.id===state.current.id)) state.current=null;
   refreshCounts();
 }
