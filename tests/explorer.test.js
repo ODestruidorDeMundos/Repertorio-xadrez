@@ -18,22 +18,20 @@ describe('repertoire explorer graph', () => {
     expect(normalizeFen(e4.fen)).toBe(normalizeFen(expected.fen()));
   });
 
-  it('unifies transposed positions reached through different move orders', () => {
+  it('keeps transposed routes separate and links the alternative to the principal line', () => {
     const pgn = [
-      '[Event "Route A"]\n[Result "*"]\n\n1. Nf3 d5 2. g3 Nf6 3. Bg2 *',
-      '[Event "Route B"]\n[Result "*"]\n\n1. g3 Nf6 2. Nf3 d5 3. d4 *'
-    ].join('\n\n');
+      '[Event "Route A"]\\n[Result "*"]\\n\\n1. Nf3 d5 2. g3 Nf6 3. Bg2 *',
+      '[Event "Route B"]\\n[Result "*"]\\n\\n1. g3 Nf6 2. Nf3 d5 3. d4 *'
+    ].join('\\n\\n');
     const parsed = parsePgnCollection(pgn);
     const graph = buildExplorerGraph(parsed.positions);
-    const shared = graph.nodes.find(node =>
-      node.position?.acceptedMoves?.some(move => move.san === 'Bg2') &&
-      node.position?.acceptedMoves?.some(move => move.san === 'd4')
-    );
-    const incoming = graph.nodes.flatMap(node => node.edges).filter(edge => edge.target === shared);
+    const transpositionEdges = graph.nodes.flatMap(node => node.edges).filter(edge => edge.transposition);
 
-    expect(shared).toBeTruthy();
-    expect(incoming.length).toBeGreaterThan(1);
-    expect(shared.position.sourceGames).toEqual([1, 2]);
+    expect(transpositionEdges).toHaveLength(1);
+    expect(transpositionEdges[0].target.primary).toBe(true);
+    expect(transpositionEdges[0].target.position.acceptedMoves.map(move => move.san)).toContain('Bg2');
+    expect(transpositionEdges[0].target.edges.map(edge => edge.san)).toContain('Bg2');
+    expect(graph.nodes.flatMap(node => node.edges).filter(edge => !edge.transposition).some(edge => edge.san === 'd4')).toBe(false);
   });
 
   it('keeps positions with different castling or en-passant rights separate', () => {
