@@ -525,7 +525,7 @@ function renderExplorer() {
     if (state.explorerHistoryIndex <= 0) return;
     state.explorerHistoryIndex -= 1;
     const entry = state.explorerHistory[state.explorerHistoryIndex];
-    state.explorerFen = entry.fen; state.explorerSelectedKey = entry.key; state.explorerLastMove = [...entry.lastMove]; state.explorerMatchedEdgeKeys = [...(entry.matchedEdgeKeys ?? [])]; state.explorerOffBook = Boolean(entry.offBook); state.explorerSelectedSquare = null; state.explorerLegalTargets = []; state.explorerMatchedEdgeKeys = [...(entry.matchedEdgeKeys ?? [])]; state.explorerOffBook = Boolean(entry.offBook); state.explorerSelectedSquare = null; state.explorerLegalTargets = [];
+    state.explorerFen = entry.fen; state.explorerSelectedKey = entry.key; state.explorerLastMove = [...entry.lastMove]; state.explorerMatchedEdgeKeys = [...(entry.matchedEdgeKeys ?? [])]; state.explorerOffBook = Boolean(entry.offBook); state.explorerSelectedSquare = null; state.explorerLegalTargets = [];
     renderExplorer();
   });
   $('#explorer-forward').addEventListener('click', () => {
