@@ -72,7 +72,15 @@ function addPosition(index, fen, move, metadata, branchPath, notation) {
   for (const annotation of notation?.annotations ?? []) {
     if (!position.annotations.includes(annotation)) position.annotations.push(annotation);
   }
-  const line = { game: metadata.gameIndex + 1, path: branchPath };
+  const line = {
+    game: metadata.gameIndex + 1,
+    path: branchPath,
+    replayStartFen: metadata.replayStartFen ?? new Chess().fen(),
+    replayMoves: [...(metadata.replayMoves ?? [])],
+    uci,
+    san: move.san,
+    fen
+  };
   if (!position.lines.some(item => item.game === line.game && item.path === line.path)) position.lines.push(line);
   // Compatibility with earlier V3 cards: first accepted move remains the display default.
   position.expectedSan = position.acceptedMoves[0].san;
