@@ -13,7 +13,9 @@ describe('repertoire explorer graph', () => {
     expect(e4).toBeTruthy();
     expect(e4.target.fen).toBe(e4.fen);
     expect(e4.target.position.expectedSan).toBe('e5');
-    const expected = new Chess();\n    expected.move('e4');\n    expect(normalizeFen(e4.fen)).toBe(normalizeFen(expected.fen()));
+    const expected = new Chess();
+    expected.move('e4');
+    expect(normalizeFen(e4.fen)).toBe(normalizeFen(expected.fen()));
   });
 
   it('unifies transposed positions reached through different move orders', () => {
@@ -39,7 +41,7 @@ describe('repertoire explorer graph', () => {
     const two = 'r3k2r/8/8/8/8/8/8/R3K2R w KQ - 0 1';
     const graph = buildExplorerGraph([
       { id: 'a', fen: one, positionKey: normalizeFen(one), replayStartFen: one, replayMoves: [], ply: 1, color: 'w', acceptedMoves: [] },
-      { id: 'b', fen: two, positionKey: normalizeFen(two), replayStartFen: two, replayMoves: [], ply: 1, color: 'w', expectedUci: 'e1e2', acceptedMoves: [] }
+      { id: 'b', fen: two, positionKey: normalizeFen(two), replayStartFen: two, replayMoves: [], ply: 1, color: 'w', acceptedMoves: [] }
     ]);
     expect(graph.roots).toHaveLength(2);
     expect(graph.roots[0].key).not.toBe(graph.roots[1].key);
