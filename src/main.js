@@ -5,7 +5,7 @@ import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } fro
 import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null };
+const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 
 function toast(message) {
@@ -42,17 +42,30 @@ function expectedMoveUci(card) {
   return (card?.acceptedMoves ?? []).find(answer => answer.uci)?.uci ?? card?.expectedUci ?? null;
 }
 function nextReviewLabel() {
-  const next = state.positions.map(p => p.schedule?.dueAt ? new Date(p.schedule.dueAt) : null)
+  const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
+  const eligible = state.positions.filter(p => active?.color === 'both' || !active?.color || p.color === active.color);
+  if (!eligible.length) return 'Nenhuma posição cadastrada neste repertório';
+  const dueCount = eligible.filter(p => isDue(p.schedule)).length;
+  if (dueCount) return dueCount === 1 ? '1 posição disponível para revisar agora' : dueCount + ' posições disponíveis para revisar agora';
+  const next = eligible.map(p => p.schedule?.dueAt ? new Date(p.schedule.dueAt) : null)
     .filter(date => date && Number.isFinite(date.getTime())).sort((a,b) => a-b)[0];
   if (!next) return 'Ainda não há revisão futura agendada';
   const ms = next.getTime() - Date.now();
-  if (ms <= 0) return 'Há posições para revisar agora';
   const minutes = Math.ceil(ms / 60000);
   if (minutes < 60) return 'Em aproximadamente ' + minutes + ' min';
   const hours = Math.ceil(minutes / 60);
   if (hours < 24) return 'Em aproximadamente ' + hours + ' h';
   const days = Math.ceil(hours / 24);
   return 'Em aproximadamente ' + days + ' dia(s)';
+}
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, char => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[char]);
+}
+function annotationLabels(card) {
+  const nagLabels = { '1': '!', '2': '?', '3': '!!', '4': '??', '5': '!?', '6': '?!', '14': '+=', '15': '=+', '16': '±', '17': '∓', '18': '+−', '19': '−+' };
+  return (card?.annotations ?? []).map(value => nagLabels[String(value).replace(/^\$/, '')] ?? String(value)).filter(Boolean);
 }
 function boardMarkup(fen) {
   const chess = new Chess(fen);
@@ -197,12 +210,12 @@ function startLinePlayback() {
 function renderStudy() {
   chooseCard();
   if (!state.current) {
-    $('#view-root').innerHTML = `<div class="empty-state"><div class="empty-icon">♞</div><h2>Seu repertório começa aqui.</h2><p>Importe um arquivo PGN para transformar suas partidas e análises em posições de treino. Os lances são validados antes de entrar na fila.</p><button class="button" id="empty-import">＋ Importar primeiro PGN</button></div>`;
+    $('#view-root').innerHTML = `<div class="empty-state"><div class="empty-icon">♞</div><h2>Seu repertório está em dia!</h2><p>Não há posições pendentes para revisar neste momento. Quando chegar o próximo vencimento, o treino aparecerá aqui automaticamente.</p><div class="empty-next-review"><span>PRÓXIMA SESSÃO DE TREINO</span><strong id="next-review-countdown">${escapeHtml(nextReviewLabel())}</strong></div><button class="button" id="empty-import">＋ Importar PGN</button></div>`;
     $('#empty-import')?.addEventListener('click', () => $('#pgn-file').click());
     return;
   }
   const card = state.current;
-  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${card.ply}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${boardMarkup(state.boardFen ?? card.fen)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button>${card.replayMoves?.length ? '<button class="icon-button" id="play-line" type="button" '+(state.isPlayingLine?'disabled':'')+'>'+(state.isPlayingLine?'▶ Reproduzindo…':'▶ Reproduzir linha até aqui')+'</button>' : ''}<span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div><div class="move-notation move-notation-prominent" aria-live="polite"><span>POSIÇÃO ${card.ply} · LANCE ESPERADO</span><strong>${card.expectedSan ?? '—'}</strong>${state.lastPlayedMoves.length ? '<small>Últimos lances: '+state.lastPlayedMoves.join(' · ')+'</small>' : ''}</div><div class="move-entry"><input id="move-answer" placeholder="Digite seu lance em SAN (ex.: Nf3)" autocomplete="off" ${state.revealed?'disabled':''}/><button class="button" id="check-move">${state.revealed?'Lance registrado':'Conferir'}</button></div><p class="hint" id="feedback">${state.revealed?'Lance registrado! Escolha uma avaliação (De novo, Difícil, Bom ou Fácil) para salvar no FSRS e avançar para a próxima posição.': 'Mova uma peça com clique/toque ou arraste no computador. Você também pode digitar o lance em SAN. Os destinos legais ficam destacados.'}</p>${state.revealed?`<div class="rating-row" role="group" aria-label="Avalie sua recuperação"><button class="button rating-again" data-rating="1"><kbd>1</kbd> De novo</button><button class="button button-quiet" data-rating="2"><kbd>2</kbd> Difícil</button><button class="button button-quiet" data-rating="3"><kbd>3</kbd> Bom</button><button class="button rating-easy" data-rating="4"><kbd>4</kbd> Fácil</button></div>`:''}</div><div class="side-stack"><div class="card"><div class="eyebrow">NA FILA</div><div class="metric">${state.positions.filter(p=>(state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color==='both' || !state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color || p.color===state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color) && isDue(p.schedule)).length}</div><div class="metric-label">posições vencidas ou novas</div></div><div class="card"><div class="eyebrow">REVISÕES FEITAS</div><div class="metric">${state.positions.reduce((n,p)=>n+p.reps,0)}</div><div class="metric-label">respostas registradas neste repertório</div></div><div class="card"><div class="eyebrow">PRÓXIMA REVISÃO</div><div class="metric metric-small" id="next-review-countdown">${nextReviewLabel()}</div><div class="metric-label">estimativa baseada nos vencimentos FSRS</div></div><div class="card"><div class="eyebrow">COMO FUNCIONA</div><p class="hint">O agendador FSRS calcula o próximo intervalo. Sua avaliação registra a dificuldade de recuperação da posição.</p></div></div></div>`;
+  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${card.ply}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${boardMarkup(state.boardFen ?? card.fen)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button>${card.replayMoves?.length ? '<button class="icon-button" id="play-line" type="button" '+(state.isPlayingLine?'disabled':'')+'>'+(state.isPlayingLine?'▶ Reproduzindo…':'▶ Reproduzir linha até aqui')+'</button>' : ''}<span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div><div class="move-notation move-notation-prominent" aria-live="polite"><span>POSIÇÃO ${card.ply} · LANCE ESPERADO</span><strong>${card.expectedSan ?? '—'}</strong>${annotationLabels(card).length ? '<span class="move-annotations" title="Classificação do lance">'+annotationLabels(card).map(escapeHtml).join(' ')+'</span>' : ''}${state.lastPlayedMoves.length ? '<small>Últimos lances: '+state.lastPlayedMoves.join(' · ')+'</small>' : ''}${card.comments?.length ? '<p class="move-comments">'+card.comments.map(escapeHtml).join('<br>')+'</p>' : ''}</div><div class="move-entry"><input id="move-answer" placeholder="Digite seu lance em SAN (ex.: Nf3)" autocomplete="off" ${state.revealed?'disabled':''}/><button class="button" id="check-move">${state.revealed?'Lance registrado':'Conferir'}</button></div><p class="hint" id="feedback">${state.revealed?'Lance registrado! Escolha uma avaliação (De novo, Difícil, Bom ou Fácil) para salvar no FSRS e avançar para a próxima posição.': 'Mova uma peça com clique/toque ou arraste no computador. Você também pode digitar o lance em SAN. Os destinos legais ficam destacados.'}</p>${state.revealed?`<div class="rating-row" role="group" aria-label="Avalie sua recuperação"><button class="button rating-again" data-rating="1"><kbd>1</kbd> De novo</button><button class="button button-quiet" data-rating="2"><kbd>2</kbd> Difícil</button><button class="button button-quiet" data-rating="3"><kbd>3</kbd> Bom</button><button class="button rating-easy" data-rating="4"><kbd>4</kbd> Fácil</button></div>`:''}</div><div class="side-stack"><div class="card"><div class="eyebrow">NA FILA</div><div class="metric">${state.positions.filter(p=>(state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color==='both' || !state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color || p.color===state.repertoires.find(item=>item.id===state.activeRepertoireId)?.color) && isDue(p.schedule)).length}</div><div class="metric-label">posições vencidas ou novas</div></div><div class="card"><div class="eyebrow">REVISÕES FEITAS</div><div class="metric">${state.positions.reduce((n,p)=>n+p.reps,0)}</div><div class="metric-label">respostas registradas neste repertório</div></div><div class="card"><div class="eyebrow">PRÓXIMA REVISÃO</div><div class="metric metric-small" id="next-review-countdown">${nextReviewLabel()}</div><div class="metric-label">estimativa baseada nos vencimentos FSRS</div></div><div class="card"><div class="eyebrow">COMO FUNCIONA</div><p class="hint">O agendador FSRS calcula o próximo intervalo. Sua avaliação registra a dificuldade de recuperação da posição.</p></div></div></div>`;
   bindInteractiveBoard();
   $('#flip-board').addEventListener('click',()=>{state.boardFlipped=!state.boardFlipped;renderStudy();});
   $('#play-line')?.addEventListener('click', startLinePlayback);
@@ -262,15 +275,25 @@ function submitMove(move) {
   $('#feedback').textContent='Correto! '+replyMessage+' Respostas aceitas: '+acceptedText+'. Avalie sua recuperação.';
 }
 async function rateCard(value) {
-  const card = state.current; if (!card) return;
-  const mapping = {1:ReviewRating.AGAIN,2:ReviewRating.HARD,3:ReviewRating.GOOD,4:ReviewRating.EASY};
-  const now = new Date();
-  const result = await reviewCard(card.schedule ?? await newScheduleCard(now), mapping[value], now);
-  card.schedule = result.card; card.reps += 1;
-  if (value === 1) card.lapses += 1;
-  await putPosition(card);
-  await addReview({ positionId: card.id, rating: value, reviewedAt: now.toISOString(), due: result.card.due, log: result.log });
-  refreshCounts(); renderStudy();
+  const card = state.current;
+  if (!card || !state.revealed || state.isRating || ![1,2,3,4].includes(value)) return;
+  state.isRating = true;
+  document.querySelectorAll('[data-rating]').forEach(button => { button.disabled = true; });
+  try {
+    const mapping = {1:ReviewRating.AGAIN,2:ReviewRating.HARD,3:ReviewRating.GOOD,4:ReviewRating.EASY};
+    const now = new Date();
+    const result = await reviewCard(card.schedule ?? await newScheduleCard(now), mapping[value], now);
+    card.schedule = result.card; card.reps += 1;
+    if (value === 1) card.lapses += 1;
+    await putPosition(card);
+    await addReview({ positionId: card.id, rating: value, reviewedAt: now.toISOString(), due: result.card.due, log: result.log });
+    refreshCounts(); renderStudy();
+  } catch (error) {
+    toast('Não foi possível salvar a avaliação: ' + error.message);
+    document.querySelectorAll('[data-rating]').forEach(button => { button.disabled = false; });
+  } finally {
+    state.isRating = false;
+  }
 }
 async function importPgnFile(file) {
   const source = await file.text();
@@ -377,14 +400,19 @@ async function loadPositions(){
 document.querySelectorAll('.nav-item').forEach(btn=>btn.addEventListener('click',()=>{state.view=btn.dataset.view;render();}));
 $('#import-trigger').addEventListener('click',()=>$('#pgn-file').click());
 $('#pgn-file').addEventListener('change',async e=>{try{if(e.target.files[0])await importPgnFile(e.target.files[0]);}catch(err){toast(`Erro no PGN: ${err.message}`);}finally{e.target.value='';}});
-window.addEventListener('keydown',e=>{
-  if(e.target.matches('input,textarea,select,[contenteditable="true"]') || e.altKey || e.ctrlKey || e.metaKey) return;
-  if(state.view==='study' && state.revealed && ['1','2','3','4'].includes(e.key)) {
-    e.preventDefault(); rateCard(Number(e.key)); return;
+document.addEventListener('keydown', e => {
+  const target = e.target;
+  if ((target instanceof Element && target.closest('input,textarea,select,[contenteditable="true"]')) || e.altKey || e.ctrlKey || e.metaKey) return;
+  const ratingKey = ({ Digit1: '1', Digit2: '2', Digit3: '3', Digit4: '4', Numpad1: '1', Numpad2: '2', Numpad3: '3', Numpad4: '4' })[e.code] ?? e.key;
+  if (state.view === 'study' && state.revealed && ['1','2','3','4'].includes(ratingKey)) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    rateCard(Number(ratingKey));
+    return;
   }
-  const view={'1':'study','2':'repertoire','3':'stats'}[e.key];
-  if(view && !state.revealed){state.view=view;render();}
-});
+  const view = { '1': 'study', '2': 'repertoire', '3': 'stats' }[ratingKey];
+  if (view && !state.revealed) { state.view = view; render(); }
+}, true);
 async function initialize() { await loadPositions(); render(); }
 setInterval(() => {
   const countdown = $('#next-review-countdown');
