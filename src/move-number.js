@@ -1,4 +1,4 @@
-/** Derive the move number from the replay context, not a possibly stale first-path ply. */
+/**\n * A transposed FEN can occur at several move numbers; retain every PGN path.\n * Prefer replay history over a stale first-path ply saved on older cards.\n */
 export function moveNumbersForCard(card) {
   const numbers = new Set();
   const addContext = (replayMoves, startFen) => {
