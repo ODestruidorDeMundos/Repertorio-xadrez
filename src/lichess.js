@@ -60,7 +60,7 @@ export async function completeLichessLogin() {
   sessionStorage.removeItem(VERIFIER_KEY);
   window.history.replaceState({}, document.title, redirectUri());
 
-  if (oauthError) throw new Error('A autorização na Lichess não foi concluída: ' + oauthError);
+  if (oauthError) throw new Error('A autorização na Lichess não foi concluída: ' + (params.get('error_description') || oauthError));
   if (!expectedState || !returnedState || returnedState !== expectedState || !verifier) {
     throw new Error('Não foi possível validar o retorno seguro da Lichess. Tente entrar novamente.');
   }
@@ -100,16 +100,26 @@ export async function signOutLichess() {
 
 // Opening Explorer requests are read-only. The token is kept out of IndexedDB,
 // backups and Supabase synchronization.
-export async function fetchLichessOpeningStats(fen, { ratings = [2000, 2200, 2500], speeds = ['rapid', 'classical'] } = {}) {
+async function fetchExplorerEndpoint(path, params) {
   const token = getLichessToken();
   if (!token) throw new Error('Conecte sua conta Lichess para consultar o banco de partidas.');
-  const url = new URL('https://explorer.lichess.ovh/lichess');
-  url.searchParams.set('variant', 'standard');
-  url.searchParams.set('fen', fen);
-  for (const rating of ratings) url.searchParams.append('ratings[]', String(rating));
-  for (const speed of speeds) url.searchParams.append('speeds[]', speed);
+  const url = new URL('https://explorer.lichess.org' + path);
+  for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
   const response = await fetch(url, { headers: { Authorization: 'Bearer ' + token } });
   if (response.status === 429) throw new Error('A Lichess limitou temporariamente as consultas. Aguarde um minuto antes de tentar novamente.');
   if (!response.ok) throw new Error('Falha ao consultar o banco da Lichess (HTTP ' + response.status + ').');
   return response.json();
+}
+
+export async function fetchLichessOpeningStats(fen, { ratings = [2000, 2200, 2500], speeds = ['rapid', 'classical'] } = {}) {
+  return fetchExplorerEndpoint('/lichess', {
+    variant: 'standard',
+    fen,
+    ratings: ratings.join(','),
+    speeds: speeds.join(',')
+  });
+}
+
+export async function fetchLichessMastersStats(fen) {
+  return fetchExplorerEndpoint('/masters', { fen });
 }
