@@ -67,6 +67,23 @@ describe('blind spot detector', () => {
     expect(result.blindSpots).toEqual([]);
   });
 
+  it('does not flag a move stored in acceptedMoves when the path tree has no edge for it', () => {
+    const chess = new Chess(); chess.move('e4');
+    const positionFen = chess.fen();
+    const card = {
+      acceptedMoves: [{ san: 'c5', uci: 'c7c5' }, { san: 'e5', uci: 'e7e5' }],
+      expectedUci: 'c7c5'
+    };
+    const pathNode = node('after-e4', positionFen, []);
+    pathNode.position = card;
+    const stats = new Map([[
+      positionFen.split(' ').slice(0, 4).join(' '),
+      { total: 100, moves: [{ uci: 'c7c5', san: 'c5', games: 40 }, { uci: 'd7d5', san: 'd5', games: 30 }] }
+    ]]);
+    const result = scanBlindSpots({ roots: [pathNode], nodes: [pathNode] }, { statsByFen: stats, repertoireColor: 'white' });
+    expect(result.blindSpots.map(item => item.uci)).toEqual(['d7d5']);
+  });
+
   it('formats probabilities for Portuguese UI', () => {
     expect(formatProbability(0.125)).toContain('12,5');
   });
