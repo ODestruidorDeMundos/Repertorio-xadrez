@@ -53,6 +53,20 @@ describe('blind spot detector', () => {
     expect(result.missingStatistics).toBe(1);
   });
 
+  it('does not flag a move covered by another path node with the same FEN', () => {
+    const chess = new Chess(); chess.move('e4');
+    const positionFen = chess.fen();
+    const pathA = node('path-a', positionFen, []);
+    const pathB = node('path-b', positionFen, [edge('c7c5', 'c5', node('after-c5', positionFen))]);
+    const graph = { roots: [pathA], nodes: [pathA, pathB] };
+    const stats = new Map([[
+      positionFen.split(' ').slice(0, 4).join(' '),
+      { total: 100, moves: [{ uci: 'c7c5', san: 'c5', games: 40 }] }
+    ]]);
+    const result = scanBlindSpots(graph, { statsByFen: stats, repertoireColor: 'white' });
+    expect(result.blindSpots).toEqual([]);
+  });
+
   it('formats probabilities for Portuguese UI', () => {
     expect(formatProbability(0.125)).toContain('12,5');
   });
