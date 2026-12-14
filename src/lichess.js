@@ -106,7 +106,7 @@ async function fetchExplorerEndpoint(path, params) {
   const url = new URL('https://explorer.lichess.org' + path);
   for (const [key, value] of Object.entries(params)) if (value !== undefined && value !== null && value !== '') url.searchParams.set(key, String(value));
   const response = await fetch(url, { headers: { Authorization: 'Bearer ' + token } });
-  if (response.status === 429) throw new Error('A Lichess limitou temporariamente as consultas. Aguarde um minuto antes de tentar novamente.');
+  if (response.status === 429) { const error = new Error('A Lichess limitou temporariamente as consultas. Aguarde um minuto antes de tentar novamente.'); error.status = 429; throw error; }
   if (!response.ok) throw new Error('Falha ao consultar o banco da Lichess (HTTP ' + response.status + ').');
   return response.json();
 }
