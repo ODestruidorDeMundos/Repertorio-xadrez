@@ -3,7 +3,7 @@ import { formatCardMoveNumbers } from './move-number.js';
 import { cloudConfigured, supabase, sendMagicLink, signOutCloud, syncAll } from './cloud.js';
 import { Chess } from 'chess.js';
 import { saveReview, undoReview, deleteRepertoireData, exportData, getAllPositions, getAllRepertoires, getAllReviews, importData, putPosition, putRepertoire, getSetting, setSetting, LEGACY_REPERTOIRE_ID } from './storage.js';
-import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } from './scheduler.js';
+import { newScheduleCard, reviewCard, reviewedPositionSnapshot, ReviewRating, isDue, hydrateSchedule } from './scheduler.js';
 import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
 import { buildExplorerGraph, countUniqueExplorerPositions, findExplorerMoveEdges, formatExplorerMoveLabel } from './explorer.js';
 import { buildPerformanceStats } from './performance.js';
@@ -321,13 +321,7 @@ async function rateCard(value) {
     const now = new Date();
     const result = await reviewCard(card.schedule ?? await newScheduleCard(now), mapping[value], now);
     const reviewId = globalThis.crypto.randomUUID();
-    const updatedCard = {
-      ...card,
-      schedule: result.card,
-      reps: previousReps + 1,
-      lapses: previousLapses + (value === 1 ? 1 : 0),
-      updatedAt: now.toISOString()
-    };
+    const updatedCard = reviewedPositionSnapshot(card, result.card, mapping[value], now);
     const review = {
       id: reviewId, positionId: card.id, rating: value,
       reviewedAt: now.toISOString(), due: result.card.dueAt.toISOString(),
