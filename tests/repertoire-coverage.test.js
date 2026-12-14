@@ -119,4 +119,27 @@ describe('calculateRepertoireCoverage', () => {
     expect(result.coveredMass).toBeCloseTo(1);
     expect(result.coverage).toBeCloseTo(1);
   });
+
+  it('reports coverage and evaluable probability after every half-move', () => {
+    const finish = node('finish', afterBlackE7);
+    const afterOwnMove = node('after-own', blackAfterE2, [['e8e7', finish]]);
+    const root = node('root', whiteRootFen, [['e1e2', afterOwnMove]]);
+    const stats = new Map([
+      [key(whiteRootFen), { moves: [{ uci: 'e1e2', games: 100 }] }],
+      [key(blackAfterE2), { total: 100, moves: [{ uci: 'e8e7', games: 80 }, { uci: 'e8d8', games: 20 }] }]
+    ]);
+
+    const result = calculateRepertoireCoverage({ roots: [root], nodes: [root, afterOwnMove, finish] }, stats, {
+      repertoireColor: 'white',
+      maxPlies: 2
+    });
+
+    expect(result.progress).toHaveLength(2);
+    expect(result.progress[0].ply).toBe(1);
+    expect(result.progress[0].coverage).toBeCloseTo(1);
+    expect(result.progress[1].ply).toBe(2);
+    expect(result.progress[1].coverage).toBeCloseTo(0.8);
+    expect(result.progress[1].dataCompleteness).toBeCloseTo(1);
+  });
+
 });
