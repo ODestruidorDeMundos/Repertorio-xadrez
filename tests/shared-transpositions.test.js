@@ -47,4 +47,17 @@ describe('shared repertoire transpositions', () => {
     expect(merged.reps).toBe(7);
     expect(mergeSharedMove(merged, { uci: 'd2d4', san: 'd4' })).toBe(merged);
   });
+  it('classifies a missing response as shared knowledge when another repertoire covers it', () => {
+    const chess = new Chess(); chess.move('e4');
+    const fen = chess.fen();
+    const result = classifySharedBlindSpots(
+      [{ fen, uci: 'c7c5', san: 'c5', occurrenceProbability: 0.2 }],
+      'reti',
+      [{ id: 'queen-card', repertoireId: 'queen', fen, acceptedMoves: [{ san: 'c5', uci: 'c7c5' }] }],
+      [{ id: 'queen', name: 'Peão-Dama', opening: 'Peão-Dama', archived: false }]
+    );
+    expect(result.blindSpots).toEqual([]);
+    expect(result.sharedKnowledge[0].sharedSources[0].repertoireName).toBe('Peão-Dama');
+  });
+
 });
