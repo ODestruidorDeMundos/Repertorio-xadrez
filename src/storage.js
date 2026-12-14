@@ -1,5 +1,5 @@
 const DB_NAME = 'repertorio-xadrez-v3';
-const DB_VERSION = 4;
+const DB_VERSION = 5;
 export const LEGACY_REPERTOIRE_ID = 'legacy-default';
 
 let dbPromise;
@@ -39,6 +39,7 @@ export function openDatabase() {
         cache.createIndex('expiresAt', 'expiresAt', { unique: false });
       }
       if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings', { keyPath: 'key' });
+      if (!db.objectStoreNames.contains('syncTombstones')) db.createObjectStore('syncTombstones', { keyPath: 'id' });
       const repertoires = db.objectStoreNames.contains('repertoires')
         ? tx.objectStore('repertoires')
         : db.createObjectStore('repertoires', { keyPath: 'id' });
@@ -90,7 +91,23 @@ export async function putPosition(position) {
   return transaction('positions', 'readwrite', store => store.put({ ...position, updatedAt: position.updatedAt ?? new Date().toISOString() }));
 }
 export async function getAllPositions() { return transaction('positions', 'readonly', store => store.getAll()); }
-export async function deletePosition(id) { return transaction('positions', 'readwrite', store => store.delete(id)); }
+export async function deletePosition(id) {
+  const timestamp = new Date().toISOString();
+  const reviews = (await getAllReviews()).filter(item => String(item.positionId) === String(id));
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['positions', 'reviews', 'syncTombstones'], 'readwrite');
+    tx.objectStore('positions').delete(id);
+    for (const review of reviews) {
+      tx.objectStore('reviews').delete(review.id);
+      tx.objectStore('syncTombstones').put({ id: 'sync_reviews:' + review.id, table: 'sync_reviews', recordId: String(review.id), deletedAt: timestamp });
+    }
+    tx.objectStore('syncTombstones').put({ id: 'sync_positions:' + id, table: 'sync_positions', recordId: String(id), deletedAt: timestamp });
+    tx.oncomplete = () => resolve({ position: 1, reviews: reviews.length });
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error('Exclusão cancelada.'));
+  });
+}
 export async function addReview(review) {
   const record = { ...review, id: review.id ?? globalThis.crypto.randomUUID(), updatedAt: new Date().toISOString() };
   return transaction('reviews', 'readwrite', store => store.add(record));
@@ -104,6 +121,20 @@ export async function putRepertoire(repertoire) {
   return transaction('repertoires', 'readwrite', store => store.put({ ...repertoire, updatedAt: repertoire.updatedAt ?? new Date().toISOString() }));
 }
 export async function getAllRepertoires() { return transaction('repertoires', 'readonly', store => store.getAll()); }
+export async function getAllSyncTombstones() { return transaction('syncTombstones', 'readonly', store => store.getAll()); }
+export async function putSyncTombstone(table, recordId, deletedAt = new Date().toISOString()) {
+  const record = { id: table + ':' + recordId, table, recordId: String(recordId), deletedAt };
+  return transaction('syncTombstones', 'readwrite', store => store.put(record));
+}
+export async function clearSyncTombstone(table, recordId) {
+  return transaction('syncTombstones', 'readwrite', store => store.delete(table + ':' + recordId));
+}
+export async function deleteSyncedRecord(table, recordId) {
+  const stores = { sync_repertoires: 'repertoires', sync_positions: 'positions', sync_reviews: 'reviews' };
+  const storeName = stores[table];
+  if (!storeName) throw new Error('Tipo de registro sincronizado inválido.');
+  return transaction(storeName, 'readwrite', store => store.delete(recordId));
+}
 export async function setSetting(key, value) { return transaction('settings', 'readwrite', store => store.put({ key, value })); }
 export async function getSetting(key) {
   const record = await transaction('settings', 'readonly', store => store.get(key));
@@ -120,7 +151,7 @@ export async function importData(data) {
   }
   const db = await openDatabase();
   await new Promise((resolve, reject) => {
-    const tx = db.transaction(['positions', 'reviews', 'repertoires'], 'readwrite');
+    const tx = db.transaction(['positions', 'reviews', 'repertoires', 'syncTombstones'], 'readwrite');
     const positions = tx.objectStore('positions');
     const reviews = tx.objectStore('reviews');
     const repertoires = tx.objectStore('repertoires');
@@ -151,6 +182,7 @@ export async function deleteRepertoireData(repertoireId) {
     const positions = tx.objectStore('positions');
     const reviews = tx.objectStore('reviews');
     const repertoires = tx.objectStore('repertoires');
+    const tombstones = tx.objectStore('syncTombstones');
     const positionsRequest = positions.getAll();
     const reviewsRequest = reviews.getAll();
     let removedPositions = 0;
@@ -162,15 +194,21 @@ export async function deleteRepertoireData(repertoireId) {
       const ids = new Set(positionsRequest.result
         .filter(item => (item.repertoireId ?? LEGACY_REPERTOIRE_ID) === repertoireId)
         .map(item => item.id));
+      const deletedAt = new Date().toISOString();
       removedPositions = ids.size;
-      for (const id of ids) positions.delete(id);
+      for (const id of ids) {
+        positions.delete(id);
+        tombstones.put({ id: 'sync_positions:' + id, table: 'sync_positions', recordId: String(id), deletedAt });
+      }
       for (const review of reviewsRequest.result) {
         if (ids.has(review.positionId)) {
           reviews.delete(review.id);
+          tombstones.put({ id: 'sync_reviews:' + review.id, table: 'sync_reviews', recordId: String(review.id), deletedAt });
           removedReviews += 1;
         }
       }
       repertoires.delete(repertoireId);
+      tombstones.put({ id: 'sync_repertoires:' + repertoireId, table: 'sync_repertoires', recordId: String(repertoireId), deletedAt });
     };
     positionsRequest.onsuccess = clean;
     reviewsRequest.onsuccess = clean;
