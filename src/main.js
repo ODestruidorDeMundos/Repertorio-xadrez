@@ -365,7 +365,7 @@ async function runBlindSpotAnalysis(graph) {
   const opponentColors = repertoireColor === 'white' ? new Set(['b'])
     : repertoireColor === 'black' ? new Set(['w']) : new Set(['w', 'b']);
   const positions = [...new Map(graph.nodes
-    .filter(node => node?.fen && opponentColors.has(String(node.fen).trim().split(/\\s+/)[1]))
+    .filter(node => node?.fen && opponentColors.has(String(node.fen).trim().split(/\s+/)[1]))
     .map(node => [normalizeFen(node.fen), node.fen])).values()];
   if (!positions.length) {
     state.blindSpotReport = { blindSpots: [], scannedPositions: 0, missingStatistics: 0, queried: 0, cached: 0 };
