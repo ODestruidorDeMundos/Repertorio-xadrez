@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#111713" />
+    <meta name="description" content="Treine seu repertório de xadrez com repetição espaçada FSRS, com armazenamento local e sincronização opcional." />
+    <title>Repertório — Chess Trainer</title>
+    <style>
+      /* Keep the account field reachable on narrow screens. */
+      .cloud-controls input { flex: 0 1 170px; min-height: 40px; position: relative; z-index: 2; pointer-events: auto; }
+      .cloud-button { min-height: 40px; position: relative; z-index: 2; }
+      @media (max-width: 760px) {
+        .topbar { height: auto; min-height: 60px; flex-wrap: wrap; gap: 10px; padding-top: 10px; padding-bottom: 10px; }
+        .cloud-controls { width: 100%; justify-content: flex-start; gap: 7px; }
+        #cloud-status { flex: 1 0 100%; font-size: 10px; }
+        .cloud-controls input { flex: 1 1 160px; width: auto; min-width: 130px; }
+      }
+    </style>
+  </head>
+  <body>
+    <div id="app">
+      <header class="topbar">
+        <a class="brand" href="#" aria-label="Repertório início"><span class="brand-mark">♞</span><span>repertório<span class="brand-dot">.</span></span></a>
+        <div class="top-meta cloud-controls">
+          <span id="cloud-status">Somente neste dispositivo</span>
+          <span id="lichess-status" aria-live="polite">Banco de partidas Lichess</span>
+          <button class="cloud-button" id="lichess-login" type="button">Entrar com Lichess</button>
+          <button class="cloud-button" id="lichess-logout" type="button" hidden>Desconectar Lichess</button>
+          <input id="cloud-email" type="email" placeholder="Seu e-mail" aria-label="E-mail para sincronização" />
+          <button class="cloud-button" id="cloud-login">Entrar</button>
+          <button class="cloud-button" id="cloud-sync" hidden>Sincronizar</button>
+          <button class="cloud-button" id="cloud-logout" hidden>Sair</button>
+        </div>
+      </header>
+      <main class="layout">
+        <aside class="sidebar">
+          <div class="eyebrow">SEU TREINAMENTO</div>
+          <nav class="nav">
+            <button class="nav-item active" data-view="study"><span>◈</span> Estudar <kbd>1</kbd></button>
+            <button class="nav-item" data-view="repertoire"><span>♜</span> Repertório <kbd>2</kbd></button>
+            <button class="nav-item" data-view="explorer"><span>⌘</span> Explorar</button>
+            <button class="nav-item" data-view="stats"><span>▥</span> Estatísticas <kbd>3</kbd></button>
+          </nav>
+          <section class="repertoire-rail"><div class="side-label">MEUS REPERTÓRIOS</div><div id="repertoire-list" class="repertoire-list"></div><button class="rail-import" id="rail-import">＋ Importar PGN</button></section>
+          <div class="sidebar-bottom">
+            <div class="side-label">SESSÃO DE HOJE</div>
+            <div class="today-count"><strong id="due-count">0</strong><span>posições para revisar</span></div>
+            <div class="progress-track"><span id="daily-progress"></span></div>
+            <p class="privacy-note">Seus dados ficam localmente e podem ser sincronizados com sua conta. Exporte backups regularmente.</p>
+          </div>
+        </aside>
+        <section class="main-panel">
+          <div class="page-heading">
+            <div><div class="eyebrow" id="section-kicker">TREINO DIÁRIO</div><h1 id="page-title">Hora de jogar.</h1><p id="page-subtitle">Recupere as posições do seu repertório.</p></div>
+            <button class="button button-quiet" id="import-trigger">＋ Importar PGN</button>
+          </div>
+          <div id="view-root"></div>
+        </section>
+      <aside class="workspace-rail" id="workspace-rail" aria-label="Resumo do repertório"></aside>
+      </main>
+      <input id="pgn-file" type="file" accept=".pgn,.txt,text/plain" hidden />
+      <div id="toast" role="status" aria-live="polite"></div>
+      <footer>FEITO PARA ESTUDAR MELHOR <span>·</span> OFFLINE-FIRST · SINCRONIZAÇÃO OPCIONAL</footer>
+    </div>
+    <script type="module" src="/src/main.js"></script>
+  </body>
+</html>

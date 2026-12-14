@@ -1,0 +1,90 @@
+import { describe, expect, it } from 'vitest';
+import { Chess } from 'chess.js';
+import { scanBlindSpots, formatProbability } from '../src/blind-spots.js';
+
+function node(key, fen, edges = []) { return { key, fen, edges }; }
+function edge(uci, san, target) { return { uci, san, target }; }
+
+describe('blind spot detector', () => {
+  it('finds a popular opponent response missing from the repertoire', () => {
+    const root = node('root', new Chess().fen());
+    const afterE4 = new Chess(); afterE4.move('e4');
+    const afterE4Node = node('after-e4', afterE4.fen());
+    root.edges.push(edge('e2e4', 'e4', afterE4Node));
+    const afterE5 = new Chess(afterE4.fen()); afterE5.move('e5');
+    const afterE5Node = node('after-e5', afterE5.fen());
+    afterE4Node.edges.push(edge('e7e5', 'e5', afterE5Node));
+
+    const stats = new Map([[
+      afterE4Node.fen.split(' ').slice(0, 4).join(' '),
+      { total: 100, moves: [
+        { uci: 'e7e5', san: 'e5', white: 45, draws: 5, black: 0 },
+        { uci: 'c7c5', san: 'c5', white: 20, draws: 10, black: 10 }
+      ] }
+    ]]);
+    const result = scanBlindSpots({ roots: [root] }, { statsByFen: stats, repertoireColor: 'white' });
+    expect(result.blindSpots).toHaveLength(1);
+    expect(result.blindSpots[0]).toMatchObject({ san: 'c5', frequency: 0.4, occurrenceProbability: 0.4 });
+  });
+
+  it('multiplies opponent frequencies along the route', () => {
+    const start = new Chess(); start.move('e4');
+    const afterE4 = node('after-e4', start.fen());
+    const afterE5 = new Chess(start.fen()); afterE5.move('e5');
+    const afterE5Node = node('after-e5', afterE5.fen());
+    const afterNf3 = new Chess(afterE5.fen()); afterNf3.move('Nf3');
+    const afterNf3Node = node('after-Nf3', afterNf3.fen());
+    afterE4.edges.push(edge('e7e5', 'e5', afterE5Node));
+    afterE5Node.edges.push(edge('g1f3', 'Nf3', afterNf3Node));
+
+    const stats = new Map([
+      [afterE4.fen.split(' ').slice(0, 4).join(' '), { total: 100, moves: [{ uci: 'e7e5', san: 'e5', games: 50 }] }],
+      [afterNf3.fen().split(' ').slice(0, 4).join(' '), { total: 100, moves: [{ uci: 'c7c5', san: 'c5', games: 30 }, { uci: 'd7d6', san: 'd6', games: 70 }] }]
+    ]);
+    const result = scanBlindSpots({ roots: [afterE4] }, { statsByFen: stats, repertoireColor: 'white' });
+    expect(result.blindSpots.find(item => item.san === 'c5')?.occurrenceProbability).toBeCloseTo(0.15);
+  });
+
+  it('does not flag covered moves and tolerates missing statistics', () => {
+    const chess = new Chess(); chess.move('e4');
+    const position = node('after-e4', chess.fen(), []);
+    const result = scanBlindSpots({ roots: [position] }, { statsByFen: new Map(), repertoireColor: 'white' });
+    expect(result.blindSpots).toEqual([]);
+    expect(result.missingStatistics).toBe(1);
+  });
+
+  it('does not flag a move covered by another path node with the same FEN', () => {
+    const chess = new Chess(); chess.move('e4');
+    const positionFen = chess.fen();
+    const pathA = node('path-a', positionFen, []);
+    const pathB = node('path-b', positionFen, [edge('c7c5', 'c5', node('after-c5', positionFen))]);
+    const graph = { roots: [pathA], nodes: [pathA, pathB] };
+    const stats = new Map([[
+      positionFen.split(' ').slice(0, 4).join(' '),
+      { total: 100, moves: [{ uci: 'c7c5', san: 'c5', games: 40 }] }
+    ]]);
+    const result = scanBlindSpots(graph, { statsByFen: stats, repertoireColor: 'white' });
+    expect(result.blindSpots).toEqual([]);
+  });
+
+  it('does not flag a move stored in acceptedMoves when the path tree has no edge for it', () => {
+    const chess = new Chess(); chess.move('e4');
+    const positionFen = chess.fen();
+    const card = {
+      acceptedMoves: [{ san: 'c5', uci: 'c7c5' }, { san: 'e5', uci: 'e7e5' }],
+      expectedUci: 'c7c5'
+    };
+    const pathNode = node('after-e4', positionFen, []);
+    pathNode.position = card;
+    const stats = new Map([[
+      positionFen.split(' ').slice(0, 4).join(' '),
+      { total: 100, moves: [{ uci: 'c7c5', san: 'c5', games: 40 }, { uci: 'd7d5', san: 'd5', games: 30 }] }
+    ]]);
+    const result = scanBlindSpots({ roots: [pathNode], nodes: [pathNode] }, { statsByFen: stats, repertoireColor: 'white' });
+    expect(result.blindSpots.map(item => item.uci)).toEqual(['d7d5']);
+  });
+
+  it('formats probabilities for Portuguese UI', () => {
+    expect(formatProbability(0.125)).toContain('12,5');
+  });
+});

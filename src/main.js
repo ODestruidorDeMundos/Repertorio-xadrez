@@ -1,0 +1,1242 @@
+import './styles.css';
+import { formatCardMoveNumbers } from './move-number.js';
+import { cloudConfigured, supabase, sendMagicLink, signOutCloud, syncAll } from './cloud.js';
+import { Chess } from 'chess.js';
+import { addReview, undoReview, deleteRepertoireData, exportData, getAllPositions, getAllRepertoires, getAllReviews, importData, putPosition, putRepertoire, getSetting, setSetting, LEGACY_REPERTOIRE_ID } from './storage.js';
+import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } from './scheduler.js';
+import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
+import { buildExplorerGraph, countUniqueExplorerPositions, findExplorerMoveEdges, formatExplorerMoveLabel } from './explorer.js';
+import { buildPerformanceStats } from './performance.js';
+import { beginLichessLogin, completeLichessLogin, signOutLichess, isLichessConnected } from './lichess.js';
+import { getLichessStatsCached } from './lichess-cache.js';
+import { scanBlindSpots, formatProbability } from './blind-spots.js';
+import { calculateRepertoireCoverage, findLargestCoverageDrops } from './repertoire-coverage.js';
+import { scopeExplorerGraph } from './analysis-scope.js';
+import { findSharedTranspositions, mergeSharedMove, classifySharedBlindSpots } from './shared-transpositions.js';
+import { findExpansionSuggestions, mergeExpansionSuggestion } from './expansion-suggestions.js';
+
+const $ = selector => document.querySelector(selector);
+const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', lastRatedReview: null };
+const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
+
+function toast(message) {
+  const el = $('#toast'); el.textContent = message; el.classList.add('show');
+  setTimeout(() => el.classList.remove('show'), 2600);
+}
+function refreshCounts() {
+  const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
+  const due = state.positions.filter(p => (active?.color === 'both' || !active?.color || p.color === active.color) && isDue(p.schedule)).length;
+  $('#due-count').textContent = due;
+  const eligible = state.positions.filter(p => active?.color === 'both' || !active?.color || p.color === active.color);
+  const done = eligible.filter(p => p.reps > 0).length;
+  $('#daily-progress').style.width = eligible.length ? `${Math.min(100, done / eligible.length * 100)}%` : '0%';
+}
+function chooseCard() {
+  const activeRepertoire = state.repertoires.find(item => item.id === state.activeRepertoireId);
+  const queue = state.positions.filter(p => (activeRepertoire?.color === 'both' || !activeRepertoire?.color || p.color === activeRepertoire.color) && isDue(p.schedule)).sort((a,b) => new Date(a.schedule?.dueAt ?? 0) - new Date(b.schedule?.dueAt ?? 0));
+  if (!state.current || !queue.some(p => p.id === state.current.id)) {
+    if (state.playbackTimer) clearTimeout(state.playbackTimer);
+    state.playbackTimer = null; state.isPlayingLine = false;
+    state.current = queue[0] ?? null;
+    state.revealed = false;
+    state.boardFlipped = state.current?.color === 'b';
+    state.boardFen = state.current?.fen ?? null;
+    state.lastPlayedMoves = [];
+    state.lastMoveSquares = [];
+    // Do not reveal the expected move before the learner attempts the position.
+    state.hintArrow = null;
+  }
+}
+function expectedMoveUci(card) {
+  return (card?.acceptedMoves ?? []).find(answer => answer.uci)?.uci ?? card?.expectedUci ?? null;
+}
+function nextReviewLabel() {
+  const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
+  const eligible = state.positions.filter(p => active?.color === 'both' || !active?.color || p.color === active.color);
+  if (!eligible.length) return 'Nenhuma posição cadastrada neste repertório';
+  const dueCount = eligible.filter(p => isDue(p.schedule)).length;
+  if (dueCount) return dueCount === 1 ? '1 posição disponível para revisar agora' : dueCount + ' posições disponíveis para revisar agora';
+  const next = eligible.map(p => p.schedule?.dueAt ? new Date(p.schedule.dueAt) : null)
+    .filter(date => date && Number.isFinite(date.getTime())).sort((a,b) => a-b)[0];
+  if (!next) return 'Ainda não há revisão futura agendada';
+  const ms = next.getTime() - Date.now();
+  const minutes = Math.ceil(ms / 60000);
+  if (minutes < 60) return 'Em aproximadamente ' + minutes + ' min';
+  const hours = Math.ceil(minutes / 60);
+  if (hours < 24) return 'Em aproximadamente ' + hours + ' h';
+  const days = Math.ceil(hours / 24);
+  return 'Em aproximadamente ' + days + ' dia(s)';
+}
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"']/g, char => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+  })[char]);
+}
+function annotationLabels(card) {
+  const nagLabels = {
+    '1': { symbol: '!', label: 'Bom lance' },
+    '2': { symbol: '?', label: 'Erro' },
+    '3': { symbol: '!!', label: 'Lance brilhante' },
+    '4': { symbol: '??', label: 'Erro grave' },
+    '5': { symbol: '!?', label: 'Lance interessante' },
+    '6': { symbol: '?!', label: 'Lance duvidoso' },
+    '10': { symbol: '=', label: 'Posição equilibrada' },
+    '11': { symbol: '=', label: 'Posição equilibrada' },
+    '12': { symbol: '=', label: 'Chances iguais, posição ativa' },
+    '13': { symbol: '∞', label: 'Posição incerta' },
+    '14': { symbol: '⩲', label: 'Pequena vantagem das brancas' },
+    '15': { symbol: '⩱', label: 'Pequena vantagem das negras' },
+    '16': { symbol: '±', label: 'Vantagem das brancas' },
+    '17': { symbol: '∓', label: 'Vantagem das negras' },
+    '18': { symbol: '+−', label: 'Vantagem decisiva das brancas' },
+    '19': { symbol: '−+', label: 'Vantagem decisiva das negras' },
+    '20': { symbol: '+−−', label: 'Vantagem esmagadora das brancas' },
+    '21': { symbol: '−−+', label: 'Vantagem esmagadora das negras' }
+  };
+  return (card?.annotations ?? []).map(value => {
+    const key = String(value).replace(/^\$/, '');
+    return nagLabels[key] ?? { symbol: String(value), label: 'Anotação PGN' };
+  }).filter(item => item.symbol);
+}
+function boardMarkup(fen, interactive = true) {
+  const chess = new Chess(fen);
+  const board = chess.board();
+  const files = state.boardFlipped ? 'hgfedcba'.split('') : 'abcdefgh'.split('');
+  const squares = [];
+  for (let displayRow = 0; displayRow < 8; displayRow++) {
+    const rankIndex = state.boardFlipped ? 7 - displayRow : displayRow;
+    for (let displayCol = 0; displayCol < 8; displayCol++) {
+      const file = files[displayCol];
+      const squareName = file + (8-rankIndex);
+      const square = board[rankIndex][file.charCodeAt(0)-97];
+      const isLight = (rankIndex + (file.charCodeAt(0)-97)) % 2 === 0;
+      const symbol = square ? piece[square.type] : '';
+      const glyph = square && square.color === 'w' ? symbol.replace('♟','♙').replace('♜','♖').replace('♞','♘').replace('♝','♗').replace('♛','♕').replace('♚','♔') : symbol;
+      const selected = state.selectedSquare === squareName;
+      const target = state.legalTargets.includes(squareName);
+      const last = state.lastMoveSquares.includes(squareName);
+      const movedTo = state.lastMoveSquares.length === 2 && state.lastMoveSquares[1] === squareName;
+      const fromSquare = movedTo ? state.lastMoveSquares[0] : null;
+      const fromFile = fromSquare ? fromSquare.charCodeAt(0)-97 : 0;
+      const fromRank = fromSquare ? Number(fromSquare[1]) : 1;
+      const toFile = file.charCodeAt(0)-97;
+      const toRank = Number(squareName[1]);
+      const screenCol = value => state.boardFlipped ? 7-value : value;
+      const screenRow = value => state.boardFlipped ? value-1 : 8-value;
+      const moveStyle = movedTo ? ' style="--move-x:'+((screenCol(fromFile)-screenCol(toFile))*100)+'%;--move-y:'+((screenRow(fromRank)-screenRow(toRank))*100)+'%"' : '';
+      const fileLabel = displayRow === 7;
+      const rankLabel = state.boardFlipped ? displayCol === 7 : displayCol === 0;
+      squares.push('<button type="button" class="square '+(isLight?'light':'dark')+' '+(selected?'selected':'')+' '+(last?'last-move':'')+' '+(target?'legal-target':'')+'" data-square="'+squareName+'" aria-label="'+squareName+(square?', peça '+square.type:', vazia')+'" draggable="'+Boolean(interactive && square && square.color === chess.turn() && !state.revealed)+'" tabindex="'+(interactive ? '0' : '-1')+'">'+(glyph?'<span class="piece-glyph '+(square.color==='w'?'piece-white':'piece-black')+(movedTo?' piece-animate':'')+'"'+moveStyle+'>'+glyph+'</span>':'')+(fileLabel?'<span class="coord file-coord">'+file+'</span>':'')+(rankLabel?'<span class="coord rank-coord">'+(8-rankIndex)+'</span>':'')+'</button>');
+    }
+  }
+  let arrow = '';
+  if (state.hintArrow) {
+    const fromFile = state.hintArrow.slice(0,1).charCodeAt(0)-97;
+    const fromRank = Number(state.hintArrow[1]);
+    const toFile = state.hintArrow.slice(2,3).charCodeAt(0)-97;
+    const toRank = Number(state.hintArrow[3]);
+    const col = file => state.boardFlipped ? 7-file : file;
+    const row = rank => state.boardFlipped ? rank-1 : 8-rank;
+    const x1 = (col(fromFile)+0.5)*100, y1 = (row(fromRank)+0.5)*100;
+    const x2 = (col(toFile)+0.5)*100, y2 = (row(toRank)+0.5)*100;
+    arrow = '<svg class="board-arrow" viewBox="0 0 800 800" aria-label="Lance esperado"><defs><marker id="expected-arrow-head" markerWidth="10" markerHeight="10" refX="8" refY="5" orient="auto"><path d="M0,0 L10,5 L0,10 Z" fill="#f05b43"/></marker></defs><path d="M'+x1+','+y1+' L'+x2+','+y2+'" marker-end="url(#expected-arrow-head)"/></svg>';
+  }
+  return '<div class="board-shell"><div class="board '+(state.boardFlipped?'board-flipped':'')+'" id="interactive-board" role="group" aria-label="Tabuleiro de xadrez interativo">'+squares.join('')+arrow+'</div></div>';
+}
+function selectBoardSquare(squareName) {
+  if (!state.current || state.revealed || state.isPlayingLine) return;
+  const chess = new Chess(state.boardFen ?? state.current.fen);
+  const pieceAt = chess.get(squareName);
+  if (state.selectedSquare && state.legalTargets.includes(squareName)) {
+    const moves = chess.moves({ square: state.selectedSquare, verbose: true }).filter(move => move.to === squareName);
+    if (moves.length) {
+      let promotion = moves[0].promotion;
+      if (promotion) promotion = (prompt('Promoção: q (dama), r (torre), b (bispo), n (cavalo)', 'q') ?? 'q').toLowerCase();
+      if (!['q','r','b','n'].includes(promotion ?? 'q')) { toast('Promoção inválida.'); return; }
+      const move = chess.move({ from: state.selectedSquare, to: squareName, ...(promotion ? { promotion } : {}) });
+      state.selectedSquare = null; state.legalTargets = [];
+      submitMove(move);
+      return;
+    }
+  }
+  if (pieceAt && pieceAt.color === chess.turn()) {
+    state.selectedSquare = squareName;
+    state.legalTargets = chess.moves({ square: squareName, verbose: true }).map(move => move.to);
+  } else {
+    state.selectedSquare = null; state.legalTargets = [];
+  }
+  renderStudy();
+}
+function bindInteractiveBoard() {
+  const board = $('#interactive-board');
+  if (!board) return;
+  board.addEventListener('click', event => {
+    const square = event.target.closest('[data-square]');
+    if (square) selectBoardSquare(square.dataset.square);
+  });
+  board.querySelectorAll('[data-square]').forEach(square => {
+    square.addEventListener('dragstart', event => {
+      if (state.revealed) { event.preventDefault(); return; }
+      state.selectedSquare = square.dataset.square;
+      const chess = new Chess(state.boardFen ?? state.current.fen);
+      state.legalTargets = chess.moves({ square: state.selectedSquare, verbose: true }).map(move => move.to);
+      event.dataTransfer.setData('text/plain', square.dataset.square);
+      event.dataTransfer.effectAllowed = 'move';
+    });
+    square.addEventListener('dragover', event => {
+      if (state.legalTargets.includes(square.dataset.square)) { event.preventDefault(); event.dataTransfer.dropEffect='move'; }
+    });
+    square.addEventListener('drop', event => {
+      event.preventDefault();
+      const from = event.dataTransfer.getData('text/plain');
+      if (from !== state.selectedSquare || !state.legalTargets.includes(square.dataset.square)) return;
+      const chess = new Chess(state.boardFen ?? state.current.fen);
+      const moves = chess.moves({ square: from, verbose: true }).filter(move=>move.to===square.dataset.square);
+      if (!moves.length) return;
+      let promotion = moves[0].promotion;
+      if (promotion) promotion=(prompt('Promoção: q (dama), r (torre), b (bispo), n (cavalo)','q')??'q').toLowerCase();
+      const move=chess.move({from,to:square.dataset.square,...(promotion?{promotion}:{})});
+      state.selectedSquare=null;state.legalTargets=[];submitMove(move);
+    });
+  });
+}
+function startLinePlayback() {
+  const card = state.current;
+  if (!card?.replayMoves?.length || !card.replayStartFen || state.isPlayingLine) return;
+  if (state.playbackTimer) clearTimeout(state.playbackTimer);
+  state.isPlayingLine = true;
+  state.replayIndex = 0;
+  state.boardFen = card.replayStartFen;
+  state.lastPlayedMoves = [];
+  state.lastMoveSquares = [];
+  renderStudy();
+  const step = () => {
+    if (!state.isPlayingLine || state.current?.id !== card.id) return;
+    if (state.replayIndex >= card.replayMoves.length) {
+      state.boardFen = card.fen;
+      state.isPlayingLine = false;
+      state.playbackTimer = null;
+      renderStudy();
+      const feedback = $('#feedback');
+      if (feedback) feedback.textContent = 'Chegamos ao lance ' + formatCardMoveNumbers(card) + '. Agora tente lembrar o lance do repertório.';
+      return;
+    }
+    const uci = card.replayMoves[state.replayIndex++];
+    try {
+      const chess = new Chess(state.boardFen);
+      const move = chess.move({ from: uci.slice(0,2), to: uci.slice(2,4), ...(uci.length > 4 ? { promotion: uci[4] } : {}) });
+      if (!move) throw new Error('Lance inválido na sequência');
+      state.boardFen = chess.fen();
+      state.lastPlayedMoves = [move.san];
+      state.lastMoveSquares = [move.from, move.to];
+      renderStudy();
+      state.playbackTimer = setTimeout(step, 190);
+    } catch (error) {
+      state.isPlayingLine = false; state.playbackTimer = null; state.boardFen = card.fen;
+      renderStudy(); toast('Não foi possível reproduzir esta linha: ' + error.message);
+    }
+  };
+  state.playbackTimer = setTimeout(step, 180);
+}
+function renderStudy() {
+  chooseCard();
+  if (!state.current) {
+    $('#view-root').innerHTML = `<div class="empty-state"><div class="empty-icon">♞</div><h2>Seu repertório está em dia!</h2><p>Não há posições pendentes para revisar neste momento. Quando chegar o próximo vencimento, o treino aparecerá aqui automaticamente.</p><div class="empty-next-review"><span>PRÓXIMA SESSÃO DE TREINO</span><strong id="next-review-countdown">${escapeHtml(nextReviewLabel())}</strong></div>${state.lastRatedReview ? '<button type="button" class="button button-quiet undo-review-button" id="undo-last-review">↶ Desfazer última avaliação</button>' : ''}<button class="button" id="empty-import">＋ Importar PGN</button></div>`;
+    $('#empty-import')?.addEventListener('click', () => $('#pgn-file').click());
+    renderWorkspaceRails();
+    $('#undo-last-review')?.addEventListener('click', undoLastReview);
+    return;
+  }
+  const card = state.current;
+  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${formatCardMoveNumbers(card)}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${boardMarkup(state.boardFen ?? card.fen)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button>${card.replayMoves?.length ? '<button class="icon-button" id="play-line" type="button" '+(state.isPlayingLine?'disabled':'')+'>'+(state.isPlayingLine?'▶ Reproduzindo…':'▶ Reproduzir linha até aqui')+'</button>' : ''}<span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div></div></div>`;
+  bindInteractiveBoard();
+  $('#flip-board').addEventListener('click',()=>{state.boardFlipped=!state.boardFlipped;renderStudy();});
+  $('#play-line')?.addEventListener('click', startLinePlayback);
+  renderWorkspaceRails();
+}
+function checkMove() {
+  const card = state.current; if (!card || state.revealed || state.isPlayingLine) return;
+  const answer = $('#move-answer').value.trim();
+  if (!answer) { $('#feedback').textContent = 'Digite um lance ou mova uma peça no tabuleiro.'; return; }
+  try {
+    const chess = new Chess(card.fen);
+    const move = chess.move(answer, { strict: true });
+    if (!move) throw new Error('Lance não reconhecido.');
+    submitMove(move);
+  } catch {
+    showExpectedMoveHint();
+    $('#feedback').textContent = 'Lance ilegal ou formato SAN inválido nesta posição. Veja a seta: ela indica o lance esperado.';
+    $('#feedback').style.color = 'var(--red)';
+  }
+}
+function showExpectedMoveHint() {
+  const expected = expectedMoveUci(state.current);
+  if (!expected || expected.length < 4) return;
+  state.hintArrow = expected;
+  renderStudy();
+}
+function submitMove(move) {
+  const card = state.current; if (!card || state.revealed || !move) return;
+  const uci = move.from + move.to + (move.promotion ?? '');
+  const accepted = card.acceptedMoves ?? [{ san: card.expectedSan, uci: card.expectedUci }];
+  if (!accepted.some(answer => answer.uci === uci)) {
+    state.selectedSquare=null;state.legalTargets=[];
+    state.hintArrow = expectedMoveUci(card);
+    renderStudy();
+    $('#feedback').textContent='Esse lance é legal, mas não faz parte do repertório nesta posição. A seta mostra um lance aceito pelo repertório.';
+    $('#feedback').style.color='var(--red)';
+    return;
+  }
+  state.hintArrow = null;
+  const acceptedText = accepted.map(answer => answer.san).join(' / ');
+  const playedGame = new Chess(card.fen);
+  playedGame.move({ from: move.from, to: move.to, promotion: move.promotion });
+  state.lastPlayedMoves = [move.san];
+  state.lastMoveSquares = [move.from,move.to];
+  let replyMessage = 'Não há resposta adversária cadastrada após este lance.';
+  const continuation=(card.continuations ?? []).find(item=>item.afterUci===uci);
+  if (continuation) {
+    const reply=continuation.replyUci;
+    const replyMove=playedGame.move({from:reply.slice(0,2),to:reply.slice(2,4),...(reply.length>4?{promotion:reply[4]}:{})});
+    if(replyMove){state.lastPlayedMoves.push(replyMove.san);state.lastMoveSquares=[replyMove.from,replyMove.to];replyMessage='Resposta do adversário reproduzida automaticamente: '+replyMove.san+'.';}
+  }
+  state.boardFen=playedGame.fen();
+  state.selectedSquare=null;state.legalTargets=[];
+  state.revealed=true;renderStudy();
+  $('#feedback').textContent='Correto! '+replyMessage+' Respostas aceitas: '+acceptedText+'. Avalie sua recuperação.';
+}
+async function rateCard(value) {
+  const card = state.current;
+  if (!card || !state.revealed || state.isRating || ![1,2,3,4].includes(value)) return;
+  state.isRating = true;
+  const previousSchedule = card.schedule ? JSON.parse(JSON.stringify(card.schedule)) : null;
+  const previousReps = Number(card.reps) || 0;
+  const previousLapses = Number(card.lapses) || 0;
+  document.querySelectorAll('[data-rating]').forEach(button => { button.disabled = true; });
+  try {
+    const mapping = {1:ReviewRating.AGAIN,2:ReviewRating.HARD,3:ReviewRating.GOOD,4:ReviewRating.EASY};
+    const now = new Date();
+    const result = await reviewCard(card.schedule ?? await newScheduleCard(now), mapping[value], now);
+    card.schedule = result.card; card.reps += 1;
+    if (value === 1) card.lapses += 1;
+    await putPosition(card);
+    const reviewId = globalThis.crypto.randomUUID();
+    await addReview({ id: reviewId, positionId: card.id, rating: value, reviewedAt: now.toISOString(), due: result.card.dueAt.toISOString(), log: result.log, previousSchedule, previousReps, previousLapses, afterSchedule: result.card });
+    state.lastRatedReview = { id: reviewId, positionId: card.id, previousSchedule, previousReps, previousLapses, afterSchedule: result.card };
+    refreshCounts(); renderStudy();
+  } catch (error) {
+    toast('Não foi possível salvar a avaliação: ' + error.message);
+    document.querySelectorAll('[data-rating]').forEach(button => { button.disabled = false; });
+  } finally {
+    state.isRating = false;
+  }
+}
+async function undoLastReview() {
+  const review = state.lastRatedReview;
+  if (!review || state.isRating) return;
+  const card = state.positions.find(item => String(item.id) === String(review.positionId));
+  if (!card) { toast('O card desta avaliação não está neste repertório.'); return; }
+  const time = value => value ? new Date(value).getTime() : null;
+  if (time(card.schedule?.dueAt) !== time(review.afterSchedule?.dueAt) ||
+      time(card.schedule?.lastReviewAt) !== time(review.afterSchedule?.lastReviewAt)) {
+    toast('Esta posição mudou depois da avaliação. Para proteger seus dados, não foi possível desfazer.');
+    return;
+  }
+  try {
+    const restored = {
+      ...card,
+      schedule: hydrateSchedule(review.previousSchedule),
+      reps: review.previousReps,
+      lapses: review.previousLapses,
+      updatedAt: new Date().toISOString()
+    };
+    await undoReview(review.id, restored);
+    await loadPositions();
+    state.current = state.positions.find(item => String(item.id) === String(review.positionId)) ?? null;
+    state.revealed = false;
+    state.boardFen = state.current?.fen ?? null;
+    state.lastPlayedMoves = [];
+    state.lastMoveSquares = [];
+    state.hintArrow = null;
+    state.selectedSquare = null;
+    state.legalTargets = [];
+    renderStudy();
+    toast('Última avaliação desfeita. A posição voltou para o treino.');
+  } catch (error) {
+    toast('Não foi possível desfazer a avaliação: ' + error.message);
+  }
+}
+async function importPgnFile(file) {
+  const source = await file.text();
+  const parsed = parsePgnCollection(source);
+  if (!parsed.positions.length) throw new Error(parsed.errors[0]?.message ?? 'Nenhuma posição válida encontrada.');
+  const existingPositions = (await getAllPositions()).filter(position => position.repertoireId === state.activeRepertoireId);
+  const existingByKey = new Map(existingPositions.map(position => [repertoirePositionKey(state.activeRepertoireId, position.positionKey ?? position.fen), position]));
+  let newCards = 0;
+  let addedAnswers = 0;
+  for (const imported of parsed.positions) {
+    const key = repertoirePositionKey(state.activeRepertoireId, imported.positionKey ?? imported.fen);
+    imported.repertoireId = state.activeRepertoireId;
+    const existing = existingByKey.get(key);
+    if (existing) {
+      const before = (existing.acceptedMoves ?? [{ uci: existing.expectedUci }]).length;
+      const merged = mergePosition(existing, imported);
+      addedAnswers += Math.max(0, merged.acceptedMoves.length - before);
+      await putPosition(merged);
+      existingByKey.set(key, merged);
+    } else {
+      imported.schedule = await newScheduleCard();
+      await putPosition(imported);
+      existingByKey.set(key, imported);
+      newCards += 1;
+    }
+  }
+  await loadPositions();
+  const failures = parsed.errors.length ? ` ${parsed.errors.length} partida(s) não foram importadas.` : '';
+  const variants = parsed.positions.reduce((sum, position) => sum + (position.lines?.filter(line => line.path !== 'mainline').length ?? 0), 0);
+  toast(`${newCards} novas posições, ${addedAnswers} respostas adicionais e ${variants} linhas alternativas.${failures}`);
+  renderStudy();
+}
+
+
+async function runBlindSpotAnalysis(graph, moveSequence = '') {
+  if (state.blindSpotBusy) return;
+  const analyzedRepertoireId = state.activeRepertoireId;
+  if (!isLichessConnected()) {
+    toast('Conecte sua conta Lichess antes de analisar os pontos cegos.');
+    return;
+  }
+  const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
+  const repertoireColor = active?.color === 'w' || active?.color === 'white' ? 'white'
+    : active?.color === 'b' || active?.color === 'black' ? 'black' : 'both';
+  let scoped;
+  try {
+    scoped = scopeExplorerGraph(graph, moveSequence);
+  } catch (error) {
+    state.blindSpotStatus = error.message;
+    state.blindSpotReport = null;
+    renderExplorer();
+    return;
+  }
+  const analysisGraph = scoped.graph;
+  const positions = [...new Map(analysisGraph.nodes
+    .filter(node => node?.fen)
+    .map(node => [normalizeFen(node.fen), node.fen])).values()];
+  if (!positions.length) {
+    state.blindSpotReport = { blindSpots: [], scannedPositions: 0, missingStatistics: 0, queried: 0, cached: 0 };
+    state.blindSpotStatus = 'Não há posições de resposta adversária nesta árvore.';
+    renderExplorer();
+    return;
+  }
+
+  state.blindSpotBusy = true;
+  state.blindSpotReport = null;
+  state.blindSpotStatus = 'Preparando consulta…';
+  renderExplorer();
+  const statsByFen = new Map();
+  let cachedCount = 0;
+  let queriedCount = 0;
+  try {
+    for (let index = 0; index < positions.length; index += 1) {
+      const fen = positions[index];
+      state.blindSpotStatus = 'Consultando posição ' + (index + 1) + ' de ' + positions.length + '…';
+      const status = $('#blind-spot-status');
+      if (status) status.textContent = state.blindSpotStatus;
+      let result = await getLichessStatsCached(fen);
+      if (state.activeRepertoireId !== analyzedRepertoireId) return;
+      if (result.cached) cachedCount += 1; else queriedCount += 1;
+      let snapshot = result.stats;
+      if (!Array.isArray(snapshot?.moves) || !snapshot.moves.length) {
+        result = await getLichessStatsCached(fen, { source: 'masters' });
+        if (state.activeRepertoireId !== analyzedRepertoireId) return;
+        if (result.cached) cachedCount += 1; else queriedCount += 1;
+        if (Array.isArray(result.stats?.moves) && result.stats.moves.length) snapshot = result.stats;
+      }
+      if (Array.isArray(snapshot?.moves) && snapshot.moves.length) statsByFen.set(normalizeFen(fen), snapshot);
+    }
+    const report = scanBlindSpots(analysisGraph, { statsByFen, repertoireColor });
+    const coverage = {
+      10: calculateRepertoireCoverage(analysisGraph, statsByFen, { repertoireColor, maxPlies: 20 }),
+      12: calculateRepertoireCoverage(analysisGraph, statsByFen, { repertoireColor, maxPlies: 24 })
+    };
+    const classification = classifySharedBlindSpots(report.blindSpots, analyzedRepertoireId, state.allPositions, state.repertoires);
+    const expansionSuggestions = findExpansionSuggestions(analysisGraph, statsByFen, { repertoireColor });
+    state.blindSpotReport = { ...report, ...classification, expansionSuggestions, coverage, queried: queriedCount, cached: cachedCount, positionsChecked: positions.length };
+    state.blindSpotStatus = classification.blindSpots.length
+      ? classification.blindSpots.length + ' ponto(s) cego(s) restante(s) em ' + scoped.label + '. '
+      : 'Análise concluída em ' + scoped.label + '. ';
+    state.blindSpotStatus += classification.sharedKnowledge.length + ' resposta(s) já existem em outros repertórios e ' + expansionSuggestions.length + ' sugestão(ões) de expansão foram encontradas.';
+  } catch (error) {
+    state.blindSpotStatus = 'Não foi possível concluir a análise: ' + error.message;
+    state.blindSpotReport = null;
+  } finally {
+    state.blindSpotBusy = false;
+    renderExplorer();
+  }
+}
+
+function blindSpotPanelMarkup() {
+  const report = state.blindSpotReport;
+  const rows = report?.blindSpots ?? [];
+  const resultMarkup = rows.length
+    ? '<div class="blind-spot-results">' + rows.map((item, index) => {
+        const total = item.whiteWins + item.draws + item.blackWins;
+        const outcomes = total ? 'Brancas ' + formatProbability(item.whiteWins / total) + ' · Empates ' + formatProbability(item.draws / total) + ' · Pretas ' + formatProbability(item.blackWins / total) : 'Resultados não informados';
+        return '<button type="button" class="blind-spot-row" data-blind-spot-index="' + index + '" title="Ver esta posição no tabuleiro"><div><strong>' + (index + 1) + '. ' + escapeHtml(item.san) + '</strong><small>' + escapeHtml(item.path.join(' · ')) + '</small><small>' + item.games.toLocaleString('pt-BR') + ' partidas · Frequência ' + formatProbability(item.frequency) + '</small><small>' + outcomes + '</small></div><span class="blind-spot-probability">' + formatProbability(item.occurrenceProbability) + '<small>chance acumulada</small></span></button>';
+      }).join('') + '</div>'
+    : report ? '<p class="blind-spot-empty">Nenhum lance popular sem cobertura foi identificado com os filtros atuais.</p>' : '';
+  const suggestions = report?.expansionSuggestions ?? [];
+  const suggestionsMarkup = suggestions.length
+    ? '<section class="expansion-suggestions"><div class="expansion-suggestions-heading"><strong>Sugestões de expansão</strong><p>Lances populares para o seu lado que ainda não estão cadastrados. Cada sugestão pode ser adicionada individualmente.</p></div>' +
+      suggestions.map((item, index) => {
+        const path = item.path.length ? item.path.join(' · ') + ' · ' : '';
+        return '<div class="expansion-suggestion-row"><button type="button" class="expansion-suggestion-main" data-expansion-view="' + index + '" title="Ver a posição no tabuleiro"><strong>' + escapeHtml(item.label) + '</strong><small>' + escapeHtml(path || 'Posição inicial') + '</small><small>' + item.games.toLocaleString('pt-BR') + ' partidas · ' + formatProbability(item.frequency) + ' nesta posição</small></button><button type="button" class="button button-quiet expansion-suggestion-add" data-expansion-add="' + index + '">＋ Adicionar</button></div>';
+      }).join('') + '</section>'
+    : report ? '<section class="expansion-suggestions"><strong>Sugestões de expansão</strong><p class="blind-spot-empty">Nenhuma alternativa popular nova encontrada com os filtros atuais.</p></section>' : '';
+  const sharedRows = report?.sharedKnowledge ?? [];
+  const sharedMarkup = sharedRows.length
+    ? '<section class="shared-blind-spot-results"><strong>Conhecimento encontrado em outros repertórios</strong><p>Estes lances não são pontos cegos: já estão cadastrados em outra abertura.</p>' +
+      sharedRows.map((item, index) => '<button type="button" class="shared-blind-spot-row" data-shared-knowledge-index="' + index + '"><span><strong>' + escapeHtml(item.san) + '</strong><small>' + escapeHtml(item.path.join(' · ')) + '</small><small>Disponível em: ' + escapeHtml(item.sharedSources.map(source => source.repertoireName).join(', ')) + '</small></span><span>' + formatProbability(item.occurrenceProbability) + '<small>chance acumulada</small></span></button>').join('') + '</section>'
+    : '';
+  const reportMeta = report
+    ? '<p class="blind-spot-meta">' + report.scannedPositions + ' posições com estatísticas · ' + report.missingStatistics + ' sem dados · ' + report.queried + ' consultas novas · ' + report.cached + ' leituras do cache · ' + sharedRows.length + ' respostas compartilhadas · ' + suggestions.length + ' sugestões de expansão</p>'
+    : '';
+  const coverageProgress = report?.coverage?.[12]?.progress ?? [];
+  const coverageDrops = findLargestCoverageDrops(coverageProgress, 3);
+  const coverageDropMarkup = coverageDrops.length
+    ? '<div class="coverage-drop-panel"><strong>Onde a cobertura mais cai</strong><p>Maiores quedas entre meios-lances consecutivos:</p>' + coverageDrops.map(drop => {
+        const fromSide = drop.fromPly % 2 ? 'B' : 'P';
+        const toSide = drop.toPly % 2 ? 'B' : 'P';
+        const fromLabel = Math.ceil(drop.fromPly / 2) + fromSide;
+        const toLabel = Math.ceil(drop.toPly / 2) + toSide;
+        return '<div class="coverage-drop-row"><span><strong>' + fromLabel + ' → ' + toLabel + '</strong><small>' + formatProbability(drop.coverageBefore) + ' → ' + formatProbability(drop.coverageAfter) + '</small></span><b>−' + formatProbability(drop.drop) + '</b></div>';
+      }).join('') + '</div>'
+    : '';
+  const coverageChart = coverageProgress.length
+    ? '<div class="coverage-chart-wrap"><div class="coverage-chart-heading"><strong>Como a cobertura evolui lance a lance</strong><span>Até o lance 12</span></div><div class="coverage-chart-legend"><span><i class="coverage-legend-covered"></i>Cobertura</span><span><i class="coverage-legend-evaluable"></i>Caminhos avaliáveis</span></div><div class="coverage-ply-chart">' + coverageProgress.map(item => {
+        const coverageValue = item.coverage === null ? 0 : Math.round(item.coverage * 100);
+        const evaluableValue = Math.round(item.dataCompleteness * 100);
+        const side = item.ply % 2 ? 'B' : 'P';
+        const title = 'Meio-lance ' + item.ply + ' (' + (side === 'B' ? 'brancas' : 'pretas') + ') · cobertura ' + (item.coverage === null ? 'sem dados' : formatProbability(item.coverage)) + ' · caminhos avaliáveis ' + formatProbability(item.dataCompleteness);
+        return '<div class="coverage-ply" title="' + title + '"><div class="coverage-ply-bars"><span class="coverage-ply-covered" style="height:' + coverageValue + '%"></span><span class="coverage-ply-evaluable" style="height:' + evaluableValue + '%"></span></div><small>' + Math.ceil(item.ply / 2) + side + '</small></div>';
+      }).join('') + '</div><p class="coverage-chart-note">Cada coluna representa um meio-lance: B = brancas, P = pretas. Passe o cursor sobre uma coluna para ver os percentuais exatos.</p></div>' + coverageDropMarkup
+    : '';
+  const coverageMarkup = report?.coverage
+    ? '<div class="coverage-metrics"><div class="coverage-metric"><span>COBERTURA ATÉ O LANCE 10</span><strong>' + (report.coverage[10].coverage === null ? '—' : formatProbability(report.coverage[10].coverage)) + '</strong><small>Caminhos avaliáveis: ' + formatProbability(report.coverage[10].dataCompleteness) + '</small></div><div class="coverage-metric"><span>COBERTURA ATÉ O LANCE 12</span><strong>' + (report.coverage[12].coverage === null ? '—' : formatProbability(report.coverage[12].coverage)) + '</strong><small>Caminhos avaliáveis: ' + formatProbability(report.coverage[12].dataCompleteness) + '</small></div></div>' + coverageChart + '<p class="blind-spot-meta">Estimativa ponderada pelas partidas do Lichess. No seu turno, só entram as alternativas salvas; transposições são contadas uma única vez.</p>'
+    : '';
+  return '<section class="card blind-spot-panel"><div class="blind-spot-heading"><div><div class="eyebrow">ANÁLISE DE PONTOS CEGOS</div><strong>O que o adversário pode jogar?</strong><p>Banco Lichess: ratings 2000, 2200 e 2500 · rapid e classical. O banco de mestres é usado como alternativa quando não há dados gerais.</p></div><button type="button" class="button" id="blind-spot-scan" ' + (state.blindSpotBusy ? 'disabled' : '') + '>' + (state.blindSpotBusy ? 'Analisando…' : 'Analisar repertório') + '</button></div><label class="blind-spot-scope-label" for="blind-spot-start">Analisar a partir de uma sequência (opcional)</label><input class="blind-spot-scope-input" id="blind-spot-start" type="text" value="' + escapeHtml(state.blindSpotStartMoves) + '" placeholder="Ex.: 1. e4 e5 2. f4" ' + (state.blindSpotBusy ? 'disabled' : '') + ' /><small class="blind-spot-scope-help">Deixe vazio para analisar o repertório inteiro. A sequência precisa existir na sua árvore.</small>' + coverageMarkup + '<p class="blind-spot-status" id="blind-spot-status">' + escapeHtml(state.blindSpotStatus || 'A análise consulta as posições necessárias da árvore e guarda os resultados no cache local.') + '</p>' + reportMeta + resultMarkup + sharedMarkup + suggestionsMarkup + '</section>';
+}
+
+function renderExplorerNode(node, depth, rendered, arrivedBy = '') {
+  const nodeId = state.explorerNodes.push(node) - 1;
+  if (rendered.has(node.key)) {
+    return '<button type="button" class="tree-transposition" data-tree-select="' + nodeId + '" title="Esta posição já aparece em outro ramo">↗ Posição compartilhada · ver</button>';
+  }
+  rendered.add(node.key);
+  const hasMoves = node.edges.length > 0;
+  const expanded = state.explorerExpanded.has(node.key);
+  const heading = arrivedBy ? 'Após ' + arrivedBy : 'Posição inicial';
+  const turn = node.position ? (node.position.color === 'w' ? 'Brancas jogam' : 'Pretas jogam') : 'Fim da linha';
+  const selected = state.explorerSelectedKey === node.key ? ' tree-node-selected' : '';
+  const status = node.position ? (Number(node.position.reps ?? 0) > 0 ? 'REVISADA' : 'NOVA') : 'FINAL';
+  const branches = expanded && hasMoves
+    ? '<div class="tree-branches">' + node.edges.map((edge, index) => renderExplorerBranch(edge, depth + 1, rendered, index, node.edges.length)).join('') + '</div>'
+    : hasMoves
+      ? '<div class="tree-collapsed-note">' + node.edges.length + ' continuação(ões) recolhida(s)</div>'
+      : '<div class="tree-collapsed-note">Nenhum lance seguinte cadastrado.</div>';
+  return '<section class="tree-node' + selected + '" style="--tree-depth:' + Math.min(depth, 12) + '"><div class="tree-node-heading"><button type="button" class="tree-node-toggle" data-tree-toggle="' + nodeId + '" ' + (!hasMoves ? 'disabled' : '') + '>' + (hasMoves ? (expanded ? '⊖' : '⊕') : '•') + '</button><button type="button" class="tree-node-title" data-tree-select="' + nodeId + '">' + escapeHtml(heading) + '</button><span class="tree-turn">' + turn + '</span><span class="tree-status">' + status + '</span></div>' + branches + '</section>';
+}
+function renderExplorerBranch(firstEdge, depth, rendered, branchIndex, siblingCount) {
+  const parts = [];
+  let edge = firstEdge;
+  let first = true;
+  let nested = '';
+  while (edge) {
+    const edgeId = state.explorerEdges.push(edge) - 1;
+    const moveLabel = formatExplorerMoveLabel(edge.source.fen, edge.san);
+    const edgeKey = edge.source.key + '|' + edge.uci + '|' + edge.target.key;
+    const matched = state.explorerMatchedEdgeKeys.includes(edgeKey);
+    const active = matched || state.explorerSelectedKey === edge.target.key ? ' tree-move-selected' : '';
+    const autoMatch = matched ? ' tree-move-auto-match' : '';
+    const annotations = annotationLabels({ annotations: edge.annotations });
+    const annotationMarkup = annotations.length
+      ? '<span class="tree-annotations">' + annotations.map(item => '<span title="' + escapeHtml(item.label) + '">' + escapeHtml(item.symbol) + '</span>').join('') + '</span>'
+      : '';
+    const comments = edge.comments.length
+      ? '<span class="tree-comment">' + edge.comments.map(escapeHtml).join(' · ') + '</span>'
+      : '';
+    const kind = first && siblingCount > 1
+      ? '<span class="tree-line-kind">' + (branchIndex === 0 ? 'Principal' : 'Alternativa') + '</span>'
+      : '';
+    const source = first && edge.sourceGames.length ? '<span class="tree-source">PGN ' + edge.sourceGames.join(', ') + '</span>' : '';
+    const transposition = edge.transposition
+      ? '<button type="button" class="tree-transposition" data-tree-edge="' + edgeId + '" title="Ir para a posição equivalente na linha principal">↗ Transpõe para a linha principal</button>'
+      : '';
+    parts.push('<span class="tree-ply"><button type="button" class="tree-move' + active + autoMatch + '" data-tree-edge="' + edgeId + '"><span>' + escapeHtml(moveLabel) + '</span>' + annotationMarkup + '</button>' + kind + source + comments + '</span>');
+    if (edge.transposition) {
+      nested = transposition;
+      break;
+    }
+    const target = edge.target;
+    if (rendered.has(target.key)) {
+      const targetId = state.explorerNodes.push(target) - 1;
+      nested = '<button type="button" class="tree-transposition" data-tree-select="' + targetId + '" title="Esta posição já aparece em outro ramo">↗ Posição compartilhada · ver</button>';
+      break;
+    }
+    if (target.edges.length === 1) {
+      rendered.add(target.key);
+      edge = target.edges[0];
+      first = false;
+      continue;
+    }
+    nested = renderExplorerNode(target, depth, rendered, moveLabel);
+    break;
+  }
+  return '<div class="tree-branch"><div class="tree-line' + (branchIndex === 0 ? ' tree-line-principal' : '') + '">' + parts.join('<span class="tree-sequence-link" aria-hidden="true"></span>') + '</div>' + (nested ? '<div class="tree-line-continuation">' + nested + '</div>' : '') + '</div>';
+}
+
+function sharedTranspositionPanelMarkup() {
+  const fen = state.explorerFen;
+  const groups = findSharedTranspositions(fen, state.activeRepertoireId, state.allPositions, state.repertoires);
+  if (!groups.length) return '';
+  const activeCard = state.positions.find(position => {
+    const positionFen = position.fen ?? position.positionKey;
+    return positionFen && normalizeFen(positionFen) === normalizeFen(fen);
+  });
+  const existing = new Set((activeCard?.acceptedMoves ?? (activeCard?.expectedUci ? [{ uci: activeCard.expectedUci }] : []))
+    .map(move => String(move.uci ?? '').trim().toLowerCase()));
+  const groupMarkup = groups.map(group =>
+    '<section class="shared-transposition-source"><div class="shared-source-heading"><strong>' + escapeHtml(group.name) + '</strong><span>' + escapeHtml(group.opening) + '</span></div>' +
+    group.moves.map(move => {
+      const already = existing.has(move.uci);
+      const disabled = !activeCard || already;
+      return '<div class="shared-move-row"><div><strong>' + escapeHtml(move.san) + '</strong><small>' + escapeHtml(move.uci) + '</small></div><button type="button" class="shared-move-action" data-shared-move="' + escapeHtml(move.uci) + '" data-shared-source-id="' + escapeHtml(move.sourcePositionId ?? '') + '" ' + (disabled ? 'disabled' : '') + '>' + (already ? 'Já disponível' : activeCard ? 'Adicionar ao atual' : 'Cadastre a posição primeiro') + '</button></div>';
+    }).join('') + '</section>'
+  ).join('');
+  return '<section class="card shared-transposition-panel"><div class="eyebrow">TRANSPOSIÇÃO ENTRE REPERTÓRIOS</div><strong>Você já conhece esta posição em outro repertório</strong><p>As respostas abaixo vêm de outros repertórios. Escolha individualmente quais deseja aproveitar; o repertório de origem não será alterado.</p>' +
+    groupMarkup + (activeCard ? '<small class="shared-transposition-note">Os lances adicionados serão aceitos neste cartão, sem reiniciar o FSRS nem alterar o histórico.</small>' : '<small class="shared-transposition-note">Esta posição ainda não tem um cartão neste repertório. Importe uma linha que a contenha para poder aproveitar as respostas.</small>') + '</section>';
+}
+
+function renderExplorer() {
+  const graph = buildExplorerGraph(state.positions);
+  if (!state.positions.length || !graph.roots.length) {
+    $('#view-root').innerHTML = '<div class="empty-state"><div class="empty-icon">♜</div><h2>Seu explorador está vazio</h2><p>Importe um PGN para visualizar as linhas, variantes e transposições do repertório.</p><button class="button" id="explorer-import">＋ Importar PGN</button></div>';
+    $('#explorer-import')?.addEventListener('click', () => $('#pgn-file').click());
+    return;
+  }
+  if (!state.explorerInitialized) {
+    graph.roots.forEach(root => state.explorerExpanded.add(root.key));
+    state.explorerFen = graph.roots[0].fen;
+    state.explorerSelectedKey = graph.roots[0].key;
+    state.explorerHistory = [{ fen: graph.roots[0].fen, key: graph.roots[0].key, lastMove: [] }];
+    state.explorerHistoryIndex = 0;
+    const activeRepertoire = state.repertoires.find(item => item.id === state.activeRepertoireId);
+    state.explorerFlipped = activeRepertoire?.color === 'b';
+    state.explorerInitialized = true;
+  }
+  const selectedKey = state.explorerSelectedKey;
+  if (selectedKey && !graph.byKey.has(selectedKey)) {
+    state.explorerFen = graph.roots[0].fen;
+    state.explorerSelectedKey = graph.roots[0].key;
+    state.explorerHistory = [{ fen: graph.roots[0].fen, key: graph.roots[0].key, lastMove: [] }];
+    state.explorerHistoryIndex = 0;
+  }
+  state.boardFlipped = state.explorerFlipped;
+  state.selectedSquare = state.explorerSelectedSquare; state.legalTargets = [...state.explorerLegalTargets]; state.hintArrow = state.explorerBlindSpot?.uci ?? null;
+  state.lastMoveSquares = [...state.explorerLastMove];
+  state.explorerNodes = [];
+  state.explorerEdges = [];
+  const rendered = new Set();
+  const treeMarkup = graph.roots.map((root, index) =>
+    '<div class="explorer-root-label">' + (graph.roots.length > 1 ? 'LINHA INICIAL ' + (index + 1) : 'INÍCIO DO REPERTÓRIO') + '</div>' +
+    renderExplorerNode(root, 0, rendered)
+  ).join('');
+  const transpositions = graph.nodes.reduce((count, node) => count + node.edges.filter(edge => edge.transposition).length, 0);
+  const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
+  $('#view-root').innerHTML = '<div class="explorer-summary"><span>' + countUniqueExplorerPositions(graph) + ' posições cadastradas</span><span>' + transpositions + ' transposições reconhecidas</span><span>' + graph.roots.length + ' início(s) de partida</span></div>' + blindSpotPanelMarkup() + '<div class="explorer-layout"><section class="card explorer-tree-card"><div class="card-top"><div><div class="eyebrow">ÁRVORE DE VARIANTES</div><strong>' + escapeHtml(active?.name ?? 'Repertório') + '</strong></div><button type="button" class="icon-button" id="tree-expand-roots">Expandir uma camada</button></div><div class="explorer-tree-scroll">' + treeMarkup + '</div></section><section class="card board-card explorer-board-card"><div class="card-top"><span class="pill">' + (state.explorerOffBook ? 'FORA DO REPERTÓRIO' : 'POSIÇÃO SELECIONADA') + '</span><span class="muted">' + escapeHtml(active?.color === 'b' ? 'Pretas' : active?.color === 'w' ? 'Brancas' : 'Ambas') + '</span></div>' + boardMarkup(state.explorerFen, true) + '<div class="board-controls"><button class="icon-button" id="explorer-back" type="button">← Voltar</button><button class="icon-button" id="explorer-forward" type="button">Avançar →</button><button class="icon-button" id="explorer-flip" type="button">↻ Girar</button><button class="icon-button" id="explorer-start" type="button">⌂ Início</button></div><div class="explorer-move-feedback">' + (state.explorerBlindSpot ? 'Ponto cego: ' + escapeHtml(state.explorerBlindSpot.san) + ' é uma resposta popular que ainda não está cadastrada. A seta marca o lance no tabuleiro.' : (state.explorerOffBook ? 'Esse lance é legal, mas não encontrei uma continuação cadastrada a partir dele. Você pode continuar explorando livremente.' : state.explorerMatchedEdgeKeys.length ? 'Continuação encontrada: as linhas correspondentes estão destacadas na árvore.' : 'Faça um lance no tabuleiro para localizar automaticamente as linhas que continuam.')) + '</div><div class="explorer-fen"><span>FEN DA POSIÇÃO</span><code>' + escapeHtml(state.explorerFen) + '</code></div>' + sharedTranspositionPanelMarkup() + '</section></div>';
+  $('#view-root').querySelectorAll('[data-shared-move]').forEach(button => button.addEventListener('click', async () => {
+    const uci = button.dataset.sharedMove;
+    const sourcePositionId = button.dataset.sharedSourceId;
+    const sourcePosition = state.allPositions.find(position => position.id === sourcePositionId);
+    const sourceRepertoireId = sourcePosition?.repertoireId ?? LEGACY_REPERTOIRE_ID;
+    const group = findSharedTranspositions(state.explorerFen, state.activeRepertoireId, state.allPositions, state.repertoires)
+      .find(item => item.repertoireId === sourceRepertoireId);
+    const move = group?.moves.find(item => item.uci === uci && item.sourcePositionId === sourcePositionId);
+    const target = state.allPositions.find(position => {
+      const positionFen = position.fen ?? position.positionKey;
+      return (position.repertoireId ?? LEGACY_REPERTOIRE_ID) === state.activeRepertoireId
+        && positionFen && normalizeFen(positionFen) === normalizeFen(state.explorerFen);
+    });
+    if (!target || !move) { toast('Não foi possível localizar a posição ou a resposta compartilhada.'); return; }
+    const merged = mergeSharedMove(target, move);
+    if (merged === target) { toast('Esse lance já está cadastrado neste repertório.'); return; }
+    try {
+      await putPosition(merged);
+      state.positions = state.positions.map(position => position.id === merged.id
+        ? { ...position, acceptedMoves: merged.acceptedMoves } : position);
+      state.allPositions = state.allPositions.map(position => position.id === merged.id ? merged : position);
+      renderExplorer();
+      toast('Lance compartilhado adicionado. Histórico FSRS preservado!');
+    } catch (error) {
+      toast('Não foi possível adicionar o lance: ' + error.message);
+    }
+  }));
+  $('#view-root').querySelectorAll('[data-expansion-view]').forEach(button => button.addEventListener('click', () => {
+    const item = state.blindSpotReport?.expansionSuggestions?.[Number(button.dataset.expansionView)];
+    if (!item?.fen) return;
+    const node = (item.nodeKey && graph.byKey.get(item.nodeKey))
+      || graph.nodes.find(candidate => normalizeFen(candidate.fen) === normalizeFen(item.fen))
+      || graph.roots.find(candidate => normalizeFen(candidate.fen) === normalizeFen(item.fen));
+    const key = node?.key ?? item.nodeKey ?? null;
+    state.explorerFen = item.fen;
+    state.explorerSelectedKey = key;
+    state.explorerBlindSpot = null;
+    state.explorerOffBook = false;
+    state.explorerMatchedEdgeKeys = [];
+    state.explorerSelectedSquare = null;
+    state.explorerLegalTargets = [];
+    state.explorerLastMove = [];
+    state.explorerHistory = state.explorerHistory.slice(0, state.explorerHistoryIndex + 1);
+    state.explorerHistory.push({ fen: item.fen, key, lastMove: [] });
+    state.explorerHistoryIndex = state.explorerHistory.length - 1;
+    if (key) state.explorerExpanded.add(key);
+    renderExplorer();
+    $('#interactive-board')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }));
+  $('#view-root').querySelectorAll('[data-expansion-add]').forEach(button => button.addEventListener('click', async () => {
+    const item = state.blindSpotReport?.expansionSuggestions?.[Number(button.dataset.expansionAdd)];
+    if (!item?.positionId) return;
+    const position = state.allPositions.find(candidate => String(candidate.id) === String(item.positionId));
+    if (!position || (position.repertoireId ?? LEGACY_REPERTOIRE_ID) !== state.activeRepertoireId) {
+      toast('A posição desta sugestão não pertence mais ao repertório ativo.');
+      return;
+    }
+    const merged = mergeExpansionSuggestion(position, item);
+    if (merged === position) { toast('Esse lance já está cadastrado.'); return; }
+    try {
+      await putPosition(merged);
+      state.allPositions = state.allPositions.map(candidate => candidate.id === merged.id ? merged : candidate);
+      state.positions = state.positions.map(candidate => candidate.id === merged.id
+        ? { ...candidate, acceptedMoves: merged.acceptedMoves, expectedSan: merged.expectedSan, expectedUci: merged.expectedUci, updatedAt: merged.updatedAt }
+        : candidate);
+      renderExplorer();
+      toast('Alternativa adicionada ao repertório! O agendamento FSRS e o histórico foram preservados.');
+    } catch (error) {
+      toast('Não foi possível adicionar a sugestão: ' + error.message);
+    }
+  }));
+  $('#blind-spot-start')?.addEventListener('input', event => { state.blindSpotStartMoves = event.target.value; });
+  $('#blind-spot-scan')?.addEventListener('click', () => runBlindSpotAnalysis(graph, state.blindSpotStartMoves));
+  $('#view-root').querySelectorAll('[data-shared-knowledge-index]').forEach(button => button.addEventListener('click', () => {
+    const item = state.blindSpotReport?.sharedKnowledge?.[Number(button.dataset.sharedKnowledgeIndex)];
+    if (!item?.fen) return;
+    const node = (item.nodeKey && graph.byKey.get(item.nodeKey))
+      || graph.nodes.find(candidate => normalizeFen(candidate.fen) === normalizeFen(item.fen))
+      || graph.roots.find(candidate => normalizeFen(candidate.fen) === normalizeFen(item.fen));
+    const key = node?.key ?? item.nodeKey ?? null;
+    state.explorerFen = item.fen;
+    state.explorerSelectedKey = key;
+    state.explorerBlindSpot = null;
+    state.explorerOffBook = false;
+    state.explorerMatchedEdgeKeys = [];
+    state.explorerSelectedSquare = null;
+    state.explorerLegalTargets = [];
+    state.explorerLastMove = [];
+    state.explorerHistory = state.explorerHistory.slice(0, state.explorerHistoryIndex + 1);
+    state.explorerHistory.push({ fen: item.fen, key, lastMove: [] });
+    state.explorerHistoryIndex = state.explorerHistory.length - 1;
+    if (key) state.explorerExpanded.add(key);
+    renderExplorer();
+    $('#interactive-board')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }));
+  $('#view-root').querySelectorAll('[data-blind-spot-index]').forEach(button => button.addEventListener('click', () => {
+    const item = state.blindSpotReport?.blindSpots?.[Number(button.dataset.blindSpotIndex)];
+    if (!item?.fen) return;
+    const node = (item.nodeKey && graph.byKey.get(item.nodeKey))
+      || graph.nodes.find(candidate => normalizeFen(candidate.fen) === normalizeFen(item.fen))
+      || graph.roots.find(candidate => normalizeFen(candidate.fen) === normalizeFen(item.fen));
+    const key = node?.key ?? item.nodeKey ?? null;
+    state.explorerFen = item.fen;
+    state.explorerSelectedKey = key;
+    state.explorerBlindSpot = { san: item.san, uci: item.uci, fen: item.fen };
+    state.explorerOffBook = false;
+    state.explorerMatchedEdgeKeys = [];
+    state.explorerSelectedSquare = null;
+    state.explorerLegalTargets = [];
+    state.explorerLastMove = [];
+    state.explorerHistory = state.explorerHistory.slice(0, state.explorerHistoryIndex + 1);
+    state.explorerHistory.push({ fen: item.fen, key, lastMove: [] });
+    state.explorerHistoryIndex = state.explorerHistory.length - 1;
+    if (key) state.explorerExpanded.add(key);
+    renderExplorer();
+    $('#interactive-board')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }));
+  $('#explorer-back').disabled = state.explorerHistoryIndex <= 0;
+  const explorerBoard = $('#interactive-board');
+  explorerBoard?.addEventListener('click', event => {
+    const squareButton = event.target.closest('[data-square]');
+    if (!squareButton) return;
+    const square = squareButton.dataset.square;
+    const chess = new Chess(state.explorerFen);
+    const pieceAt = chess.get(square);
+    if (state.explorerSelectedSquare && state.explorerLegalTargets.includes(square)) {
+      const choices = chess.moves({ square: state.explorerSelectedSquare, verbose: true }).filter(move => move.to === square);
+      if (choices.length) {
+        let promotion = choices[0].promotion;
+        if (promotion) promotion = (prompt('Promoção: q (dama), r (torre), b (bispo), n (cavalo)', 'q') ?? 'q').toLowerCase();
+        if (promotion && !['q','r','b','n'].includes(promotion)) { toast('Promoção inválida.'); return; }
+        const move = chess.move({ from: state.explorerSelectedSquare, to: square, ...(promotion ? { promotion } : {}) });
+        if (move) {
+          const uci = move.from + move.to + (move.promotion ?? '');
+          const matches = findExplorerMoveEdges(graph, state.explorerFen, uci, state.explorerSelectedKey);
+          const nextFen = chess.fen();
+          const expandPathTo = targetKey => {
+            const visit = (node, ancestors, seen) => {
+              if (node.key === targetKey) {
+                ancestors.forEach(key => state.explorerExpanded.add(key));
+                state.explorerExpanded.add(node.key);
+                return true;
+              }
+              if (seen.has(node.key)) return false;
+              seen.add(node.key);
+              return node.edges.some(edge => visit(edge.target, [...ancestors, node.key], seen));
+            };
+            graph.roots.some(root => visit(root, [], new Set()));
+          };
+          [...new Set(matches.map(edge => edge.source.key))].forEach(expandPathTo);
+          [...new Set(matches.map(edge => edge.target.key))].forEach(expandPathTo);
+          state.explorerFen = nextFen;
+          state.explorerSelectedKey = matches[0]?.target.key ?? null;
+          state.explorerLastMove = [move.from, move.to];
+          state.explorerMatchedEdgeKeys = matches.map(edge => edge.source.key + '|' + edge.uci + '|' + edge.target.key);
+          state.explorerOffBook = matches.length === 0;
+          state.explorerSelectedSquare = null;
+          state.explorerLegalTargets = [];
+          state.explorerHistory = state.explorerHistory.slice(0, state.explorerHistoryIndex + 1);
+          state.explorerHistory.push({ fen: nextFen, key: state.explorerSelectedKey, lastMove: [move.from, move.to], matchedEdgeKeys: [...state.explorerMatchedEdgeKeys], offBook: state.explorerOffBook });
+          state.explorerHistoryIndex = state.explorerHistory.length - 1;
+          renderExplorer();
+          return;
+        }
+      }
+    }
+    if (pieceAt && pieceAt.color === chess.turn()) {
+      state.explorerSelectedSquare = square;
+      state.explorerLegalTargets = chess.moves({ square, verbose: true }).map(move => move.to);
+    } else {
+      state.explorerSelectedSquare = null;
+      state.explorerLegalTargets = [];
+    }
+    renderExplorer();
+  });
+
+  $('#explorer-forward').disabled = state.explorerHistoryIndex >= state.explorerHistory.length - 1;
+  $('#view-root').querySelectorAll('[data-tree-edge]').forEach(button => button.addEventListener('click', () => {
+    const edge = state.explorerEdges[Number(button.dataset.treeEdge)];
+    if (!edge) return;
+    const current = state.explorerHistory[state.explorerHistoryIndex];
+    if (!current || current.key !== edge.source.key) {
+      state.explorerHistory = [{ fen: edge.source.fen, key: edge.source.key, lastMove: [] }];
+      state.explorerHistoryIndex = 0;
+    } else {
+      state.explorerHistory = state.explorerHistory.slice(0, state.explorerHistoryIndex + 1);
+    }
+    state.explorerHistory.push({ fen: edge.fen, key: edge.target.key, lastMove: [edge.from, edge.to] });
+    state.explorerHistoryIndex = state.explorerHistory.length - 1;
+    state.explorerFen = edge.fen;
+    state.explorerSelectedKey = edge.target.key;
+    state.explorerMatchedEdgeKeys = [edge.source.key + '|' + edge.uci + '|' + edge.target.key];
+    state.explorerOffBook = false;
+    state.explorerSelectedSquare = null; state.explorerLegalTargets = [];
+    state.explorerLastMove = [edge.from, edge.to];
+    state.explorerExpanded.add(edge.target.key);
+    renderExplorer();
+  }));
+  $('#view-root').querySelectorAll('[data-tree-toggle]').forEach(button => button.addEventListener('click', () => {
+    const node = state.explorerNodes[Number(button.dataset.treeToggle)];
+    if (!node) return;
+    if (state.explorerExpanded.has(node.key)) state.explorerExpanded.delete(node.key);
+    else state.explorerExpanded.add(node.key);
+    renderExplorer();
+  }));
+  $('#view-root').querySelectorAll('[data-tree-select]').forEach(button => button.addEventListener('click', () => {
+    const node = state.explorerNodes[Number(button.dataset.treeSelect)];
+    if (!node) return;
+    const current = state.explorerHistory[state.explorerHistoryIndex];
+    if (!current) {
+      state.explorerHistory = [{ fen: node.fen, key: node.key, lastMove: [] }];
+      state.explorerHistoryIndex = 0;
+    } else if (current.key !== node.key) {
+      state.explorerHistory = state.explorerHistory.slice(0, state.explorerHistoryIndex + 1);
+      state.explorerHistory.push({ fen: node.fen, key: node.key, lastMove: [] });
+      state.explorerHistoryIndex = state.explorerHistory.length - 1;
+    }
+    state.explorerFen = node.fen;
+    state.explorerSelectedKey = node.key;
+    state.explorerMatchedEdgeKeys = [];
+    state.explorerOffBook = false;
+    state.explorerSelectedSquare = null; state.explorerLegalTargets = [];
+    state.explorerLastMove = [];
+    state.explorerExpanded.add(node.key);
+    renderExplorer();
+  }));
+  $('#explorer-back').addEventListener('click', () => {
+    if (state.explorerHistoryIndex <= 0) return;
+    state.explorerHistoryIndex -= 1;
+    const entry = state.explorerHistory[state.explorerHistoryIndex];
+    state.explorerFen = entry.fen; state.explorerSelectedKey = entry.key; state.explorerLastMove = [...entry.lastMove]; state.explorerMatchedEdgeKeys = [...(entry.matchedEdgeKeys ?? [])]; state.explorerOffBook = Boolean(entry.offBook); state.explorerSelectedSquare = null; state.explorerLegalTargets = [];
+    renderExplorer();
+  });
+  $('#explorer-forward').addEventListener('click', () => {
+    if (state.explorerHistoryIndex >= state.explorerHistory.length - 1) return;
+    state.explorerHistoryIndex += 1;
+    const entry = state.explorerHistory[state.explorerHistoryIndex];
+    state.explorerFen = entry.fen; state.explorerSelectedKey = entry.key; state.explorerLastMove = [...entry.lastMove]; state.explorerMatchedEdgeKeys = [...(entry.matchedEdgeKeys ?? [])]; state.explorerOffBook = Boolean(entry.offBook); state.explorerSelectedSquare = null; state.explorerLegalTargets = [];
+    renderExplorer();
+  });
+  $('#explorer-flip').addEventListener('click', () => {
+    state.explorerFlipped = !state.explorerFlipped;
+    renderExplorer();
+  });
+  $('#explorer-start').addEventListener('click', () => {
+    state.explorerFen = graph.roots[0].fen;
+    state.explorerSelectedKey = graph.roots[0].key;
+    state.explorerLastMove = [];
+    state.explorerMatchedEdgeKeys = []; state.explorerOffBook = false; state.explorerSelectedSquare = null; state.explorerLegalTargets = [];
+    state.explorerHistory = [{ fen: graph.roots[0].fen, key: graph.roots[0].key, lastMove: [] }];
+    state.explorerHistoryIndex = 0;
+    renderExplorer();
+  });
+  if (state.explorerMatchedEdgeKeys.length) {
+    $('#view-root').querySelector('.tree-move-auto-match')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+  $('#tree-expand-roots').addEventListener('click', () => {
+    graph.roots.forEach(root => {
+      state.explorerExpanded.add(root.key);
+      root.edges.forEach(edge => state.explorerExpanded.add(edge.target.key));
+    });
+    renderExplorer();
+  });
+}
+
+function renderRepertoire() {
+  const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
+  const repertoireControls = `<div class="card" style="margin-bottom:16px"><div class="eyebrow">REPERTÓRIOS</div><div style="display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:10px"><select id="repertoire-select" class="repertoire-select">${state.repertoires.filter(item=>!item.archived).map(item=>`<option value="${item.id}" ${item.id===state.activeRepertoireId?'selected':''}>${item.name} · ${item.color==='w'?'Brancas':item.color==='b'?'Pretas':'Ambas'}</option>`).join('')}</select><button class="button button-quiet" id="create-repertoire">＋ Novo repertório</button><button class="button button-quiet" id="rename-repertoire">Renomear</button><button class="button button-quiet" id="archive-repertoire">Arquivar</button><button class="button button-danger" id="delete-repertoire">Excluir</button></div><p class="hint" style="margin-bottom:0">${active?.opening ?? ''} · Cada repertório mantém seus próprios cartões e histórico FSRS.</p></div>`;
+  $('#view-root').innerHTML = repertoireControls + (state.positions.length ? `<div class="stat-grid"><div class="stat-card"><span>POSIÇÕES</span><strong>${state.positions.length}</strong></div><div class="stat-card"><span>ABERTURAS</span><strong>${new Set(state.positions.map(p=>p.opening)).size}</strong></div><div class="stat-card"><span>LAPSOS</span><strong>${state.positions.reduce((n,p)=>n+p.lapses,0)}</strong></div></div><div style="height:16px"></div><div class="list">${state.positions.slice(0,100).map(p=>`<div class="list-row"><span>${p.opening} · ply ${p.ply}</span><small>${(p.acceptedMoves?.length ?? 1)} resposta(s) · ${(p.acceptedMoves ?? [{san:p.expectedSan}]).map(a=>a.san).join(' / ')} · ${p.color==='w'?'Brancas':'Pretas'}</small></div>`).join('')}</div>` : `<div class="empty-state"><div class="empty-icon">♜</div><h2>Nenhuma posição cadastrada</h2><p>Importe um PGN para começar a montar seu repertório.</p><button class="button" id="empty-import">Importar PGN</button></div>`);
+  $('#empty-import')?.addEventListener('click',()=>$('#pgn-file').click());
+  $('#repertoire-select')?.addEventListener('change', async e => { state.activeRepertoireId=e.target.value; await setSetting('activeRepertoireId', state.activeRepertoireId); await loadPositions(); render(); });
+  $('#create-repertoire')?.addEventListener('click', async () => {
+    const name = prompt('Nome do repertório (ex.: Defesa Siciliana)'); if (!name?.trim()) return;
+    const opening = prompt('Abertura ou descrição (opcional)', name.trim()) ?? name.trim();
+    const color = prompt('Cor para estudar: w = Brancas, b = Pretas, both = Ambas', 'w');
+    if (!['w','b','both'].includes(color)) { toast('Cor inválida. Use w, b ou both.'); return; }
+    const repertoire = { id: globalThis.crypto?.randomUUID?.() ?? `rep-${Date.now()}`, name:name.trim(), opening:opening.trim(), color, archived:false, createdAt:new Date().toISOString() };
+    await putRepertoire(repertoire); state.activeRepertoireId=repertoire.id; await setSetting('activeRepertoireId', repertoire.id); await loadPositions(); render();
+  });
+  $('#rename-repertoire')?.addEventListener('click', async () => { const active=state.repertoires.find(item=>item.id===state.activeRepertoireId); if(!active)return; const name=prompt('Novo nome do repertório',active.name); if(name?.trim()){await putRepertoire({...active,name:name.trim()});await loadPositions();render();} });
+  $('#archive-repertoire')?.addEventListener('click', async () => { const active=state.repertoires.find(item=>item.id===state.activeRepertoireId); if(!active || active.legacy){toast('O repertório com dados anteriores não pode ser arquivado.');return;} if(!confirm('Arquivar este repertório? Os cartões e o histórico serão preservados.'))return; await putRepertoire({...active,archived:true}); state.activeRepertoireId=LEGACY_REPERTOIRE_ID; await setSetting('activeRepertoireId',state.activeRepertoireId); await loadPositions(); render(); });
+  $('#delete-repertoire')?.addEventListener('click', async () => {
+    const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
+    if (!active) { toast('Selecione um repertório para excluir.'); return; }
+    const count = state.positions.length;
+    const legacyWarning = active.legacy
+      ? ' ATENÇÃO: este é o repertório legado, com seus estudos anteriores. '
+      : ' ';
+    const confirmation = 'Excluir definitivamente "' + active.name + '"?' + legacyWarning +
+      'Serão apagadas ' + count + ' posições e todo o histórico FSRS ligado a elas. ' +
+      'Os outros repertórios e os arquivos de backup exportados continuarão intactos. ' +
+      'Esta ação não pode ser desfeita. Recomendamos exportar um backup JSON antes.';
+    if (!confirm(confirmation)) return;
+    try {
+      await deleteRepertoireData(active.id);
+      let next = state.repertoires.find(item => item.id !== active.id && !item.archived);
+      if (!next) {
+        next = {
+          id: globalThis.crypto?.randomUUID?.() ?? `rep-${Date.now()}`,
+          name: 'Meu novo repertório', opening: 'Novo repertório', color: 'both',
+          archived: false, createdAt: new Date().toISOString()
+        };
+        await putRepertoire(next);
+      }
+      state.activeRepertoireId = next.id;
+      state.current = null; state.revealed = false; state.boardFen = null;
+      state.selectedSquare = null; state.legalTargets = []; state.lastPlayedMoves = []; state.lastMoveSquares = [];
+      await setSetting('activeRepertoireId', state.activeRepertoireId);
+      await loadPositions(); render();
+      toast('Repertório excluído. Os demais foram preservados.');
+    } catch (error) { toast('Não foi possível excluir: ' + error.message); }
+  });
+}
+async function renderStats() {
+  const repertoireId = state.activeRepertoireId;
+  const positions = [...state.positions];
+  const period = [7, 30, 90].includes(state.statsPeriod) ? state.statsPeriod : 30;
+  $('#view-root').innerHTML = '<div class="empty-state"><div class="empty-icon">▥</div><h2>Preparando seu painel…</h2><p>Reunindo seu histórico de revisões deste repertório.</p></div>';
+  let allReviews;
+  try { allReviews = await getAllReviews(); }
+  catch (error) {
+    $('#view-root').innerHTML = '<div class="empty-state"><h2>Não foi possível carregar as estatísticas</h2><p>' + escapeHtml(error.message) + '</p></div>';
+    return;
+  }
+  if (state.view !== 'stats' || state.activeRepertoireId !== repertoireId) return;
+  const stats = buildPerformanceStats(positions, allReviews, { now: new Date(), days: period });
+  const ratingTotal = stats.ratings.again + stats.ratings.hard + stats.ratings.good + stats.ratings.easy;
+  const percent = value => ratingTotal ? Math.round(value / ratingTotal * 100) : 0;
+  const maxDaily = Math.max(1, ...stats.daily.map(item => item.count));
+  const chart = stats.daily.map((item, index) => {
+    const height = item.count ? Math.max(5, item.count / maxDaily * 100) : 2;
+    const label = new Date(item.date + 'T12:00:00Z').toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', timeZone: 'UTC' });
+    const showLabel = period <= 7 || index === 0 || index === stats.daily.length - 1 || index % (period <= 30 ? 5 : 15) === 0;
+    return '<div class="performance-bar-column" title="' + label + ': ' + item.count + ' revisão(ões)"><span class="performance-bar-value">' + (item.count || '') + '</span><div class="performance-bar-track"><span style="height:' + height + '%"></span></div><small>' + (showLabel ? label : '') + '</small></div>';
+  }).join('');
+  const openingRows = stats.byOpening.length
+    ? stats.byOpening.map(item => '<div class="performance-list-row"><div><strong>' + escapeHtml(item.name) + '</strong><small>' + item.positions + ' posições · ' + item.reviews + ' revisões</small></div><span class="performance-lapse">' + item.lapses + ' lapsos</span></div>').join('')
+    : '<p class="hint">As aberturas aparecerão aqui conforme você importar e revisar posições.</p>';
+  const hardestRows = stats.hardestPositions.length
+    ? stats.hardestPositions.map(item => '<div class="performance-list-row"><div><strong>' + escapeHtml(item.opening) + '</strong><small>Posição ' + escapeHtml(item.ply ?? '—') + ' · ' + item.reviews + ' revisões</small></div><span class="performance-lapse">' + item.lapses + ' ' + (item.lapses === 1 ? 'lapso' : 'lapsos') + '</span></div>').join('')
+    : '<p class="hint">Ainda não há lapsos registrados neste repertório. Continue treinando para identificar as posições mais difíceis.</p>';
+  const upcomingRows = [
+    ['Vencidas ou disponíveis agora', stats.upcoming.overdue],
+    ['Próximos 7 dias', stats.upcoming.next7Days],
+    ['De 8 a 30 dias', stats.upcoming.days8to30],
+    ['Depois de 30 dias', stats.upcoming.later],
+    ['Sem agendamento', stats.upcoming.unscheduled]
+  ].map(item => '<div class="performance-list-row"><span>' + item[0] + '</span><strong>' + item[1] + '</strong></div>').join('');
+  const recall = stats.recallRate === null ? '—' : Math.round(stats.recallRate * 100) + '%';
+  const periodButtons = [7, 30, 90].map(value => '<button type="button" data-stats-period="' + value + '" class="' + (period === value ? 'active' : '') + '">' + value + ' dias</button>').join('');
+  const ratingRows = [['De novo',stats.ratings.again,'again'],['Difícil',stats.ratings.hard,'hard'],['Bom',stats.ratings.good,'good'],['Fácil',stats.ratings.easy,'easy']].map(item =>
+    '<div class="rating-distribution-row"><div><span>' + item[0] + '</span><strong>' + item[1] + ' · ' + percent(item[1]) + '%</strong></div><div class="rating-distribution-track"><span class="rating-segment-' + item[2] + '" style="width:' + percent(item[1]) + '%"></span></div></div>'
+  ).join('');
+  const html = [
+    '<div class="performance-intro"><div><div class="eyebrow">VISÃO GERAL DO REPERTÓRIO</div><p>Seu progresso é calculado a partir das revisões registradas, sem alterar os agendamentos FSRS.</p></div><div class="performance-period" role="group" aria-label="Período do gráfico">' + periodButtons + '</div></div>',
+    '<div class="stat-grid performance-kpis">',
+    '<div class="stat-card"><span>POSIÇÕES CADASTRADAS</span><strong>' + stats.totalPositions + '</strong><small>' + stats.newPositions + ' novas · ' + stats.reviewedPositions + ' já revisadas</small></div>',
+    '<div class="stat-card"><span>REVISÕES REGISTRADAS</span><strong>' + stats.totalReviews + '</strong><small>Histórico deste repertório</small></div>',
+    '<div class="stat-card"><span>RECUPERAÇÃO BEM-SUCEDIDA</span><strong>' + recall + '</strong><small>' + stats.successfulReviews + ' de ' + ratingTotal + ' avaliações sem “De novo”</small></div>',
+    '<div class="stat-card"><span>LAPSOS REGISTRADOS</span><strong>' + positions.reduce((sum, item) => sum + (Number(item.lapses) || 0), 0) + '</strong><small>Respostas avaliadas como “De novo”</small></div></div>',
+    '<div class="performance-section card"><div class="performance-section-heading"><div><div class="eyebrow">RITMO DE ESTUDO</div><h2>Revisões por dia</h2></div><span class="muted">' + period + ' dias</span></div><div class="performance-chart" role="img" aria-label="Quantidade de revisões por dia nos últimos ' + period + ' dias">' + chart + '</div><p class="hint">Cada barra representa a quantidade de avaliações salvas naquele dia. Dias sem barra tiveram zero revisões.</p></div>',
+    '<div class="performance-two-columns"><section class="card performance-section"><div class="eyebrow">COMO VOCÊ RECUPERA</div><h2>Distribuição das avaliações</h2><div class="rating-distribution">' + ratingRows + '</div><p class="hint">Difícil, Bom e Fácil contam como recuperação bem-sucedida; De novo conta como lapso. Isso descreve suas avaliações, não uma medição independente da memória.</p></section>',
+    '<section class="card performance-section"><div class="eyebrow">CALENDÁRIO FSRS</div><h2>Próximas revisões</h2><div class="performance-list">' + upcomingRows + '</div><p class="hint">O calendário mostra os vencimentos atuais dos cartões, sem recalcular nem modificar os intervalos.</p></section></div>',
+    '<div class="performance-two-columns"><section class="card performance-section"><div class="eyebrow">PONTOS DE ATENÇÃO</div><h2>Posições com mais lapsos</h2><div class="performance-list">' + hardestRows + '</div></section>',
+    '<section class="card performance-section"><div class="eyebrow">VISÃO POR ABERTURA</div><h2>Onde estão os lapsos</h2><div class="performance-list">' + openingRows + '</div></section></div>',
+    '<div class="card performance-section performance-privacy"><div class="eyebrow">DADOS E PRIVACIDADE</div><p class="hint">O histórico fica no IndexedDB deste navegador. O painel apenas lê os dados existentes; exporte um backup para proteger ou transferir seu repertório.</p><div class="performance-actions"><button class="button" id="export-backup">Exportar backup JSON</button><button class="button button-quiet" id="import-backup">Restaurar backup</button><input type="file" id="backup-file" accept=".json,application/json" hidden></div></div>'
+  ].join('');
+  $('#view-root').innerHTML = html;
+  $('#view-root').querySelectorAll('[data-stats-period]').forEach(button => button.addEventListener('click', () => {
+    state.statsPeriod = Number(button.dataset.statsPeriod);
+    renderStats();
+  }));
+  $('#export-backup').addEventListener('click', async()=>{const data=await exportData();downloadBlob(JSON.stringify(data,null,2),'repertorio-backup.json','application/json');});
+  $('#import-backup').addEventListener('click',()=>$('#backup-file').click());
+  $('#backup-file').addEventListener('change',async e=>{try{if(e.target.files[0]){await importData(JSON.parse(await e.target.files[0].text()));await loadPositions();renderStats();toast('Backup restaurado.');}}catch(err){toast(err.message);}finally{e.target.value='';}});
+}
+function downloadBlob(text, name, type) { const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();URL.revokeObjectURL(url); }
+function renderWorkspaceRails() {
+  const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
+  const list = $('#repertoire-list');
+  if (list) {
+    list.innerHTML = state.repertoires.filter(item => !item.archived).map(item => {
+      const count = (state.allPositions ?? state.positions).filter(position => (position.repertoireId ?? LEGACY_REPERTOIRE_ID) === item.id).length;
+      return '<button type="button" class="repertoire-rail-item ' + (item.id === state.activeRepertoireId ? 'selected' : '') + '" data-repertoire-id="' + escapeHtml(item.id) + '"><span class="repertoire-rail-name">' + escapeHtml(item.name) + '</span><span class="repertoire-rail-meta">' + count + ' posições · ' + (item.color === 'w' ? 'Brancas' : item.color === 'b' ? 'Pretas' : 'Ambas') + '</span></button>';
+    }).join('') || '<p class="rail-empty">Importe um PGN para começar.</p>';
+  }
+  const eligible = state.positions.filter(position => active?.color === 'both' || !active?.color || position.color === active.color);
+  const due = eligible.filter(position => isDue(position.schedule)).length;
+  const reviewed = eligible.filter(position => (position.reps ?? 0) > 0).length;
+  const rail = $('#workspace-rail');
+  if (!rail) return;
+  const heading = '<div class="workspace-rail-heading"><span class="eyebrow">PAINEL DE CONTEXTO</span><strong>' + escapeHtml(active?.name ?? 'Seu repertório') + '</strong><span class="workspace-rail-subtitle">' + (active?.color === 'w' ? 'Repertório de brancas' : active?.color === 'b' ? 'Repertório de pretas' : 'Repertório para ambos os lados') + '</span></div>';
+  const summary = '<section class="rail-card"><span class="eyebrow">PARA REVISAR</span><strong class="rail-number">' + due + '</strong><span class="rail-caption">posições disponíveis agora</span></section><section class="rail-card"><span class="eyebrow">JÁ ESTUDADAS</span><strong class="rail-number">' + reviewed + '<small> / ' + eligible.length + '</small></strong><div class="rail-progress"><span style="width:' + (eligible.length ? Math.min(100, reviewed / eligible.length * 100) : 0) + '%"></span></div></section>';
+  if (state.view === 'study' && state.current) {
+    const card = state.current;
+    const annotations = annotationLabels(card);
+    rail.innerHTML = heading +
+      '<section class="rail-card contextual-card"><span class="eyebrow">POSIÇÃO EM ESTUDO</span><strong class="context-title">Lance ' + formatCardMoveNumbers(card) + '</strong><span class="rail-caption">' + escapeHtml(card.opening ?? active?.name ?? '') + '</span>' +
+      (annotations.length ? '<div class="context-tags">' + annotations.map(item => '<span title="' + escapeHtml(item.label) + '">' + escapeHtml(item.symbol) + ' ' + escapeHtml(item.label) + '</span>').join('') + '</div>' : '') +
+      (card.comments?.length ? '<div class="context-comments">' + card.comments.map(escapeHtml).join('<br>') + '</div>' : '<p class="rail-caption">Sem comentários nesta posição.</p>') +
+      '<div class="context-divider"></div><label class="context-input-label" for="move-answer">SEU LANCE</label><div class="move-entry context-move-entry"><input id="move-answer" placeholder="Ex.: Nf3" autocomplete="off" ' + (state.revealed ? 'disabled' : '') + '/><button class="button" id="check-move">' + (state.revealed ? 'Lance registrado' : 'Conferir') + '</button></div><p class="hint context-feedback" id="feedback">' + (state.revealed ? 'Lance registrado! Avalie sua recuperação para salvar no FSRS.' : 'Mova uma peça no tabuleiro ou digite o lance em SAN.') + '</p>' +
+      (state.revealed ? '<div class="rating-row context-rating-row" role="group" aria-label="Avalie sua recuperação"><button class="button rating-again" data-rating="1"><kbd>1</kbd> De novo</button><button class="button button-quiet" data-rating="2"><kbd>2</kbd> Difícil</button><button class="button button-quiet" data-rating="3"><kbd>3</kbd> Bom</button><button class="button rating-easy" data-rating="4"><kbd>4</kbd> Fácil</button></div>' : '<div class="context-divider"></div><span class="eyebrow">ATALHOS DEPOIS DO LANCE</span><div class="shortcut-row"><kbd>1</kbd> De novo</div><div class="shortcut-row"><kbd>2</kbd> Difícil</div><div class="shortcut-row"><kbd>3</kbd> Bom</div><div class="shortcut-row"><kbd>4</kbd> Fácil</div>') + '</section>' +
+      (state.lastRatedReview ? '<button type="button" class="button button-quiet undo-review-button" id="undo-last-review">↶ Desfazer última avaliação</button>' : '') + summary + '<section class="rail-card"><span class="eyebrow">PRÓXIMA REVISÃO</span><p class="rail-next-review">' + escapeHtml(nextReviewLabel()) + '</p><span class="rail-caption">Calculada pelo FSRS</span></section>';
+    $('#undo-last-review')?.addEventListener('click', undoLastReview);
+    $('#check-move')?.addEventListener('click', checkMove);
+    $('#move-answer')?.addEventListener('keydown', event => { if (event.key === 'Enter') checkMove(); });
+    rail.querySelectorAll('[data-rating]').forEach(button => button.addEventListener('click', () => rateCard(Number(button.dataset.rating))));
+  } else if (state.view === 'explorer' && state.positions.length) {
+    const graph = buildExplorerGraph(state.positions);
+    const node = graph.nodes.find(item => item.key === state.explorerSelectedKey);
+    const moves = node?.edges ?? [];
+    const transpositions = graph.nodes.reduce((count, item) => count + item.edges.filter(edge => edge.transposition).length, 0);
+    rail.innerHTML = heading + '<section class="rail-card"><span class="eyebrow">POSIÇÃO ATUAL</span><strong class="context-title">' + (state.explorerOffBook ? 'Fora do repertório' : node ? 'Na árvore de variantes' : 'Exploração livre') + '</strong><span class="rail-caption">' + moves.length + ' continuações cadastradas</span></section><section class="rail-card"><span class="eyebrow">ESTRUTURA DO REPERTÓRIO</span><strong class="rail-number">' + countUniqueExplorerPositions(graph) + '</strong><span class="rail-caption">posições cadastradas · ' + transpositions + ' transposições</span><div class="context-divider"></div><span class="eyebrow">PRÓXIMOS LANCES</span>' + (moves.length ? moves.slice(0,8).map(edge => '<div class="shortcut-row"><strong>' + escapeHtml(edge.san) + '</strong><span>' + (edge.transposition ? '↗ transposição' : 'continuação') + '</span></div>').join('') : '<p class="rail-caption">Faça um lance no tabuleiro para encontrar continuações.</p>') + '</section>' + summary;
+  } else if (state.view === 'stats') {
+    rail.innerHTML = heading + '<section class="rail-card"><span class="eyebrow">REPERTÓRIO ATIVO</span><strong class="rail-number">' + eligible.length + '</strong><span class="rail-caption">posições disponíveis para análise</span></section>' + summary + '<section class="rail-tip"><span class="eyebrow">COMO LER OS DADOS</span><p>Observe os lapsos e a frequência de revisões. O FSRS ajusta os intervalos conforme suas avaliações.</p></section>';
+  } else {
+    rail.innerHTML = heading + summary + '<section class="rail-card"><span class="eyebrow">PRÓXIMA REVISÃO</span><p class="rail-next-review">' + escapeHtml(nextReviewLabel()) + '</p><span class="rail-caption">Calculada pelo FSRS</span></section><section class="rail-tip"><span class="eyebrow">DICA DE ESTUDO</span><p>Use o Explorador para percorrer variantes e identificar transposições. No treino, avalie sua lembrança com honestidade.</p></section>';
+  }
+}
+function render() {
+  document.querySelectorAll('.nav-item').forEach(btn=>btn.classList.toggle('active',btn.dataset.view===state.view));
+  const config={study:['TREINO DIÁRIO','Hora de jogar.','Recupere as posições do seu repertório.',renderStudy],repertoire:['SEU BANCO DE POSIÇÕES','Seu repertório.','As posições importadas e suas respostas esperadas.',renderRepertoire],explorer:['EXPLORADOR DE REPERTÓRIO','Explore suas variantes.','Navegue pelos lances, comentários e posições transpostas.',renderExplorer],stats:['ACOMPANHAMENTO','Consistência vence.','Acompanhe suas revisões e cuide dos seus dados.',renderStats]}[state.view];
+  $('#section-kicker').textContent=config[0];$('#page-title').textContent=config[1];$('#page-subtitle').textContent=config[2];config[3]();
+  renderWorkspaceRails();
+}
+async function loadPositions(){
+  const previousActiveRepertoireId = state.activeRepertoireId;
+  state.repertoires=await getAllRepertoires();
+  if(!state.repertoires.length){const legacy={id:LEGACY_REPERTOIRE_ID,name:'Meu repertório anterior',opening:'Importações anteriores',color:'both',archived:false,legacy:true,createdAt:new Date().toISOString()};await putRepertoire(legacy);state.repertoires=[legacy];}
+  const saved=await getSetting('activeRepertoireId');
+  if(saved && state.repertoires.some(item=>item.id===saved && !item.archived)) state.activeRepertoireId=saved;
+  if(!state.repertoires.some(item=>item.id===state.activeRepertoireId && !item.archived)) state.activeRepertoireId=state.repertoires.find(item=>!item.archived)?.id ?? LEGACY_REPERTOIRE_ID;
+  if (previousActiveRepertoireId !== state.activeRepertoireId) { state.blindSpotReport = null; state.blindSpotStatus = ''; }
+  state.allPositions = await getAllPositions();
+  state.positions=state.allPositions.filter(p=>(p.repertoireId??LEGACY_REPERTOIRE_ID)===state.activeRepertoireId).map(p=>({...p,schedule:hydrateSchedule(p.schedule)}));
+  const activePositionIds = new Set(state.positions.map(position => String(position.id)));
+  const repertoireReviews = (await getAllReviews()).filter(review => activePositionIds.has(String(review.positionId))).sort((a, b) => (Date.parse(a.reviewedAt) || 0) - (Date.parse(b.reviewedAt) || 0));
+  const latestReview = repertoireReviews.at(-1);
+  state.lastRatedReview = latestReview && Object.hasOwn(latestReview, 'previousSchedule') && latestReview.afterSchedule
+    ? { id: latestReview.id, positionId: latestReview.positionId, previousSchedule: latestReview.previousSchedule, previousReps: latestReview.previousReps, previousLapses: latestReview.previousLapses, afterSchedule: latestReview.afterSchedule }
+    : null;
+  state.explorerFen = null; state.explorerSelectedKey = null; state.explorerLastMove = []; state.explorerExpanded = new Set(); state.explorerInitialized = false; state.explorerHistory = []; state.explorerHistoryIndex = 0;
+  if(state.current && !state.positions.some(p=>p.id===state.current.id)) state.current=null;
+  refreshCounts();
+}
+document.querySelectorAll('.nav-item').forEach(btn=>btn.addEventListener('click',()=>{state.view=btn.dataset.view;render();}));
+$('#import-trigger').addEventListener('click',()=>$('#pgn-file').click());
+$('#rail-import')?.addEventListener('click',()=>$('#pgn-file').click());
+$('#repertoire-list')?.addEventListener('click', async event => {
+  const button = event.target.closest('[data-repertoire-id]');
+  if (!button || button.dataset.repertoireId === state.activeRepertoireId) return;
+  state.activeRepertoireId = button.dataset.repertoireId;
+  await setSetting('activeRepertoireId', state.activeRepertoireId);
+  await loadPositions();
+  render();
+});
+$('#pgn-file').addEventListener('change',async e=>{try{if(e.target.files[0])await importPgnFile(e.target.files[0]);}catch(err){toast(`Erro no PGN: ${err.message}`);}finally{e.target.value='';}});
+document.addEventListener('keydown', e => {
+  const ratingKey = ({ Digit1: '1', Digit2: '2', Digit3: '3', Digit4: '4', Numpad1: '1', Numpad2: '2', Numpad3: '3', Numpad4: '4' })[e.code] ?? e.key;
+  if (e.altKey || e.ctrlKey || e.metaKey) return;
+  // Depois de conferir o lance, o foco pode continuar no campo de SAN (agora desabilitado).
+  // Nesse estado, os atalhos de avaliação precisam funcionar mesmo com esse campo focado.
+  if (state.view === 'study' && state.revealed && ['1','2','3','4'].includes(ratingKey)) {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    rateCard(Number(ratingKey));
+    return;
+  }
+  const target = e.target;
+  if (target instanceof Element && target.closest('input,textarea,select,[contenteditable="true"]')) return;
+  const view = { '1': 'study', '2': 'repertoire', '3': 'stats' }[ratingKey];
+  if (view && !state.revealed) { state.view = view; render(); }
+}, true);
+async function initialize() { await loadPositions(); render(); }
+setInterval(() => {
+  const countdown = $('#next-review-countdown');
+  if (countdown && state.view === 'study') countdown.textContent = nextReviewLabel();
+}, 60000);
+initialize().catch(error => toast(`Falha ao iniciar o banco local: ${error.message}`));
+
+
+const lichessStatus = $('#lichess-status');
+const lichessLogin = $('#lichess-login');
+const lichessLogout = $('#lichess-logout');
+function showLichessSession(connected, message = '') {
+  if (!lichessStatus) return;
+  lichessStatus.textContent = message || (connected ? 'Lichess conectada · somente leitura' : 'Banco de partidas Lichess');
+  lichessLogin.hidden = connected;
+  lichessLogout.hidden = !connected;
+}
+lichessLogin?.addEventListener('click', async () => {
+  try {
+    lichessLogin.disabled = true;
+    lichessStatus.textContent = 'Abrindo autorização segura…';
+    await beginLichessLogin();
+  } catch (error) {
+    showLichessSession(isLichessConnected(), error.message);
+    lichessLogin.disabled = false;
+  }
+});
+lichessLogout?.addEventListener('click', async () => {
+  lichessLogout.disabled = true;
+  try {
+    await signOutLichess();
+    showLichessSession(false, 'Conta Lichess desconectada');
+  } catch (error) {
+    showLichessSession(false, 'Não foi possível revogar a autorização: ' + error.message);
+  } finally {
+    lichessLogout.disabled = false;
+  }
+});
+(async () => {
+  try {
+    const completed = await completeLichessLogin();
+    showLichessSession(isLichessConnected(), completed ? 'Lichess conectada · autorização concluída' : '');
+  } catch (error) {
+    showLichessSession(isLichessConnected(), error.message);
+  }
+})();
+
+const cloudStatus = $('#cloud-status');
+const cloudLogin = $('#cloud-login');
+const cloudSync = $('#cloud-sync');
+const cloudLogout = $('#cloud-logout');
+const cloudEmail = $('#cloud-email');
+let cloudBusy = false;
+function showCloudSession(session) {
+  if (!cloudStatus) return;
+  if (!cloudConfigured) {
+    cloudStatus.textContent = 'Sincronização aguardando configuração';
+    cloudLogin.disabled = true;
+    cloudEmail.disabled = true;
+    return;
+  }
+  const signedIn = Boolean(session);
+  cloudStatus.textContent = signedIn ? 'Conta conectada: ' + (session.user.email ?? 'ativa') : 'Entre para sincronizar seus aparelhos';
+  cloudLogin.hidden = signedIn;
+  cloudSync.hidden = !signedIn;
+  cloudLogout.hidden = !signedIn;
+  cloudEmail.hidden = signedIn;
+}
+async function runCloudSync() {
+  if (cloudBusy || !supabase) return;
+  cloudBusy = true;
+  cloudSync.disabled = true;
+  cloudStatus.textContent = 'Sincronizando…';
+  try {
+    const result = await syncAll();
+    cloudStatus.textContent = 'Sincronizado · ' + result.uploaded + ' enviados, ' + result.downloaded + ' recebidos';
+    await loadPositions();
+    render();
+  } catch (error) {
+    cloudStatus.textContent = 'Falha na sincronização: ' + error.message;
+  } finally {
+    cloudBusy = false;
+    cloudSync.disabled = false;
+  }
+}
+cloudLogin?.addEventListener('click', async () => {
+  try {
+    const email = cloudEmail.value.trim();
+    if (!email) { toast('Informe seu e-mail.'); return; }
+    await sendMagicLink(email);
+    cloudStatus.textContent = 'Confira seu e-mail para entrar pelo link enviado.';
+  } catch (error) { cloudStatus.textContent = error.message; }
+});
+cloudSync?.addEventListener('click', runCloudSync);
+cloudLogout?.addEventListener('click', async () => {
+  try { await signOutCloud(); showCloudSession(null); }
+  catch (error) { cloudStatus.textContent = error.message; }
+});
+if (supabase) {
+  supabase.auth.getSession().then(({ data }) => {
+    showCloudSession(data.session);
+    if (data.session) runCloudSync();
+  });
+  supabase.auth.onAuthStateChange((_event, session) => {
+    showCloudSession(session);
+    if (session) setTimeout(runCloudSync, 0);
+  });
+  window.addEventListener('online', runCloudSync);
+  window.addEventListener('focus', runCloudSync);
+  setInterval(runCloudSync, 60000);
+} else {
+  showCloudSession(null);
+}

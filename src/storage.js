@@ -1,0 +1,267 @@
+const DB_NAME = 'repertorio-xadrez-v3';
+const DB_VERSION = 5;
+export const LEGACY_REPERTOIRE_ID = 'legacy-default';
+
+let dbPromise;
+
+export function openDatabase() {
+  if (!('indexedDB' in globalThis)) return Promise.reject(new Error('Este navegador não oferece IndexedDB.'));
+  if (!dbPromise) dbPromise = new Promise((resolve, reject) => {
+    const request = indexedDB.open(DB_NAME, DB_VERSION);
+    request.onupgradeneeded = event => {
+      const db = request.result;
+      const tx = request.transaction;
+      let positions;
+      if (!db.objectStoreNames.contains('positions')) {
+        positions = db.createObjectStore('positions', { keyPath: 'id' });
+        positions.createIndex('due', 'due', { unique: false });
+        positions.createIndex('opening', 'opening', { unique: false });
+      } else {
+        positions = tx.objectStore('positions');
+        if (!positions.indexNames.contains('due')) positions.createIndex('due', 'due', { unique: false });
+        if (!positions.indexNames.contains('opening')) positions.createIndex('opening', 'opening', { unique: false });
+      }
+      if (!db.objectStoreNames.contains('reviews')) {
+        db.createObjectStore('reviews', { keyPath: 'id' });
+      } else if (event.oldVersion < 3) {
+        const oldReviews = tx.objectStore('reviews').getAll();
+        oldReviews.onsuccess = () => {
+          const records = oldReviews.result;
+          db.deleteObjectStore('reviews');
+          const migrated = db.createObjectStore('reviews', { keyPath: 'id' });
+          for (const record of records) {
+            migrated.put({ ...record, id: globalThis.crypto.randomUUID() });
+          }
+        };
+      }
+      if (!db.objectStoreNames.contains('lichessCache')) {
+        const cache = db.createObjectStore('lichessCache', { keyPath: 'key' });
+        cache.createIndex('expiresAt', 'expiresAt', { unique: false });
+      }
+      if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings', { keyPath: 'key' });
+      if (!db.objectStoreNames.contains('syncTombstones')) db.createObjectStore('syncTombstones', { keyPath: 'id' });
+      const repertoires = db.objectStoreNames.contains('repertoires')
+        ? tx.objectStore('repertoires')
+        : db.createObjectStore('repertoires', { keyPath: 'id' });
+      repertoires.put({
+        id: LEGACY_REPERTOIRE_ID,
+        name: 'Meu repertório anterior',
+        opening: 'Importações anteriores',
+        color: 'both',
+        archived: false,
+        legacy: true,
+        createdAt: new Date().toISOString()
+      });
+      // Preserve every existing card and its FSRS schedule while assigning it to
+      // the compatibility repertoire. No positions or review logs are deleted.
+      const cursorRequest = positions.openCursor();
+      cursorRequest.onsuccess = () => {
+        const cursor = cursorRequest.result;
+        if (!cursor) return;
+        if (!cursor.value.repertoireId) {
+          cursor.update({ ...cursor.value, repertoireId: LEGACY_REPERTOIRE_ID });
+        }
+        cursor.continue();
+      };
+    };
+    request.onsuccess = () => {
+      request.result.onversionchange = () => { request.result.close(); dbPromise = null; };
+      resolve(request.result);
+    };
+    request.onerror = () => reject(request.error);
+    request.onblocked = () => reject(new Error('Feche outras abas do Repertório para atualizar o banco local.'));
+  });
+  return dbPromise;
+}
+
+export async function transaction(storeName, mode, operation) {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, mode);
+    const store = tx.objectStore(storeName);
+    let result;
+    try { result = operation(store); } catch (error) { reject(error); return; }
+    tx.oncomplete = () => resolve(result?.result ?? result);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error('Transação cancelada.'));
+  });
+}
+
+export async function putPosition(position) {
+  return transaction('positions', 'readwrite', store => store.put({ ...position, updatedAt: position.updatedAt ?? new Date().toISOString() }));
+}
+export async function getAllPositions() { return transaction('positions', 'readonly', store => store.getAll()); }
+export async function deletePosition(id) {
+  const timestamp = new Date().toISOString();
+  const reviews = (await getAllReviews()).filter(item => String(item.positionId) === String(id));
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['positions', 'reviews', 'syncTombstones'], 'readwrite');
+    tx.objectStore('positions').delete(id);
+    for (const review of reviews) {
+      tx.objectStore('reviews').delete(review.id);
+      tx.objectStore('syncTombstones').put({ id: 'sync_reviews:' + review.id, table: 'sync_reviews', recordId: String(review.id), deletedAt: timestamp });
+    }
+    tx.objectStore('syncTombstones').put({ id: 'sync_positions:' + id, table: 'sync_positions', recordId: String(id), deletedAt: timestamp });
+    tx.oncomplete = () => resolve({ position: 1, reviews: reviews.length });
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error('Exclusão cancelada.'));
+  });
+}
+export async function addReview(review) {
+  const record = { ...review, id: review.id ?? globalThis.crypto.randomUUID(), updatedAt: new Date().toISOString() };
+  return transaction('reviews', 'readwrite', store => store.add(record));
+}
+export async function getAllReviews() { return transaction('reviews', 'readonly', store => store.getAll()); }
+export async function undoReview(reviewId, restoredPosition) {
+  const deletedAt = new Date().toISOString();
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['positions', 'reviews', 'syncTombstones'], 'readwrite');
+    tx.objectStore('positions').put({ ...restoredPosition, updatedAt: deletedAt });
+    tx.objectStore('reviews').delete(reviewId);
+    tx.objectStore('syncTombstones').put({
+      id: 'sync_reviews:' + reviewId,
+      table: 'sync_reviews',
+      recordId: String(reviewId),
+      deletedAt
+    });
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error('Não foi possível desfazer a avaliação.'));
+  });
+}
+export async function putReview(review) {
+  const record = { ...review, id: String(review.id), updatedAt: review.updatedAt ?? new Date().toISOString() };
+  return transaction('reviews', 'readwrite', store => store.put(record));
+}
+export async function putRepertoire(repertoire) {
+  return transaction('repertoires', 'readwrite', store => store.put({ ...repertoire, updatedAt: repertoire.updatedAt ?? new Date().toISOString() }));
+}
+export async function getAllRepertoires() { return transaction('repertoires', 'readonly', store => store.getAll()); }
+export async function getAllSyncTombstones() { return transaction('syncTombstones', 'readonly', store => store.getAll()); }
+export async function putSyncTombstone(table, recordId, deletedAt = new Date().toISOString()) {
+  const record = { id: table + ':' + recordId, table, recordId: String(recordId), deletedAt };
+  return transaction('syncTombstones', 'readwrite', store => store.put(record));
+}
+export async function clearSyncTombstone(table, recordId) {
+  return transaction('syncTombstones', 'readwrite', store => store.delete(table + ':' + recordId));
+}
+export async function deleteSyncedRecord(table, recordId) {
+  const stores = { sync_repertoires: 'repertoires', sync_positions: 'positions', sync_reviews: 'reviews' };
+  const storeName = stores[table];
+  if (!storeName) throw new Error('Tipo de registro sincronizado inválido.');
+  return transaction(storeName, 'readwrite', store => store.delete(recordId));
+}
+export async function setSetting(key, value) { return transaction('settings', 'readwrite', store => store.put({ key, value })); }
+export async function getSetting(key) {
+  const record = await transaction('settings', 'readonly', store => store.get(key));
+  return record?.value;
+}
+export async function exportData() {
+  const [positions, reviews, repertoires] = await Promise.all([getAllPositions(), getAllReviews(), getAllRepertoires()]);
+  return { schema: 2, app: 'repertorio-xadrez', exportedAt: new Date().toISOString(), repertoires, positions, reviews };
+}
+export async function importData(data) {
+  if (data?.app !== 'repertorio-xadrez' || !Array.isArray(data.positions) || !Array.isArray(data.reviews) ||
+      (data.schema !== 1 && data.schema !== 2) || (data.schema === 2 && !Array.isArray(data.repertoires))) {
+    throw new Error('Backup inválido ou incompatível.');
+  }
+  const db = await openDatabase();
+  await new Promise((resolve, reject) => {
+    const tx = db.transaction(['positions', 'reviews', 'repertoires', 'syncTombstones'], 'readwrite');
+    const positions = tx.objectStore('positions');
+    const reviews = tx.objectStore('reviews');
+    const repertoires = tx.objectStore('repertoires');
+    tx.objectStore('syncTombstones').clear();
+    positions.clear(); reviews.clear(); repertoires.clear();
+    const legacy = {
+      id: LEGACY_REPERTOIRE_ID, name: 'Meu repertório anterior',
+      opening: 'Importações anteriores', color: 'both', archived: false,
+      legacy: true, createdAt: new Date().toISOString()
+    };
+    const repertoireList = data.schema === 2 ? data.repertoires : [legacy];
+    repertoireList.forEach(item => repertoires.put(item));
+    if (!repertoireList.some(item => item.id === LEGACY_REPERTOIRE_ID)) repertoires.put(legacy);
+    data.positions.forEach(item => positions.put({
+      ...item,
+      repertoireId: item.repertoireId ?? LEGACY_REPERTOIRE_ID
+    }));
+    data.reviews.forEach(item => reviews.put({ ...item, id: String(item.id ?? globalThis.crypto.randomUUID()) }));
+    tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
+  });
+}
+
+/** Delete one repertoire and only its own cards/review history in one transaction. */
+export async function deleteRepertoireData(repertoireId) {
+  if (!repertoireId) throw new Error('Repertório inválido.');
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['positions', 'reviews', 'repertoires', 'syncTombstones'], 'readwrite');
+    const positions = tx.objectStore('positions');
+    const reviews = tx.objectStore('reviews');
+    const repertoires = tx.objectStore('repertoires');
+    const tombstones = tx.objectStore('syncTombstones');
+    const positionsRequest = positions.getAll();
+    const reviewsRequest = reviews.getAll();
+    let removedPositions = 0;
+    let removedReviews = 0;
+    let ready = 0;
+    const clean = () => {
+      ready += 1;
+      if (ready !== 2) return;
+      const ids = new Set(positionsRequest.result
+        .filter(item => (item.repertoireId ?? LEGACY_REPERTOIRE_ID) === repertoireId)
+        .map(item => item.id));
+      const deletedAt = new Date().toISOString();
+      removedPositions = ids.size;
+      for (const id of ids) {
+        positions.delete(id);
+        tombstones.put({ id: 'sync_positions:' + id, table: 'sync_positions', recordId: String(id), deletedAt });
+      }
+      for (const review of reviewsRequest.result) {
+        if (ids.has(review.positionId)) {
+          reviews.delete(review.id);
+          tombstones.put({ id: 'sync_reviews:' + review.id, table: 'sync_reviews', recordId: String(review.id), deletedAt });
+          removedReviews += 1;
+        }
+      }
+      repertoires.delete(repertoireId);
+      tombstones.put({ id: 'sync_repertoires:' + repertoireId, table: 'sync_repertoires', recordId: String(repertoireId), deletedAt });
+    };
+    positionsRequest.onsuccess = clean;
+    reviewsRequest.onsuccess = clean;
+    positionsRequest.onerror = () => tx.abort();
+    reviewsRequest.onerror = () => tx.abort();
+    tx.oncomplete = () => resolve({ positions: removedPositions, reviews: removedReviews });
+    tx.onerror = () => reject(tx.error ?? new Error('Falha ao excluir o repertório.'));
+    tx.onabort = () => reject(tx.error ?? new Error('Exclusão cancelada.'));
+  });
+}
+
+/** Opening Explorer cache is isolated from cards, reviews, backups and cloud sync. */
+export async function getLichessCacheEntry(key) {
+  return transaction('lichessCache', 'readonly', store => store.get(key));
+}
+export async function putLichessCacheEntry(entry) {
+  return transaction('lichessCache', 'readwrite', store => store.put(entry));
+}
+export async function deleteExpiredLichessCache(now = Date.now()) {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('lichessCache', 'readwrite');
+    const store = tx.objectStore('lichessCache');
+    const request = store.openCursor();
+    let removed = 0;
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      if (Number(cursor.value.expiresAt) <= now) { cursor.delete(); removed += 1; }
+      cursor.continue();
+    };
+    request.onerror = () => tx.abort();
+    tx.oncomplete = () => resolve(removed);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error('Falha ao limpar cache da Lichess.'));
+  });
+}

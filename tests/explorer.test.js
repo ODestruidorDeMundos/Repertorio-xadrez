@@ -1,0 +1,95 @@
+import { describe, expect, it } from 'vitest';
+import { Chess } from 'chess.js';
+import { parsePgnCollection, normalizeFen } from '../src/pgn.js';
+import { buildExplorerGraph, countUniqueExplorerPositions, findExplorerMoveEdges, formatExplorerMoveLabel } from '../src/explorer.js';
+
+describe('repertoire explorer graph', () => {
+  it('builds legal move edges and reaches the exact resulting FEN', () => {
+    const parsed = parsePgnCollection('[Event "Explorer"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 *');
+    const graph = buildExplorerGraph(parsed.positions);
+    const root = graph.roots[0];
+    const e4 = root.edges.find(edge => edge.san === 'e4');
+
+    expect(e4).toBeTruthy();
+    expect(e4.target.fen).toBe(e4.fen);
+    expect(e4.target.position.expectedSan).toBe('e5');
+    const expected = new Chess();
+    expected.move('e4');
+    expect(normalizeFen(e4.fen)).toBe(normalizeFen(expected.fen()));
+  });
+
+  it('finds the recorded continuations for a move played on the board', () => {
+    const parsed = parsePgnCollection('[Event "Board navigation"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 Nc6 *');
+    const graph = buildExplorerGraph(parsed.positions);
+    const root = graph.roots[0];
+
+    expect(findExplorerMoveEdges(graph, root.fen, 'e2e4', root.key).map(edge => edge.san)).toEqual(['e4']);
+    expect(findExplorerMoveEdges(graph, root.fen, 'd2d4', root.key)).toHaveLength(0);
+  });
+
+  it('can find a continuation by position when free exploration reaches a transposed node', () => {
+    const parsed = parsePgnCollection('[Event "Transposed lookup"]\n[Result "*"]\n\n1. Nf3 Nf6 2. g3 g6 3. Bg2 *');
+    const graph = buildExplorerGraph(parsed.positions);
+    const afterNf3 = graph.roots[0].edges.find(edge => edge.san === 'Nf3').target;
+
+    expect(findExplorerMoveEdges(graph, afterNf3.fen, 'g8f6').map(edge => edge.san)).toContain('Nf6');
+  });
+
+  it('keeps transposed routes separate and links the alternative to the principal line', () => {
+    const pgn = [
+      '[Event "Route A"]\n[Result "*"]\n\n1. Nf3 Nf6 2. g3 g6 3. Bg2 *',
+      '[Event "Route B"]\n[Result "*"]\n\n1. g3 g6 2. Nf3 Nf6 3. d4 *'
+    ].join('\n\n');
+    const parsed = parsePgnCollection(pgn);
+    const graph = buildExplorerGraph(parsed.positions);
+    const transpositionEdges = graph.nodes.flatMap(node => node.edges).filter(edge => edge.transposition);
+
+    expect(transpositionEdges).toHaveLength(1);
+    expect(transpositionEdges[0].target.primary).toBe(true);
+    expect(transpositionEdges[0].target.position.acceptedMoves.map(move => move.san)).toContain('Bg2');
+    expect(transpositionEdges[0].target.edges.map(edge => edge.san)).toContain('Bg2');
+    expect(transpositionEdges[0].target.edges.map(edge => edge.san)).toContain('d4');
+  });
+
+  it('keeps positions with different castling or en-passant rights separate', () => {
+    const one = 'r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1';
+    const two = 'r3k2r/8/8/8/8/8/8/R3K2R w KQ - 0 1';
+    const graph = buildExplorerGraph([
+      { id: 'a', fen: one, positionKey: normalizeFen(one), replayStartFen: one, replayMoves: [], ply: 1, color: 'w', acceptedMoves: [] },
+      { id: 'b', fen: two, positionKey: normalizeFen(two), replayStartFen: two, replayMoves: [], ply: 1, color: 'w', acceptedMoves: [] }
+    ]);
+    expect(graph.roots).toHaveLength(2);
+    expect(graph.roots[0].key).not.toBe(graph.roots[1].key);
+  });
+  it('formats move numbers from the actual FEN, not the shared node card', () => {
+    const chess = new Chess();
+    ['e4', 'e5', 'Nf3', 'Nc6', 'Bc4', 'Nf6'].forEach(san => chess.move(san));
+    expect(formatExplorerMoveLabel(chess.fen(), 'Be2')).toBe('4. Be2');
+
+    chess.move('d3');
+    expect(formatExplorerMoveLabel(chess.fen(), 'Be7')).toBe('4... Be7');
+  });
+
+  it('shows explicitly accepted alternative moves that were not in the imported PGN tree', () => {
+    const parsed = parsePgnCollection('[Event "Expansion"]\n[Result "*"]\n\n1. e4 e6 2. d4 d5 3. e5 *');
+    const position = parsed.positions.find(item => item.expectedSan === 'e5');
+    position.acceptedMoves.push({ san: 'Nd2', uci: 'b1d2', source: 'lichess-expansion' });
+    const graph = buildExplorerGraph(parsed.positions);
+    const node = graph.nodes.find(item => normalizeFen(item.fen) === normalizeFen(position.fen));
+    expect(node.edges.map(edge => edge.san)).toContain('Nd2');
+    expect(findExplorerMoveEdges(graph, position.fen, 'b1d2', node.key)).toHaveLength(1);
+  });
+
+  it('counts each stored position once when multiple tree paths reference its card', () => {
+    const sharedCard = { id: 'card-1', fen: new Chess().fen() };
+    const otherCard = { id: 'card-2', fen: new Chess().fen() };
+    const graph = { nodes: [
+      { position: sharedCard },
+      { position: sharedCard },
+      { position: otherCard },
+      { position: null }
+    ] };
+    expect(countUniqueExplorerPositions(graph)).toBe(2);
+  });
+
+});
