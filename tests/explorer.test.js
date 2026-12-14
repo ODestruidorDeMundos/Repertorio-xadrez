@@ -71,7 +71,7 @@ describe('repertoire explorer graph', () => {
   });
 
   it('shows explicitly accepted alternative moves that were not in the imported PGN tree', () => {
-    const parsed = parsePgnCollection('[Event "Expansion"]\\n[Result "*"]\\n\\n1. e4 e6 2. d4 d5 3. e5 *');
+    const parsed = parsePgnCollection('[Event "Expansion"]\n[Result "*"]\n\n1. e4 e6 2. d4 d5 3. e5 *');
     const position = parsed.positions.find(item => item.expectedSan === 'e5');
     position.acceptedMoves.push({ san: 'Nd2', uci: 'b1d2', source: 'lichess-expansion' });
     const graph = buildExplorerGraph(parsed.positions);
