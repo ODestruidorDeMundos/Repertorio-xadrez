@@ -13,6 +13,7 @@ import { scanBlindSpots, formatProbability } from './blind-spots.js';
 import { calculateRepertoireCoverage, findLargestCoverageDrops } from './repertoire-coverage.js';
 import { scopeExplorerGraph } from './analysis-scope.js';
 import { findSharedTranspositions, mergeSharedMove, classifySharedBlindSpots } from './shared-transpositions.js';
+import { findExpansionSuggestions, mergeExpansionSuggestion } from './expansion-suggestions.js';
 
 const $ = selector => document.querySelector(selector);
 const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', lastRatedReview: null };
@@ -459,10 +460,12 @@ async function runBlindSpotAnalysis(graph, moveSequence = '') {
       12: calculateRepertoireCoverage(analysisGraph, statsByFen, { repertoireColor, maxPlies: 24 })
     };
     const classification = classifySharedBlindSpots(report.blindSpots, analyzedRepertoireId, state.allPositions, state.repertoires);
-    state.blindSpotReport = { ...report, ...classification, coverage, queried: queriedCount, cached: cachedCount, positionsChecked: positions.length };
+    const expansionSuggestions = findExpansionSuggestions(analysisGraph, statsByFen, { repertoireColor });
+    state.blindSpotReport = { ...report, ...classification, expansionSuggestions, coverage, queried: queriedCount, cached: cachedCount, positionsChecked: positions.length };
     state.blindSpotStatus = classification.blindSpots.length
-      ? classification.blindSpots.length + ' ponto(s) cego(s) restante(s) em ' + scoped.label + '. ' + classification.sharedKnowledge.length + ' resposta(s) já existem em outros repertórios.'
-      : 'Nenhum ponto cego sem cobertura encontrado em ' + scoped.label + '. ' + classification.sharedKnowledge.length + ' resposta(s) disponíveis em outros repertórios.';
+      ? classification.blindSpots.length + ' ponto(s) cego(s) restante(s) em ' + scoped.label + '. '
+      : 'Análise concluída em ' + scoped.label + '. ';
+    state.blindSpotStatus += classification.sharedKnowledge.length + ' resposta(s) já existem em outros repertórios e ' + expansionSuggestions.length + ' sugestão(ões) de expansão foram encontradas.';
   } catch (error) {
     state.blindSpotStatus = 'Não foi possível concluir a análise: ' + error.message;
     state.blindSpotReport = null;
@@ -482,13 +485,21 @@ function blindSpotPanelMarkup() {
         return '<button type="button" class="blind-spot-row" data-blind-spot-index="' + index + '" title="Ver esta posição no tabuleiro"><div><strong>' + (index + 1) + '. ' + escapeHtml(item.san) + '</strong><small>' + escapeHtml(item.path.join(' · ')) + '</small><small>' + item.games.toLocaleString('pt-BR') + ' partidas · Frequência ' + formatProbability(item.frequency) + '</small><small>' + outcomes + '</small></div><span class="blind-spot-probability">' + formatProbability(item.occurrenceProbability) + '<small>chance acumulada</small></span></button>';
       }).join('') + '</div>'
     : report ? '<p class="blind-spot-empty">Nenhum lance popular sem cobertura foi identificado com os filtros atuais.</p>' : '';
+  const suggestions = report?.expansionSuggestions ?? [];
+  const suggestionsMarkup = suggestions.length
+    ? '<section class="expansion-suggestions"><div class="expansion-suggestions-heading"><strong>Sugestões de expansão</strong><p>Lances populares para o seu lado que ainda não estão cadastrados. Cada sugestão pode ser adicionada individualmente.</p></div>' +
+      suggestions.map((item, index) => {
+        const path = item.path.length ? item.path.join(' · ') + ' · ' : '';
+        return '<div class="expansion-suggestion-row"><button type="button" class="expansion-suggestion-main" data-expansion-view="' + index + '" title="Ver a posição no tabuleiro"><strong>' + escapeHtml(item.label) + '</strong><small>' + escapeHtml(path || 'Posição inicial') + '</small><small>' + item.games.toLocaleString('pt-BR') + ' partidas · ' + formatProbability(item.frequency) + ' nesta posição</small></button><button type="button" class="button button-quiet expansion-suggestion-add" data-expansion-add="' + index + '">＋ Adicionar</button></div>';
+      }).join('') + '</section>'
+    : report ? '<section class="expansion-suggestions"><strong>Sugestões de expansão</strong><p class="blind-spot-empty">Nenhuma alternativa popular nova encontrada com os filtros atuais.</p></section>' : '';
   const sharedRows = report?.sharedKnowledge ?? [];
   const sharedMarkup = sharedRows.length
     ? '<section class="shared-blind-spot-results"><strong>Conhecimento encontrado em outros repertórios</strong><p>Estes lances não são pontos cegos: já estão cadastrados em outra abertura.</p>' +
       sharedRows.map((item, index) => '<button type="button" class="shared-blind-spot-row" data-shared-knowledge-index="' + index + '"><span><strong>' + escapeHtml(item.san) + '</strong><small>' + escapeHtml(item.path.join(' · ')) + '</small><small>Disponível em: ' + escapeHtml(item.sharedSources.map(source => source.repertoireName).join(', ')) + '</small></span><span>' + formatProbability(item.occurrenceProbability) + '<small>chance acumulada</small></span></button>').join('') + '</section>'
     : '';
   const reportMeta = report
-    ? '<p class="blind-spot-meta">' + report.scannedPositions + ' posições com estatísticas · ' + report.missingStatistics + ' sem dados · ' + report.queried + ' consultas novas · ' + report.cached + ' leituras do cache · ' + sharedRows.length + ' respostas compartilhadas</p>'
+    ? '<p class="blind-spot-meta">' + report.scannedPositions + ' posições com estatísticas · ' + report.missingStatistics + ' sem dados · ' + report.queried + ' consultas novas · ' + report.cached + ' leituras do cache · ' + sharedRows.length + ' respostas compartilhadas · ' + suggestions.length + ' sugestões de expansão</p>'
     : '';
   const coverageProgress = report?.coverage?.[12]?.progress ?? [];
   const coverageDrops = findLargestCoverageDrops(coverageProgress, 3);
@@ -513,7 +524,7 @@ function blindSpotPanelMarkup() {
   const coverageMarkup = report?.coverage
     ? '<div class="coverage-metrics"><div class="coverage-metric"><span>COBERTURA ATÉ O LANCE 10</span><strong>' + (report.coverage[10].coverage === null ? '—' : formatProbability(report.coverage[10].coverage)) + '</strong><small>Caminhos avaliáveis: ' + formatProbability(report.coverage[10].dataCompleteness) + '</small></div><div class="coverage-metric"><span>COBERTURA ATÉ O LANCE 12</span><strong>' + (report.coverage[12].coverage === null ? '—' : formatProbability(report.coverage[12].coverage)) + '</strong><small>Caminhos avaliáveis: ' + formatProbability(report.coverage[12].dataCompleteness) + '</small></div></div>' + coverageChart + '<p class="blind-spot-meta">Estimativa ponderada pelas partidas do Lichess. No seu turno, só entram as alternativas salvas; transposições são contadas uma única vez.</p>'
     : '';
-  return '<section class="card blind-spot-panel"><div class="blind-spot-heading"><div><div class="eyebrow">ANÁLISE DE PONTOS CEGOS</div><strong>O que o adversário pode jogar?</strong><p>Banco Lichess: ratings 2000, 2200 e 2500 · rapid e classical. O banco de mestres é usado como alternativa quando não há dados gerais.</p></div><button type="button" class="button" id="blind-spot-scan" ' + (state.blindSpotBusy ? 'disabled' : '') + '>' + (state.blindSpotBusy ? 'Analisando…' : 'Analisar repertório') + '</button></div><label class="blind-spot-scope-label" for="blind-spot-start">Analisar a partir de uma sequência (opcional)</label><input class="blind-spot-scope-input" id="blind-spot-start" type="text" value="' + escapeHtml(state.blindSpotStartMoves) + '" placeholder="Ex.: 1. e4 e5 2. f4" ' + (state.blindSpotBusy ? 'disabled' : '') + ' /><small class="blind-spot-scope-help">Deixe vazio para analisar o repertório inteiro. A sequência precisa existir na sua árvore.</small>' + coverageMarkup + '<p class="blind-spot-status" id="blind-spot-status">' + escapeHtml(state.blindSpotStatus || 'A análise consulta as posições necessárias da árvore e guarda os resultados no cache local.') + '</p>' + reportMeta + resultMarkup + sharedMarkup + '</section>';
+  return '<section class="card blind-spot-panel"><div class="blind-spot-heading"><div><div class="eyebrow">ANÁLISE DE PONTOS CEGOS</div><strong>O que o adversário pode jogar?</strong><p>Banco Lichess: ratings 2000, 2200 e 2500 · rapid e classical. O banco de mestres é usado como alternativa quando não há dados gerais.</p></div><button type="button" class="button" id="blind-spot-scan" ' + (state.blindSpotBusy ? 'disabled' : '') + '>' + (state.blindSpotBusy ? 'Analisando…' : 'Analisar repertório') + '</button></div><label class="blind-spot-scope-label" for="blind-spot-start">Analisar a partir de uma sequência (opcional)</label><input class="blind-spot-scope-input" id="blind-spot-start" type="text" value="' + escapeHtml(state.blindSpotStartMoves) + '" placeholder="Ex.: 1. e4 e5 2. f4" ' + (state.blindSpotBusy ? 'disabled' : '') + ' /><small class="blind-spot-scope-help">Deixe vazio para analisar o repertório inteiro. A sequência precisa existir na sua árvore.</small>' + coverageMarkup + '<p class="blind-spot-status" id="blind-spot-status">' + escapeHtml(state.blindSpotStatus || 'A análise consulta as posições necessárias da árvore e guarda os resultados no cache local.') + '</p>' + reportMeta + resultMarkup + sharedMarkup + suggestionsMarkup + '</section>';
 }
 
 function renderExplorerNode(node, depth, rendered, arrivedBy = '') {
@@ -668,6 +679,50 @@ function renderExplorer() {
       toast('Lance compartilhado adicionado. Histórico FSRS preservado!');
     } catch (error) {
       toast('Não foi possível adicionar o lance: ' + error.message);
+    }
+  }));
+  $('#view-root').querySelectorAll('[data-expansion-view]').forEach(button => button.addEventListener('click', () => {
+    const item = state.blindSpotReport?.expansionSuggestions?.[Number(button.dataset.expansionView)];
+    if (!item?.fen) return;
+    const node = (item.nodeKey && graph.byKey.get(item.nodeKey))
+      || graph.nodes.find(candidate => normalizeFen(candidate.fen) === normalizeFen(item.fen))
+      || graph.roots.find(candidate => normalizeFen(candidate.fen) === normalizeFen(item.fen));
+    const key = node?.key ?? item.nodeKey ?? null;
+    state.explorerFen = item.fen;
+    state.explorerSelectedKey = key;
+    state.explorerBlindSpot = null;
+    state.explorerOffBook = false;
+    state.explorerMatchedEdgeKeys = [];
+    state.explorerSelectedSquare = null;
+    state.explorerLegalTargets = [];
+    state.explorerLastMove = [];
+    state.explorerHistory = state.explorerHistory.slice(0, state.explorerHistoryIndex + 1);
+    state.explorerHistory.push({ fen: item.fen, key, lastMove: [] });
+    state.explorerHistoryIndex = state.explorerHistory.length - 1;
+    if (key) state.explorerExpanded.add(key);
+    renderExplorer();
+    $('#interactive-board')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }));
+  $('#view-root').querySelectorAll('[data-expansion-add]').forEach(button => button.addEventListener('click', async () => {
+    const item = state.blindSpotReport?.expansionSuggestions?.[Number(button.dataset.expansionAdd)];
+    if (!item?.positionId) return;
+    const position = state.allPositions.find(candidate => String(candidate.id) === String(item.positionId));
+    if (!position || (position.repertoireId ?? LEGACY_REPERTOIRE_ID) !== state.activeRepertoireId) {
+      toast('A posição desta sugestão não pertence mais ao repertório ativo.');
+      return;
+    }
+    const merged = mergeExpansionSuggestion(position, item);
+    if (merged === position) { toast('Esse lance já está cadastrado.'); return; }
+    try {
+      await putPosition(merged);
+      state.allPositions = state.allPositions.map(candidate => candidate.id === merged.id ? merged : candidate);
+      state.positions = state.positions.map(candidate => candidate.id === merged.id
+        ? { ...candidate, acceptedMoves: merged.acceptedMoves, expectedSan: merged.expectedSan, expectedUci: merged.expectedUci, updatedAt: merged.updatedAt }
+        : candidate);
+      renderExplorer();
+      toast('Alternativa adicionada ao repertório! O agendamento FSRS e o histórico foram preservados.');
+    } catch (error) {
+      toast('Não foi possível adicionar a sugestão: ' + error.message);
     }
   }));
   $('#blind-spot-start')?.addEventListener('input', event => { state.blindSpotStartMoves = event.target.value; });
