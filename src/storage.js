@@ -133,7 +133,7 @@ export async function importData(data) {
       ...item,
       repertoireId: item.repertoireId ?? LEGACY_REPERTOIRE_ID
     }));
-    data.reviews.forEach(item => { const copy = { ...item }; delete copy.id; reviews.add(copy); });
+    data.reviews.forEach(item => reviews.put({ ...item, id: String(item.id ?? globalThis.crypto.randomUUID()) }));
     tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); tx.onabort = () => reject(tx.error);
   });
 }
