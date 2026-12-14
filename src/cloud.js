@@ -23,7 +23,7 @@ export async function signOutCloud() {
   if (error) throw error;
 }
 
-async function syncStore(table, localRecords, saveLocal, foreignKey) {
+async function syncStore(table, localRecords, saveLocal, userId, foreignKey) {
   const { data: remoteRows, error: readError } = await supabase.from(table).select('record_id,payload,updated_at');
   if (readError) throw readError;
   const initialLocal = await localRecords();
@@ -42,8 +42,10 @@ async function syncStore(table, localRecords, saveLocal, foreignKey) {
     const remote = remoteById.get(String(record.id));
     return !remote || (Date.parse(record.updatedAt) || 0) > (Date.parse(remote.updated_at) || 0);
   }).map(record => ({
+    user_id: userId,
     record_id: String(record.id),
     payload: record,
+    updated_at: record.updatedAt ?? new Date().toISOString(),
     ...(foreignKey ? { [foreignKey]: String(record[foreignKey === 'repertoire_id' ? 'repertoireId' : 'positionId'] ?? '') } : {})
   }));
   if (rows.length) {
@@ -59,9 +61,10 @@ export async function syncAll() {
   const { data: { session }, error } = await supabase.auth.getSession();
   if (error) throw error;
   if (!session) throw new Error('Entre na sua conta para sincronizar.');
-  const repertoires = await syncStore('sync_repertoires', getAllRepertoires, putRepertoire);
-  const positions = await syncStore('sync_positions', getAllPositions, putPosition, 'repertoire_id');
-  const reviews = await syncStore('sync_reviews', getAllReviews, putReview, 'position_id');
+  const userId = session.user.id;
+  const repertoires = await syncStore('sync_repertoires', getAllRepertoires, putRepertoire, userId);
+  const positions = await syncStore('sync_positions', getAllPositions, putPosition, userId, 'repertoire_id');
+  const reviews = await syncStore('sync_reviews', getAllReviews, putReview, userId, 'position_id');
   return {
     downloaded: repertoires.downloaded + positions.downloaded + reviews.downloaded,
     uploaded: repertoires.uploaded + positions.uploaded + reviews.uploaded
