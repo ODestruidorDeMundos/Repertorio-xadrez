@@ -6,6 +6,7 @@ import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } fro
 import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
 import { buildExplorerGraph, findExplorerMoveEdges, formatExplorerMoveLabel } from './explorer.js';
 import { buildPerformanceStats } from './performance.js';
+import { beginLichessLogin, completeLichessLogin, signOutLichess, isLichessConnected } from './lichess.js';
 
 const $ = selector => document.querySelector(selector);
 const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, statsPeriod: 30 };
@@ -807,6 +808,45 @@ setInterval(() => {
 }, 60000);
 initialize().catch(error => toast(`Falha ao iniciar o banco local: ${error.message}`));
 
+
+const lichessStatus = $('#lichess-status');
+const lichessLogin = $('#lichess-login');
+const lichessLogout = $('#lichess-logout');
+function showLichessSession(connected, message = '') {
+  if (!lichessStatus) return;
+  lichessStatus.textContent = message || (connected ? 'Lichess conectada · somente leitura' : 'Banco de partidas Lichess');
+  lichessLogin.hidden = connected;
+  lichessLogout.hidden = !connected;
+}
+lichessLogin?.addEventListener('click', async () => {
+  try {
+    lichessLogin.disabled = true;
+    lichessStatus.textContent = 'Abrindo autorização segura…';
+    await beginLichessLogin();
+  } catch (error) {
+    showLichessSession(isLichessConnected(), error.message);
+    lichessLogin.disabled = false;
+  }
+});
+lichessLogout?.addEventListener('click', async () => {
+  lichessLogout.disabled = true;
+  try {
+    await signOutLichess();
+    showLichessSession(false, 'Conta Lichess desconectada');
+  } catch (error) {
+    showLichessSession(false, 'Não foi possível revogar a autorização: ' + error.message);
+  } finally {
+    lichessLogout.disabled = false;
+  }
+});
+(async () => {
+  try {
+    const completed = await completeLichessLogin();
+    showLichessSession(isLichessConnected(), completed ? 'Lichess conectada · autorização concluída' : '');
+  } catch (error) {
+    showLichessSession(isLichessConnected(), error.message);
+  }
+})();
 
 const cloudStatus = $('#cloud-status');
 const cloudLogin = $('#cloud-login');
