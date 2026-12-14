@@ -3,6 +3,7 @@ name: Publicar demonstração V3
 on:
   push:
     branches:
+      - main
       - feat/v3-fsrs-trainer
   workflow_dispatch:
 
@@ -22,7 +23,7 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Baixar código da branch de teste
+      - name: Baixar código da branch publicada
         uses: actions/checkout@v4
 
       - name: Configurar GitHub Pages
@@ -34,7 +35,7 @@ jobs:
           node-version: 24
 
       - name: Instalar dependências
-        run: npm install
+        run: npm ci
 
       - name: Executar testes
         run: npm test
