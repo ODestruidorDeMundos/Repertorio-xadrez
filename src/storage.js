@@ -83,7 +83,7 @@ export async function transaction(storeName, mode, operation) {
 }
 
 export async function putPosition(position) {
-  return transaction('positions', 'readwrite', store => store.put({ ...position, updatedAt: new Date().toISOString() }));
+  return transaction('positions', 'readwrite', store => store.put({ ...position, updatedAt: position.updatedAt ?? new Date().toISOString() }));
 }
 export async function getAllPositions() { return transaction('positions', 'readonly', store => store.getAll()); }
 export async function deletePosition(id) { return transaction('positions', 'readwrite', store => store.delete(id)); }
@@ -92,8 +92,12 @@ export async function addReview(review) {
   return transaction('reviews', 'readwrite', store => store.add(record));
 }
 export async function getAllReviews() { return transaction('reviews', 'readonly', store => store.getAll()); }
+export async function putReview(review) {
+  const record = { ...review, id: String(review.id), updatedAt: review.updatedAt ?? new Date().toISOString() };
+  return transaction('reviews', 'readwrite', store => store.put(record));
+}
 export async function putRepertoire(repertoire) {
-  return transaction('repertoires', 'readwrite', store => store.put({ ...repertoire, updatedAt: new Date().toISOString() }));
+  return transaction('repertoires', 'readwrite', store => store.put({ ...repertoire, updatedAt: repertoire.updatedAt ?? new Date().toISOString() }));
 }
 export async function getAllRepertoires() { return transaction('repertoires', 'readonly', store => store.getAll()); }
 export async function setSetting(key, value) { return transaction('settings', 'readwrite', store => store.put({ key, value })); }
