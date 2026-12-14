@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta name="theme-color" content="#111713" />
-    <meta name="description" content="Treine seu repertório de xadrez com repetição espaçada FSRS, localmente e sem conta." />
+    <meta name="description" content="Treine seu repertório de xadrez com repetição espaçada FSRS, com armazenamento local e sincronização opcional." />
     <title>Repertório — Chess Trainer</title>
   </head>
   <body>
@@ -33,7 +33,7 @@
             <div class="side-label">SESSÃO DE HOJE</div>
             <div class="today-count"><strong id="due-count">0</strong><span>posições para revisar</span></div>
             <div class="progress-track"><span id="daily-progress"></span></div>
-            <p class="privacy-note">Seus dados ficam neste dispositivo. Exporte backups regularmente.</p>
+            <p class="privacy-note">Seus dados ficam localmente e podem ser sincronizados com sua conta. Exporte backups regularmente.</p>
           </div>
         </aside>
         <section class="main-panel">
@@ -47,7 +47,7 @@
       </main>
       <input id="pgn-file" type="file" accept=".pgn,.txt,text/plain" hidden />
       <div id="toast" role="status" aria-live="polite"></div>
-      <footer>FEITO PARA ESTUDAR MELHOR <span>·</span> SEM CONTA, SEM SERVIDOR</footer>
+      <footer>FEITO PARA ESTUDAR MELHOR <span>·</span> OFFLINE-FIRST · SINCRONIZAÇÃO OPCIONAL</footer>
     </div>
     <script type="module" src="/src/main.js"></script>
   </body>
