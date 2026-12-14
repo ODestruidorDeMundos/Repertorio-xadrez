@@ -37,12 +37,13 @@ describe('blind spot detector', () => {
     afterE4.edges.push(edge('e7e5', 'e5', afterE5Node));
     afterE5Node.edges.push(edge('g1f3', 'Nf3', afterNf3Node));
 
+    const afterNf3Position = new Chess(afterNf3.fen());
     const stats = new Map([
       [afterE4.fen().split(' ').slice(0, 4).join(' '), { total: 100, moves: [{ uci: 'e7e5', san: 'e5', games: 50 }] }],
-      [afterE5.fen().split(' ').slice(0, 4).join(' '), { total: 100, moves: [{ uci: 'b8c6', san: 'Nc6', games: 30 }, { uci: 'g1f3', san: 'Nf3', games: 70 }] }]
+      [afterNf3.fen().split(' ').slice(0, 4).join(' '), { total: 100, moves: [{ uci: 'c7c5', san: 'c5', games: 30 }, { uci: 'd7d6', san: 'd6', games: 70 }] }]
     ]);
-    const result = scanBlindSpots({ roots: [afterE4] }, { statsByFen: stats, repertoireColor: 'black' });
-    expect(result.blindSpots.find(item => item.san === 'Nc6')?.occurrenceProbability).toBeCloseTo(0.15);
+    const result = scanBlindSpots({ roots: [afterE4] }, { statsByFen: stats, repertoireColor: 'white' });
+    expect(result.blindSpots.find(item => item.san === 'c5')?.occurrenceProbability).toBeCloseTo(0.15);
   });
 
   it('does not flag covered moves and tolerates missing statistics', () => {
