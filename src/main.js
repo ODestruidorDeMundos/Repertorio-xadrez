@@ -8,7 +8,7 @@ import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey 
 import { buildExplorerGraph, countUniqueExplorerPositions, findExplorerMoveEdges, formatExplorerMoveLabel } from './explorer.js';
 import { buildPerformanceStats } from './performance.js';
 import { beginLichessLogin, completeLichessLogin, signOutLichess, isLichessConnected } from './lichess.js';
-import { getLichessStatsCached } from './lichess-cache.js';
+import { getLichessStatsCached, ratingsForMinimum } from './lichess-cache.js';
 import { scanBlindSpots, formatProbability } from './blind-spots.js';
 import { calculateRepertoireCoverage, findLargestCoverageDrops } from './repertoire-coverage.js';
 import { scopeExplorerGraph } from './analysis-scope.js';
@@ -16,7 +16,7 @@ import { findSharedTranspositions, mergeSharedMove, classifySharedBlindSpots } f
 import { findExpansionSuggestions, mergeExpansionSuggestion } from './expansion-suggestions.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', lastRatedReview: null };
+const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], lastRatedReview: null };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 
 function toast(message) {
@@ -432,6 +432,9 @@ async function importPgnFile(file) {
 async function runBlindSpotAnalysis(graph, moveSequence = '') {
   if (state.blindSpotBusy) return;
   const analyzedRepertoireId = state.activeRepertoireId;
+  const analysisFilters = state.explorerSource === 'masters'
+    ? { source: 'masters' }
+    : { source: 'lichess', ratings: ratingsForMinimum(state.explorerMinRating), speeds: state.explorerSpeeds };
   if (!isLichessConnected()) {
     toast('Conecte sua conta Lichess antes de analisar os pontos cegos.');
     return;
@@ -472,16 +475,10 @@ async function runBlindSpotAnalysis(graph, moveSequence = '') {
       state.blindSpotStatus = 'Consultando posição ' + (index + 1) + ' de ' + positions.length + '…';
       const status = $('#blind-spot-status');
       if (status) status.textContent = state.blindSpotStatus;
-      let result = await getLichessStatsCached(fen);
+      const result = await getLichessStatsCached(fen, analysisFilters);
       if (state.activeRepertoireId !== analyzedRepertoireId) return;
       if (result.cached) cachedCount += 1; else queriedCount += 1;
-      let snapshot = result.stats;
-      if (!Array.isArray(snapshot?.moves) || !snapshot.moves.length) {
-        result = await getLichessStatsCached(fen, { source: 'masters' });
-        if (state.activeRepertoireId !== analyzedRepertoireId) return;
-        if (result.cached) cachedCount += 1; else queriedCount += 1;
-        if (Array.isArray(result.stats?.moves) && result.stats.moves.length) snapshot = result.stats;
-      }
+      const snapshot = result.stats;
       if (Array.isArray(snapshot?.moves) && snapshot.moves.length) statsByFen.set(normalizeFen(fen), snapshot);
     }
     const report = scanBlindSpots(analysisGraph, { statsByFen, repertoireColor });
@@ -491,7 +488,7 @@ async function runBlindSpotAnalysis(graph, moveSequence = '') {
     };
     const classification = classifySharedBlindSpots(report.blindSpots, analyzedRepertoireId, state.allPositions, state.repertoires);
     const expansionSuggestions = findExpansionSuggestions(analysisGraph, statsByFen, { repertoireColor });
-    state.blindSpotReport = { ...report, ...classification, expansionSuggestions, coverage, queried: queriedCount, cached: cachedCount, positionsChecked: positions.length };
+    state.blindSpotReport = { ...report, ...classification, expansionSuggestions, coverage, queried: queriedCount, cached: cachedCount, positionsChecked: positions.length, source: analysisFilters.source, ratings: analysisFilters.ratings ?? null, speeds: analysisFilters.speeds ?? null };
     state.blindSpotStatus = classification.blindSpots.length
       ? classification.blindSpots.length + ' ponto(s) cego(s) restante(s) em ' + scoped.label + '. '
       : 'Análise concluída em ' + scoped.label + '. ';
@@ -554,7 +551,11 @@ function blindSpotPanelMarkup() {
   const coverageMarkup = report?.coverage
     ? '<div class="coverage-metrics"><div class="coverage-metric"><span>COBERTURA ATÉ O LANCE 10</span><strong>' + (report.coverage[10].coverage === null ? '—' : formatProbability(report.coverage[10].coverage)) + '</strong><small>Caminhos avaliáveis: ' + formatProbability(report.coverage[10].dataCompleteness) + '</small></div><div class="coverage-metric"><span>COBERTURA ATÉ O LANCE 12</span><strong>' + (report.coverage[12].coverage === null ? '—' : formatProbability(report.coverage[12].coverage)) + '</strong><small>Caminhos avaliáveis: ' + formatProbability(report.coverage[12].dataCompleteness) + '</small></div></div>' + coverageChart + '<p class="blind-spot-meta">Estimativa ponderada pelas partidas do Lichess. No seu turno, só entram as alternativas salvas; transposições são contadas uma única vez.</p>'
     : '';
-  return '<section class="card blind-spot-panel"><div class="blind-spot-heading"><div><div class="eyebrow">ANÁLISE DE PONTOS CEGOS</div><strong>O que o adversário pode jogar?</strong><p>Banco Lichess: ratings 2000, 2200 e 2500 · rapid e classical. O banco de mestres é usado como alternativa quando não há dados gerais.</p></div><button type="button" class="button" id="blind-spot-scan" ' + (state.blindSpotBusy ? 'disabled' : '') + '>' + (state.blindSpotBusy ? 'Analisando…' : 'Analisar repertório') + '</button></div><label class="blind-spot-scope-label" for="blind-spot-start">Analisar a partir de uma sequência (opcional)</label><input class="blind-spot-scope-input" id="blind-spot-start" type="text" value="' + escapeHtml(state.blindSpotStartMoves) + '" placeholder="Ex.: 1. e4 e5 2. f4" ' + (state.blindSpotBusy ? 'disabled' : '') + ' /><small class="blind-spot-scope-help">Deixe vazio para analisar o repertório inteiro. A sequência precisa existir na sua árvore.</small>' + coverageMarkup + '<p class="blind-spot-status" id="blind-spot-status">' + escapeHtml(state.blindSpotStatus || 'A análise consulta as posições necessárias da árvore e guarda os resultados no cache local.') + '</p>' + reportMeta + resultMarkup + sharedMarkup + suggestionsMarkup + '</section>';
+  const sourceOptions = '<option value="lichess" ' + (state.explorerSource === 'lichess' ? 'selected' : '') + '>Base geral do Lichess</option><option value="masters" ' + (state.explorerSource === 'masters' ? 'selected' : '') + '>Base Masters (mestres)</option>';
+  const ratingOptions = [1600, 1800, 2000, 2200, 2500].map(value => '<option value="' + value + '" ' + (Number(state.explorerMinRating) === value ? 'selected' : '') + '>' + value + '+</option>').join('');
+  const filterMarkup = '<div class="blind-spot-filters"><label for="explorer-source">FONTE DAS PARTIDAS</label><select id="explorer-source" ' + (state.blindSpotBusy ? 'disabled' : '') + '>' + sourceOptions + '</select>' +
+    (state.explorerSource === 'lichess' ? '<label for="explorer-min-rating">RATING MÍNIMO</label><select id="explorer-min-rating" ' + (state.blindSpotBusy ? 'disabled' : '') + '>' + ratingOptions + '</select><small>Inclui os grupos de rating a partir do selecionado. Ex.: 2000+ = 2000, 2200 e 2500. Partidas rapid e classical.</small>' : '<small>Base independente de partidas de mestres; não possui filtro por faixa de rating.</small>') + '</div>';
+  return '<section class="card blind-spot-panel"><div class="blind-spot-heading"><div><div class="eyebrow">ANÁLISE DE PONTOS CEGOS</div><strong>O que o adversário pode jogar?</strong><p>As estatísticas, a cobertura e os pontos cegos usam a mesma fonte e os mesmos filtros. A base Masters é independente e nunca substitui automaticamente a base geral.</p></div><button type="button" class="button" id="blind-spot-scan" ' + (state.blindSpotBusy ? 'disabled' : '') + '>' + (state.blindSpotBusy ? 'Analisando…' : 'Analisar repertório') + '</button></div>' + filterMarkup + '<label class="blind-spot-scope-label" for="blind-spot-start">Analisar a partir de uma sequência (opcional)</label><input class="blind-spot-scope-input" id="blind-spot-start" type="text" value="' + escapeHtml(state.blindSpotStartMoves) + '" placeholder="Ex.: 1. e4 e5 2. f4" ' + (state.blindSpotBusy ? 'disabled' : '') + ' /><small class="blind-spot-scope-help">Deixe vazio para analisar o repertório inteiro. A sequência precisa existir na sua árvore.</small>' + coverageMarkup + '<p class="blind-spot-status" id="blind-spot-status">' + escapeHtml(state.blindSpotStatus || 'A análise consulta as posições necessárias da árvore e guarda os resultados no cache local.') + '</p>' + reportMeta + resultMarkup + sharedMarkup + suggestionsMarkup + '</section>';
 }
 
 function renderExplorerNode(node, depth, rendered, arrivedBy = '') {
@@ -755,6 +756,22 @@ function renderExplorer() {
       toast('Não foi possível adicionar a sugestão: ' + error.message);
     }
   }));
+  $('#explorer-source')?.addEventListener('change', async event => {
+    state.explorerSource = event.target.value === 'masters' ? 'masters' : 'lichess';
+    state.blindSpotReport = null;
+    state.blindSpotStatus = 'Fonte alterada. Execute a análise para consultar as novas estatísticas.';
+    await setSetting('explorerSource', state.explorerSource);
+    renderExplorer();
+  });
+  $('#explorer-min-rating')?.addEventListener('change', async event => {
+    const value = Number(event.target.value);
+    if (![1600, 1800, 2000, 2200, 2500].includes(value)) return;
+    state.explorerMinRating = value;
+    state.blindSpotReport = null;
+    state.blindSpotStatus = 'Rating mínimo alterado. Execute a análise para atualizar as estatísticas.';
+    await setSetting('explorerMinRating', value);
+    renderExplorer();
+  });
   $('#blind-spot-start')?.addEventListener('input', event => { state.blindSpotStartMoves = event.target.value; });
   $('#blind-spot-scan')?.addEventListener('click', () => runBlindSpotAnalysis(graph, state.blindSpotStartMoves));
   $('#view-root').querySelectorAll('[data-shared-knowledge-index]').forEach(button => button.addEventListener('click', () => {
@@ -1113,6 +1130,10 @@ async function loadPositions(){
   const previousActiveRepertoireId = state.activeRepertoireId;
   state.repertoires=await getAllRepertoires();
   if(!state.repertoires.length){const legacy={id:LEGACY_REPERTOIRE_ID,name:'Meu repertório anterior',opening:'Importações anteriores',color:'both',archived:false,legacy:true,createdAt:new Date().toISOString()};await putRepertoire(legacy);state.repertoires=[legacy];}
+  const savedSource = await getSetting('explorerSource');
+  state.explorerSource = savedSource === 'masters' ? 'masters' : 'lichess';
+  const savedMinimum = Number(await getSetting('explorerMinRating'));
+  state.explorerMinRating = [1600, 1800, 2000, 2200, 2500].includes(savedMinimum) ? savedMinimum : 2000;
   const saved=await getSetting('activeRepertoireId');
   if(saved && state.repertoires.some(item=>item.id===saved && !item.archived)) state.activeRepertoireId=saved;
   if(!state.repertoires.some(item=>item.id===state.activeRepertoireId && !item.archived)) state.activeRepertoireId=state.repertoires.find(item=>!item.archived)?.id ?? LEGACY_REPERTOIRE_ID;
