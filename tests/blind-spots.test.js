@@ -38,7 +38,7 @@ describe('blind spot detector', () => {
     afterE5Node.edges.push(edge('g1f3', 'Nf3', afterNf3Node));
 
     const stats = new Map([
-      [afterE4.fen().split(' ').slice(0, 4).join(' '), { total: 100, moves: [{ uci: 'e7e5', san: 'e5', games: 50 }] }],
+      [afterE4.fen.split(' ').slice(0, 4).join(' '), { total: 100, moves: [{ uci: 'e7e5', san: 'e5', games: 50 }] }],
       [afterNf3.fen().split(' ').slice(0, 4).join(' '), { total: 100, moves: [{ uci: 'c7c5', san: 'c5', games: 30 }, { uci: 'd7d6', san: 'd6', games: 70 }] }]
     ]);
     const result = scanBlindSpots({ roots: [afterE4] }, { statsByFen: stats, repertoireColor: 'white' });
