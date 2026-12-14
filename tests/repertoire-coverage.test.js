@@ -163,13 +163,14 @@ describe('findLargestCoverageDrops', () => {
 
   it('ignores missing values and non-declining transitions', async () => {
     const { findLargestCoverageDrops } = await import('../src/repertoire-coverage.js');
-    expect(findLargestCoverageDrops([
+    const drops = findLargestCoverageDrops([
       { ply: 1, coverage: null },
       { ply: 2, coverage: 0.5 },
       { ply: 3, coverage: 0.6 },
       { ply: 4, coverage: 0.4 }
-    ])).toEqual([{
-      fromPly: 3, toPly: 4, coverageBefore: 0.6, coverageAfter: 0.4, drop: 0.19999999999999996
-    }]);
+    ]);
+    expect(drops).toHaveLength(1);
+    expect(drops[0]).toMatchObject({ fromPly: 3, toPly: 4, coverageBefore: 0.6, coverageAfter: 0.4 });
+    expect(drops[0].drop).toBeCloseTo(0.2);
   });
 });
