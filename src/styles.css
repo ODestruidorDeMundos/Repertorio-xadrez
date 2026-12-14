@@ -481,3 +481,54 @@ footer{background:#0d0f11;border-color:#292e33}
 .expansion-suggestion-main small{font-size:10px;color:var(--muted);line-height:1.4}
 .expansion-suggestion-add{padding:8px 10px;font-size:10px}
 @media(max-width:560px){.expansion-suggestion-row{align-items:flex-start;gap:7px}.expansion-suggestion-add{white-space:normal;max-width:100px}}
+
+
+/* Mobile account controls: keep authentication actions separate from app navigation. */
+@media(max-width:760px){
+  .topbar{
+    height:auto;
+    min-height:0;
+    flex-direction:column;
+    align-items:stretch;
+    justify-content:flex-start;
+    gap:10px;
+    padding:12px 14px;
+  }
+  .topbar>.brand{align-self:flex-start}
+  .top-meta.cloud-controls{
+    display:grid;
+    grid-template-columns:repeat(2,minmax(0,1fr));
+    align-items:stretch;
+    justify-content:stretch;
+    gap:8px;
+    width:100%;
+    min-width:0;
+    font-size:11px;
+    letter-spacing:0;
+  }
+  .cloud-controls #cloud-status,
+  .cloud-controls #lichess-status{
+    grid-column:1/-1;
+    min-width:0;
+    overflow-wrap:anywhere;
+    line-height:1.4;
+  }
+  .cloud-controls input,
+  .cloud-controls .cloud-button{
+    width:100%;
+    min-width:0;
+    max-width:100%;
+    min-height:42px;
+    margin:0;
+    padding:9px 8px;
+    white-space:normal;
+    overflow-wrap:anywhere;
+    text-align:center;
+    font-size:12px;
+  }
+  .cloud-controls input{grid-column:1/-1;text-align:left}
+  .cloud-controls [hidden]{display:none!important}
+  .sidebar{position:relative;z-index:1}
+  .nav{width:100%;min-width:0;gap:4px}
+  .nav-item{min-width:0;flex:1 1 0;padding:10px 4px;white-space:nowrap}
+}
