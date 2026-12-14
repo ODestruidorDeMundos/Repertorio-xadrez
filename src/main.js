@@ -9,9 +9,10 @@ import { buildPerformanceStats } from './performance.js';
 import { beginLichessLogin, completeLichessLogin, signOutLichess, isLichessConnected } from './lichess.js';
 import { getLichessStatsCached } from './lichess-cache.js';
 import { scanBlindSpots, formatProbability } from './blind-spots.js';
+import { scopeExplorerGraph } from './analysis-scope.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '' };
+const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '' };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 
 function toast(message) {
@@ -353,7 +354,7 @@ async function importPgnFile(file) {
 }
 
 
-async function runBlindSpotAnalysis(graph) {
+async function runBlindSpotAnalysis(graph, moveSequence = '') {
   if (state.blindSpotBusy) return;
   const analyzedRepertoireId = state.activeRepertoireId;
   if (!isLichessConnected()) {
@@ -363,9 +364,19 @@ async function runBlindSpotAnalysis(graph) {
   const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
   const repertoireColor = active?.color === 'w' || active?.color === 'white' ? 'white'
     : active?.color === 'b' || active?.color === 'black' ? 'black' : 'both';
+  let scoped;
+  try {
+    scoped = scopeExplorerGraph(graph, moveSequence);
+  } catch (error) {
+    state.blindSpotStatus = error.message;
+    state.blindSpotReport = null;
+    renderExplorer();
+    return;
+  }
+  const analysisGraph = scoped.graph;
   const opponentColors = repertoireColor === 'white' ? new Set(['b'])
     : repertoireColor === 'black' ? new Set(['w']) : new Set(['w', 'b']);
-  const positions = [...new Map(graph.nodes
+  const positions = [...new Map(analysisGraph.nodes
     .filter(node => node?.fen && opponentColors.has(String(node.fen).trim().split(/\s+/)[1]))
     .map(node => [normalizeFen(node.fen), node.fen])).values()];
   if (!positions.length) {
@@ -400,11 +411,11 @@ async function runBlindSpotAnalysis(graph) {
       }
       if (Array.isArray(snapshot?.moves) && snapshot.moves.length) statsByFen.set(normalizeFen(fen), snapshot);
     }
-    const report = scanBlindSpots(graph, { statsByFen, repertoireColor });
+    const report = scanBlindSpots(analysisGraph, { statsByFen, repertoireColor });
     state.blindSpotReport = { ...report, queried: queriedCount, cached: cachedCount, positionsChecked: positions.length };
     state.blindSpotStatus = report.blindSpots.length
-      ? report.blindSpots.length + ' ponto(s) cego(s) encontrado(s).'
-      : 'Nenhum ponto cego acima dos limites atuais foi encontrado.';
+      ? report.blindSpots.length + ' ponto(s) cego(s) encontrado(s) em ' + scoped.label + '.'
+      : 'Nenhum ponto cego acima dos limites atuais foi encontrado em ' + scoped.label + '.';
   } catch (error) {
     state.blindSpotStatus = 'Não foi possível concluir a análise: ' + error.message;
     state.blindSpotReport = null;
@@ -427,7 +438,7 @@ function blindSpotPanelMarkup() {
   const reportMeta = report
     ? '<p class="blind-spot-meta">' + report.scannedPositions + ' posições com estatísticas · ' + report.missingStatistics + ' sem dados · ' + report.queried + ' consultas novas · ' + report.cached + ' leituras do cache</p>'
     : '';
-  return '<section class="card blind-spot-panel"><div class="blind-spot-heading"><div><div class="eyebrow">ANÁLISE DE PONTOS CEGOS</div><strong>O que o adversário pode jogar?</strong><p>Banco Lichess: ratings 2000, 2200 e 2500 · rapid e classical. O banco de mestres é usado como alternativa quando não há dados gerais.</p></div><button type="button" class="button" id="blind-spot-scan" ' + (state.blindSpotBusy ? 'disabled' : '') + '>' + (state.blindSpotBusy ? 'Analisando…' : 'Analisar repertório') + '</button></div><p class="blind-spot-status" id="blind-spot-status">' + escapeHtml(state.blindSpotStatus || 'A análise consulta as posições do adversário e guarda os resultados no cache local.') + '</p>' + reportMeta + resultMarkup + '</section>';
+  return '<section class="card blind-spot-panel"><div class="blind-spot-heading"><div><div class="eyebrow">ANÁLISE DE PONTOS CEGOS</div><strong>O que o adversário pode jogar?</strong><p>Banco Lichess: ratings 2000, 2200 e 2500 · rapid e classical. O banco de mestres é usado como alternativa quando não há dados gerais.</p></div><button type="button" class="button" id="blind-spot-scan" ' + (state.blindSpotBusy ? 'disabled' : '') + '>' + (state.blindSpotBusy ? 'Analisando…' : 'Analisar repertório') + '</button></div><label class="blind-spot-scope-label" for="blind-spot-start">Analisar a partir de uma sequência (opcional)</label><input class="blind-spot-scope-input" id="blind-spot-start" type="text" value="' + escapeHtml(state.blindSpotStartMoves) + '" placeholder="Ex.: 1. e4 e5 2. f4" ' + (state.blindSpotBusy ? 'disabled' : '') + ' /><small class="blind-spot-scope-help">Deixe vazio para analisar o repertório inteiro. A sequência precisa existir na sua árvore.</small><p class="blind-spot-status" id="blind-spot-status">' + escapeHtml(state.blindSpotStatus || 'A análise consulta as posições do adversário e guarda os resultados no cache local.') + '</p>' + reportMeta + resultMarkup + '</section>';
 }
 
 function renderExplorerNode(node, depth, rendered, arrivedBy = '') {
@@ -534,7 +545,8 @@ function renderExplorer() {
   const transpositions = graph.nodes.reduce((count, node) => count + node.edges.filter(edge => edge.transposition).length, 0);
   const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
   $('#view-root').innerHTML = '<div class="explorer-summary"><span>' + graph.nodes.filter(node => node.position).length + ' posições cadastradas</span><span>' + transpositions + ' transposições reconhecidas</span><span>' + graph.roots.length + ' início(s) de partida</span></div>' + blindSpotPanelMarkup() + '<div class="explorer-layout"><section class="card explorer-tree-card"><div class="card-top"><div><div class="eyebrow">ÁRVORE DE VARIANTES</div><strong>' + escapeHtml(active?.name ?? 'Repertório') + '</strong></div><button type="button" class="icon-button" id="tree-expand-roots">Expandir uma camada</button></div><div class="explorer-tree-scroll">' + treeMarkup + '</div></section><section class="card board-card explorer-board-card"><div class="card-top"><span class="pill">' + (state.explorerOffBook ? 'FORA DO REPERTÓRIO' : 'POSIÇÃO SELECIONADA') + '</span><span class="muted">' + escapeHtml(active?.color === 'b' ? 'Pretas' : active?.color === 'w' ? 'Brancas' : 'Ambas') + '</span></div>' + boardMarkup(state.explorerFen, true) + '<div class="board-controls"><button class="icon-button" id="explorer-back" type="button">← Voltar</button><button class="icon-button" id="explorer-forward" type="button">Avançar →</button><button class="icon-button" id="explorer-flip" type="button">↻ Girar</button><button class="icon-button" id="explorer-start" type="button">⌂ Início</button></div><div class="explorer-move-feedback">' + (state.explorerOffBook ? 'Esse lance é legal, mas não encontrei uma continuação cadastrada a partir dele. Você pode continuar explorando livremente.' : state.explorerMatchedEdgeKeys.length ? 'Continuação encontrada: as linhas correspondentes estão destacadas na árvore.' : 'Faça um lance no tabuleiro para localizar automaticamente as linhas que continuam.') + '</div><div class="explorer-fen"><span>FEN DA POSIÇÃO</span><code>' + escapeHtml(state.explorerFen) + '</code></div></section></div>';
-  $('#blind-spot-scan')?.addEventListener('click', () => runBlindSpotAnalysis(graph));
+  $('#blind-spot-start')?.addEventListener('input', event => { state.blindSpotStartMoves = event.target.value; });
+  $('#blind-spot-scan')?.addEventListener('click', () => runBlindSpotAnalysis(graph, state.blindSpotStartMoves));
   $('#explorer-back').disabled = state.explorerHistoryIndex <= 0;
   const explorerBoard = $('#interactive-board');
   explorerBoard?.addEventListener('click', event => {
