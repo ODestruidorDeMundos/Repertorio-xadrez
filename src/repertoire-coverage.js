@@ -214,3 +214,24 @@ export function calculateRepertoireCoverage(graph, statsByFen, {
     progress
   };
 }
+
+
+/** Return the largest adjacent declines in the per-ply coverage curve. */
+export function findLargestCoverageDrops(progress, limit = 3) {
+  const drops = [];
+  for (let index = 1; index < (progress ?? []).length; index += 1) {
+    const previous = progress[index - 1];
+    const current = progress[index];
+    if (!Number.isFinite(previous?.coverage) || !Number.isFinite(current?.coverage)) continue;
+    const drop = previous.coverage - current.coverage;
+    if (drop <= 0) continue;
+    drops.push({
+      fromPly: previous.ply,
+      toPly: current.ply,
+      coverageBefore: previous.coverage,
+      coverageAfter: current.coverage,
+      drop
+    });
+  }
+  return drops.sort((a, b) => b.drop - a.drop || a.fromPly - b.fromPly).slice(0, Math.max(0, limit));
+}
