@@ -9,6 +9,7 @@ import { buildPerformanceStats } from './performance.js';
 import { beginLichessLogin, completeLichessLogin, signOutLichess, isLichessConnected } from './lichess.js';
 import { getLichessStatsCached } from './lichess-cache.js';
 import { scanBlindSpots, formatProbability } from './blind-spots.js';
+import { calculateRepertoireCoverage } from './repertoire-coverage.js';
 import { scopeExplorerGraph } from './analysis-scope.js';
 import { findSharedTranspositions, mergeSharedMove, classifySharedBlindSpots } from './shared-transpositions.js';
 
@@ -378,7 +379,7 @@ async function runBlindSpotAnalysis(graph, moveSequence = '') {
   const opponentColors = repertoireColor === 'white' ? new Set(['b'])
     : repertoireColor === 'black' ? new Set(['w']) : new Set(['w', 'b']);
   const positions = [...new Map(analysisGraph.nodes
-    .filter(node => node?.fen && opponentColors.has(String(node.fen).trim().split(/\s+/)[1]))
+    .filter(node => node?.fen)
     .map(node => [normalizeFen(node.fen), node.fen])).values()];
   if (!positions.length) {
     state.blindSpotReport = { blindSpots: [], scannedPositions: 0, missingStatistics: 0, queried: 0, cached: 0 };
@@ -413,8 +414,12 @@ async function runBlindSpotAnalysis(graph, moveSequence = '') {
       if (Array.isArray(snapshot?.moves) && snapshot.moves.length) statsByFen.set(normalizeFen(fen), snapshot);
     }
     const report = scanBlindSpots(analysisGraph, { statsByFen, repertoireColor });
+    const coverage = {
+      10: calculateRepertoireCoverage(analysisGraph, statsByFen, { repertoireColor, maxPlies: 20 }),
+      12: calculateRepertoireCoverage(analysisGraph, statsByFen, { repertoireColor, maxPlies: 24 })
+    };
     const classification = classifySharedBlindSpots(report.blindSpots, analyzedRepertoireId, state.allPositions, state.repertoires);
-    state.blindSpotReport = { ...report, ...classification, queried: queriedCount, cached: cachedCount, positionsChecked: positions.length };
+    state.blindSpotReport = { ...report, ...classification, coverage, queried: queriedCount, cached: cachedCount, positionsChecked: positions.length };
     state.blindSpotStatus = classification.blindSpots.length
       ? classification.blindSpots.length + ' ponto(s) cego(s) restante(s) em ' + scoped.label + '. ' + classification.sharedKnowledge.length + ' resposta(s) já existem em outros repertórios.'
       : 'Nenhum ponto cego sem cobertura encontrado em ' + scoped.label + '. ' + classification.sharedKnowledge.length + ' resposta(s) disponíveis em outros repertórios.';
@@ -445,7 +450,10 @@ function blindSpotPanelMarkup() {
   const reportMeta = report
     ? '<p class="blind-spot-meta">' + report.scannedPositions + ' posições com estatísticas · ' + report.missingStatistics + ' sem dados · ' + report.queried + ' consultas novas · ' + report.cached + ' leituras do cache · ' + sharedRows.length + ' respostas compartilhadas</p>'
     : '';
-  return '<section class="card blind-spot-panel"><div class="blind-spot-heading"><div><div class="eyebrow">ANÁLISE DE PONTOS CEGOS</div><strong>O que o adversário pode jogar?</strong><p>Banco Lichess: ratings 2000, 2200 e 2500 · rapid e classical. O banco de mestres é usado como alternativa quando não há dados gerais.</p></div><button type="button" class="button" id="blind-spot-scan" ' + (state.blindSpotBusy ? 'disabled' : '') + '>' + (state.blindSpotBusy ? 'Analisando…' : 'Analisar repertório') + '</button></div><label class="blind-spot-scope-label" for="blind-spot-start">Analisar a partir de uma sequência (opcional)</label><input class="blind-spot-scope-input" id="blind-spot-start" type="text" value="' + escapeHtml(state.blindSpotStartMoves) + '" placeholder="Ex.: 1. e4 e5 2. f4" ' + (state.blindSpotBusy ? 'disabled' : '') + ' /><small class="blind-spot-scope-help">Deixe vazio para analisar o repertório inteiro. A sequência precisa existir na sua árvore.</small><p class="blind-spot-status" id="blind-spot-status">' + escapeHtml(state.blindSpotStatus || 'A análise consulta as posições do adversário e guarda os resultados no cache local.') + '</p>' + reportMeta + resultMarkup + sharedMarkup + '</section>';
+  const coverageMarkup = report?.coverage
+    ? '<div class="coverage-metrics"><div class="coverage-metric"><span>COBERTURA ATÉ O LANCE 10</span><strong>' + (report.coverage[10].coverage === null ? '—' : formatProbability(report.coverage[10].coverage)) + '</strong><small>Dados disponíveis: ' + formatProbability(report.coverage[10].dataCompleteness) + '</small></div><div class="coverage-metric"><span>COBERTURA ATÉ O LANCE 12</span><strong>' + (report.coverage[12].coverage === null ? '—' : formatProbability(report.coverage[12].coverage)) + '</strong><small>Dados disponíveis: ' + formatProbability(report.coverage[12].dataCompleteness) + '</small></div></div><p class="blind-spot-meta">Estimativa ponderada pelas partidas do Lichess. No seu turno, só entram as alternativas salvas; transposições são contadas uma única vez.</p>'
+    : '';
+  return '<section class="card blind-spot-panel"><div class="blind-spot-heading"><div><div class="eyebrow">ANÁLISE DE PONTOS CEGOS</div><strong>O que o adversário pode jogar?</strong><p>Banco Lichess: ratings 2000, 2200 e 2500 · rapid e classical. O banco de mestres é usado como alternativa quando não há dados gerais.</p></div><button type="button" class="button" id="blind-spot-scan" ' + (state.blindSpotBusy ? 'disabled' : '') + '>' + (state.blindSpotBusy ? 'Analisando…' : 'Analisar repertório') + '</button></div><label class="blind-spot-scope-label" for="blind-spot-start">Analisar a partir de uma sequência (opcional)</label><input class="blind-spot-scope-input" id="blind-spot-start" type="text" value="' + escapeHtml(state.blindSpotStartMoves) + '" placeholder="Ex.: 1. e4 e5 2. f4" ' + (state.blindSpotBusy ? 'disabled' : '') + ' /><small class="blind-spot-scope-help">Deixe vazio para analisar o repertório inteiro. A sequência precisa existir na sua árvore.</small>' + coverageMarkup + '<p class="blind-spot-status" id="blind-spot-status">' + escapeHtml(state.blindSpotStatus || 'A análise consulta as posições do adversário e guarda os resultados no cache local.') + '</p>' + reportMeta + resultMarkup + sharedMarkup + '</section>';
 }
 
 function renderExplorerNode(node, depth, rendered, arrivedBy = '') {
