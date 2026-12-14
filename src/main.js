@@ -16,7 +16,7 @@ import { findSharedTranspositions, mergeSharedMove, classifySharedBlindSpots } f
 import { findExpansionSuggestions, mergeExpansionSuggestion } from './expansion-suggestions.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], lastRatedReview: null };
+const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, lastRatedReview: null };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 
 function toast(message) {
@@ -648,6 +648,44 @@ function sharedTranspositionPanelMarkup() {
     groupMarkup + (activeCard ? '<small class="shared-transposition-note">Os lances adicionados serão aceitos neste cartão, sem reiniciar o FSRS nem alterar o histórico.</small>' : '<small class="shared-transposition-note">Esta posição ainda não tem um cartão neste repertório. Importe uma linha que a contenha para poder aproveitar as respostas.</small>') + '</section>';
 }
 
+async function loadExplorerPositionStats() {
+  const panel = $('#explorer-position-stats');
+  if (!panel) return;
+  const requestId = ++state.explorerStatsRequestId;
+  const fen = state.explorerFen;
+  const source = state.explorerSource;
+  const filters = source === 'masters'
+    ? { source: 'masters' }
+    : { source: 'lichess', ratings: ratingsForMinimum(state.explorerMinRating), speeds: state.explorerSpeeds };
+  panel.innerHTML = '<p class="explorer-stats-status">Consultando estatísticas desta posição…</p>';
+  if (!isLichessConnected()) {
+    panel.innerHTML = '<p class="explorer-stats-status">Conecte sua conta Lichess para consultar as estatísticas dos lances.</p>';
+    return;
+  }
+  try {
+    const result = await getLichessStatsCached(fen, filters);
+    if (requestId !== state.explorerStatsRequestId || fen !== state.explorerFen
+      || source !== state.explorerSource || !$('#explorer-position-stats')) return;
+    const snapshot = result.stats;
+    const moves = Array.isArray(snapshot?.moves) ? snapshot.moves : [];
+    const total = Number(snapshot?.white ?? 0) + Number(snapshot?.draws ?? 0) + Number(snapshot?.black ?? 0);
+    const sourceLabel = source === 'masters' ? 'Base Masters' : 'Lichess · ' + state.explorerMinRating + '+';
+    if (!moves.length || !total) {
+      panel.innerHTML = '<div class="explorer-stats-heading"><strong>Estatísticas dos lances</strong><small>' + sourceLabel + '</small></div><p class="explorer-stats-status">Não há partidas suficientes nesta posição com a fonte e os filtros selecionados.</p>';
+      return;
+    }
+    const rows = moves.slice(0, 10).map(move => {
+      const games = Number(move.white ?? 0) + Number(move.draws ?? 0) + Number(move.black ?? 0);
+      const frequency = games / total;
+      return '<div class="explorer-stat-row"><strong>' + escapeHtml(move.san) + '</strong><span>' + formatProbability(frequency) + '</span><small>' + games.toLocaleString('pt-BR') + ' partidas · média ' + Number(move.averageRating ?? 0).toLocaleString('pt-BR') + '</small></div>';
+    }).join('');
+    panel.innerHTML = '<div class="explorer-stats-heading"><strong>Estatísticas dos lances</strong><small>' + sourceLabel + '</small></div><p class="explorer-stats-status">' + total.toLocaleString('pt-BR') + ' partidas na posição · ' + (result.cached ? 'cache local' : 'consulta atualizada') + '</p><div class="explorer-stat-list">' + rows + '</div>';
+  } catch (error) {
+    if (requestId !== state.explorerStatsRequestId || !$('#explorer-position-stats')) return;
+    panel.innerHTML = '<p class="explorer-stats-status">Não foi possível carregar as estatísticas: ' + escapeHtml(error.message) + '</p>';
+  }
+}
+
 function renderExplorer() {
   const graph = buildExplorerGraph(state.positions);
   if (!state.positions.length || !graph.roots.length) {
@@ -684,7 +722,8 @@ function renderExplorer() {
   ).join('');
   const transpositions = graph.nodes.reduce((count, node) => count + node.edges.filter(edge => edge.transposition).length, 0);
   const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
-  $('#view-root').innerHTML = '<div class="explorer-summary"><span>' + countUniqueExplorerPositions(graph) + ' posições cadastradas</span><span>' + transpositions + ' transposições reconhecidas</span><span>' + graph.roots.length + ' início(s) de partida</span></div>' + blindSpotPanelMarkup() + '<div class="explorer-layout"><section class="card explorer-tree-card"><div class="card-top"><div><div class="eyebrow">ÁRVORE DE VARIANTES</div><strong>' + escapeHtml(active?.name ?? 'Repertório') + '</strong></div><button type="button" class="icon-button" id="tree-expand-roots">Expandir uma camada</button></div><div class="explorer-tree-scroll">' + treeMarkup + '</div></section><section class="card board-card explorer-board-card"><div class="card-top"><span class="pill">' + (state.explorerOffBook ? 'FORA DO REPERTÓRIO' : 'POSIÇÃO SELECIONADA') + '</span><span class="muted">' + escapeHtml(active?.color === 'b' ? 'Pretas' : active?.color === 'w' ? 'Brancas' : 'Ambas') + '</span></div>' + boardMarkup(state.explorerFen, true) + '<div class="board-controls"><button class="icon-button" id="explorer-back" type="button">← Voltar</button><button class="icon-button" id="explorer-forward" type="button">Avançar →</button><button class="icon-button" id="explorer-flip" type="button">↻ Girar</button><button class="icon-button" id="explorer-start" type="button">⌂ Início</button></div><div class="explorer-move-feedback">' + (state.explorerBlindSpot ? 'Ponto cego: ' + escapeHtml(state.explorerBlindSpot.san) + ' é uma resposta popular que ainda não está cadastrada. A seta marca o lance no tabuleiro.' : (state.explorerOffBook ? 'Esse lance é legal, mas não encontrei uma continuação cadastrada a partir dele. Você pode continuar explorando livremente.' : state.explorerMatchedEdgeKeys.length ? 'Continuação encontrada: as linhas correspondentes estão destacadas na árvore.' : 'Faça um lance no tabuleiro para localizar automaticamente as linhas que continuam.')) + '</div><div class="explorer-fen"><span>FEN DA POSIÇÃO</span><code>' + escapeHtml(state.explorerFen) + '</code></div>' + sharedTranspositionPanelMarkup() + '</section></div>';
+  $('#view-root').innerHTML = '<div class="explorer-summary"><span>' + countUniqueExplorerPositions(graph) + ' posições cadastradas</span><span>' + transpositions + ' transposições reconhecidas</span><span>' + graph.roots.length + ' início(s) de partida</span></div>' + blindSpotPanelMarkup() + '<div class="explorer-layout"><section class="card explorer-tree-card"><div class="card-top"><div><div class="eyebrow">ÁRVORE DE VARIANTES</div><strong>' + escapeHtml(active?.name ?? 'Repertório') + '</strong></div><button type="button" class="icon-button" id="tree-expand-roots">Expandir uma camada</button></div><div class="explorer-tree-scroll">' + treeMarkup + '</div></section><section class="card board-card explorer-board-card"><div class="card-top"><span class="pill">' + (state.explorerOffBook ? 'FORA DO REPERTÓRIO' : 'POSIÇÃO SELECIONADA') + '</span><span class="muted">' + escapeHtml(active?.color === 'b' ? 'Pretas' : active?.color === 'w' ? 'Brancas' : 'Ambas') + '</span></div>' + boardMarkup(state.explorerFen, true) + '<div class="board-controls"><button class="icon-button" id="explorer-back" type="button">← Voltar</button><button class="icon-button" id="explorer-forward" type="button">Avançar →</button><button class="icon-button" id="explorer-flip" type="button">↻ Girar</button><button class="icon-button" id="explorer-start" type="button">⌂ Início</button></div><div class="explorer-move-feedback">' + (state.explorerBlindSpot ? 'Ponto cego: ' + escapeHtml(state.explorerBlindSpot.san) + ' é uma resposta popular que ainda não está cadastrada. A seta marca o lance no tabuleiro.' : (state.explorerOffBook ? 'Esse lance é legal, mas não encontrei uma continuação cadastrada a partir dele. Você pode continuar explorando livremente.' : state.explorerMatchedEdgeKeys.length ? 'Continuação encontrada: as linhas correspondentes estão destacadas na árvore.' : 'Faça um lance no tabuleiro para localizar automaticamente as linhas que continuam.')) + '</div><div id="explorer-position-stats" class="explorer-position-stats"></div><div class="explorer-fen"><span>FEN DA POSIÇÃO</span><code>' + escapeHtml(state.explorerFen) + '</code></div>' + sharedTranspositionPanelMarkup() + '</section></div>';
+  loadExplorerPositionStats();
   $('#view-root').querySelectorAll('[data-shared-move]').forEach(button => button.addEventListener('click', async () => {
     const uci = button.dataset.sharedMove;
     const sourcePositionId = button.dataset.sharedSourceId;
