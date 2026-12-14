@@ -17,7 +17,8 @@ function getMoveStats(snapshot) {
   if (!Array.isArray(moves) || !moves.length) return null;
   const normalized = moves.map(move => ({ ...move, uci: String(move.uci ?? ''), games: moveCount(move) }))
     .filter(move => move.uci && move.games > 0);
-  const total = Number(snapshot.total) > 0 ? Number(snapshot.total) : normalized.reduce((sum, move) => sum + move.games, 0);
+  const reportedTotal = Number(snapshot.total) || (Number(snapshot.white) + Number(snapshot.draws) + Number(snapshot.black));
+  const total = reportedTotal > 0 ? reportedTotal : normalized.reduce((sum, move) => sum + move.games, 0);
   if (!total) return null;
   return normalized.map(move => ({ ...move, frequency: move.games / total }));
 }
@@ -65,7 +66,6 @@ export function scanBlindSpots(graph, {
         continue;
       }
       scannedPositions++;
-      const covered = new Set(edges.map(edge => edge.uci));
       for (const move of moves) {
         const occurrenceProbability = current.probability * move.frequency;
         const coveredEdges = edges.filter(edge => edge.uci === move.uci);
