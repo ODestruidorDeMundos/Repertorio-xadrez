@@ -56,8 +56,6 @@ export function scanBlindSpots(graph, {
 
     const sideToMove = String(node.fen).trim().split(/\s+/)[1];
     const edges = node.edges ?? [];
-    if (!edges.length) continue;
-
     if (opponentColors.has(sideToMove)) {
       const moves = getMoveStats(readStats(statsByFen, node.fen));
       if (!moves) {
