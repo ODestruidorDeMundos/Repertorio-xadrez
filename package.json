@@ -14,7 +14,8 @@
   "dependencies": {
     "@echecs/pgn": "^5.0.0",
     "chess.js": "^1.4.0",
-    "ts-fsrs": "^6.0.1"
+    "ts-fsrs": "^6.0.1",
+    "@supabase/supabase-js": "^2.57.0"
   },
   "devDependencies": {
     "vite": "^6.0.0",
