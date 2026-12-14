@@ -355,6 +355,7 @@ async function importPgnFile(file) {
 
 async function runBlindSpotAnalysis(graph) {
   if (state.blindSpotBusy) return;
+  const analyzedRepertoireId = state.activeRepertoireId;
   if (!isLichessConnected()) {
     toast('Conecte sua conta Lichess antes de analisar os pontos cegos.');
     return;
@@ -388,10 +389,12 @@ async function runBlindSpotAnalysis(graph) {
       const status = $('#blind-spot-status');
       if (status) status.textContent = state.blindSpotStatus;
       let result = await getLichessStatsCached(fen);
+      if (state.activeRepertoireId !== analyzedRepertoireId) return;
       if (result.cached) cachedCount += 1; else queriedCount += 1;
       let snapshot = result.stats;
       if (!Array.isArray(snapshot?.moves) || !snapshot.moves.length) {
         result = await getLichessStatsCached(fen, { source: 'masters' });
+        if (state.activeRepertoireId !== analyzedRepertoireId) return;
         if (result.cached) cachedCount += 1; else queriedCount += 1;
         if (Array.isArray(result.stats?.moves) && result.stats.moves.length) snapshot = result.stats;
       }
@@ -840,11 +843,13 @@ function render() {
   renderWorkspaceRails();
 }
 async function loadPositions(){
+  const previousActiveRepertoireId = state.activeRepertoireId;
   state.repertoires=await getAllRepertoires();
   if(!state.repertoires.length){const legacy={id:LEGACY_REPERTOIRE_ID,name:'Meu repertório anterior',opening:'Importações anteriores',color:'both',archived:false,legacy:true,createdAt:new Date().toISOString()};await putRepertoire(legacy);state.repertoires=[legacy];}
   const saved=await getSetting('activeRepertoireId');
   if(saved && state.repertoires.some(item=>item.id===saved && !item.archived)) state.activeRepertoireId=saved;
   if(!state.repertoires.some(item=>item.id===state.activeRepertoireId && !item.archived)) state.activeRepertoireId=state.repertoires.find(item=>!item.archived)?.id ?? LEGACY_REPERTOIRE_ID;
+  if (previousActiveRepertoireId !== state.activeRepertoireId) { state.blindSpotReport = null; state.blindSpotStatus = ''; }
   state.allPositions = await getAllPositions();
   state.positions=state.allPositions.filter(p=>(p.repertoireId??LEGACY_REPERTOIRE_ID)===state.activeRepertoireId).map(p=>({...p,schedule:hydrateSchedule(p.schedule)}));
   state.explorerFen = null; state.explorerSelectedKey = null; state.explorerLastMove = []; state.explorerExpanded = new Set(); state.explorerInitialized = false; state.explorerHistory = []; state.explorerHistoryIndex = 0;
