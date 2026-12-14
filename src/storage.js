@@ -113,16 +113,22 @@ export async function addReview(review) {
   return transaction('reviews', 'readwrite', store => store.add(record));
 }
 export async function getAllReviews() { return transaction('reviews', 'readonly', store => store.getAll()); }
-export async function deleteReview(id) {
+export async function undoReview(reviewId, restoredPosition) {
   const deletedAt = new Date().toISOString();
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(['reviews', 'syncTombstones'], 'readwrite');
-    tx.objectStore('reviews').delete(id);
-    tx.objectStore('syncTombstones').put({ id: 'sync_reviews:' + id, table: 'sync_reviews', recordId: String(id), deletedAt });
+    const tx = db.transaction(['positions', 'reviews', 'syncTombstones'], 'readwrite');
+    tx.objectStore('positions').put({ ...restoredPosition, updatedAt: deletedAt });
+    tx.objectStore('reviews').delete(reviewId);
+    tx.objectStore('syncTombstones').put({
+      id: 'sync_reviews:' + reviewId,
+      table: 'sync_reviews',
+      recordId: String(reviewId),
+      deletedAt
+    });
     tx.oncomplete = () => resolve(true);
     tx.onerror = () => reject(tx.error);
-    tx.onabort = () => reject(tx.error ?? new Error('Não foi possível remover a avaliação.'));
+    tx.onabort = () => reject(tx.error ?? new Error('Não foi possível desfazer a avaliação.'));
   });
 }
 export async function putReview(review) {
