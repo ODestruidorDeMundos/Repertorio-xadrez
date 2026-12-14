@@ -1,4 +1,5 @@
-import { normalizeFen, LEGACY_REPERTOIRE_ID } from './shared-transposition-utils.js';
+import { normalizeFen } from './pgn.js';
+import { LEGACY_REPERTOIRE_ID } from './storage.js';
 
 /**
  * Finds matching positions in other active repertoires.
