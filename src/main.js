@@ -577,16 +577,18 @@ function renderExplorer() {
     const group = findSharedTranspositions(state.explorerFen, state.activeRepertoireId, state.allPositions, state.repertoires)
       .find(item => item.repertoireId === sourceRepertoireId);
     const move = group?.moves.find(item => item.uci === uci && item.sourcePositionId === sourcePositionId);
-    const target = state.positions.find(position => {
+    const target = state.allPositions.find(position => {
       const positionFen = position.fen ?? position.positionKey;
-      return positionFen && normalizeFen(positionFen) === normalizeFen(state.explorerFen);
+      return (position.repertoireId ?? LEGACY_REPERTOIRE_ID) === state.activeRepertoireId
+        && positionFen && normalizeFen(positionFen) === normalizeFen(state.explorerFen);
     });
     if (!target || !move) { toast('Não foi possível localizar a posição ou a resposta compartilhada.'); return; }
     const merged = mergeSharedMove(target, move);
     if (merged === target) { toast('Esse lance já está cadastrado neste repertório.'); return; }
     try {
       await putPosition(merged);
-      state.positions = state.positions.map(position => position.id === merged.id ? merged : position);
+      state.positions = state.positions.map(position => position.id === merged.id
+        ? { ...position, acceptedMoves: merged.acceptedMoves } : position);
       state.allPositions = state.allPositions.map(position => position.id === merged.id ? merged : position);
       renderExplorer();
       toast('Lance compartilhado adicionado. Histórico FSRS preservado!');
