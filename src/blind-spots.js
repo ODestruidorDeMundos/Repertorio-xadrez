@@ -44,8 +44,15 @@ export function scanBlindSpots(graph, {
   // (different PGN routes/transpositions). Coverage must be checked across all
   // those representations, otherwise a known move can be mislabeled.
   const repertoireMovesByFen = new Map();
-  const allNodes = [...(graph?.nodes ?? []), ...roots];
-  for (const candidate of allNodes) {
+  const allNodes = new Map();
+  const pendingNodes = [...(graph?.nodes ?? []), ...roots];
+  while (pendingNodes.length) {
+    const candidate = pendingNodes.pop();
+    if (!candidate?.key || allNodes.has(candidate.key)) continue;
+    allNodes.set(candidate.key, candidate);
+    for (const edge of candidate.edges ?? []) if (edge?.target) pendingNodes.push(edge.target);
+  }
+  for (const candidate of allNodes.values()) {
     if (!candidate?.fen) continue;
     const key = normalizeFen(candidate.fen);
     if (!repertoireMovesByFen.has(key)) repertoireMovesByFen.set(key, new Set());
