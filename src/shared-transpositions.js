@@ -68,3 +68,23 @@ export function mergeSharedMove(position, move) {
     }]
   };
 }
+
+/** Move detector findings already covered elsewhere into a separate, actionable group. */
+export function classifySharedBlindSpots(blindSpots = [], activeRepertoireId, positions = [], repertoires = []) {
+  const missing = [];
+  const sharedKnowledge = [];
+  for (const item of blindSpots) {
+    const matches = findSharedTranspositions(item.fen, activeRepertoireId, positions, repertoires)
+      .flatMap(group => group.moves
+        .filter(move => move.uci === String(item.uci ?? '').toLowerCase())
+        .map(move => ({
+          repertoireId: group.repertoireId,
+          repertoireName: group.name,
+          opening: group.opening,
+          positionId: move.sourcePositionId
+        })));
+    if (matches.length) sharedKnowledge.push({ ...item, sharedSources: matches });
+    else missing.push(item);
+  }
+  return { blindSpots: missing, sharedKnowledge };
+}
