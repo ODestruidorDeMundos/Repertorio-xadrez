@@ -1,6 +1,6 @@
 # Repertório de Xadrez — V3
 
-Treinador local e gratuito de repertório de xadrez, com repetição espaçada FSRS-7. Não exige conta nem servidor: repertórios, revisões e histórico ficam no IndexedDB do navegador.
+Treinador gratuito de repertório de xadrez, com repetição espaçada FSRS-7. O IndexedDB mantém os dados locais e a integração opcional com Supabase prepara a sincronização entre dispositivos.
 
 ## O que já está implementado
 
@@ -46,7 +46,8 @@ npm run build
 - **Interface:** Vite + JavaScript nativo.
 - **Regras de xadrez:** `chess.js`.
 - **Agendamento:** `ts-fsrs v6`, implementação do FSRS-7.
-- **Persistência:** IndexedDB.
+- **Persistência principal:** IndexedDB.
+- **Sincronização opcional:** Supabase Auth + tabelas protegidas por RLS.
 - **Backup:** JSON.
 
 ## Limitações e validação pendente
@@ -59,8 +60,19 @@ npm run build
 
 ## Privacidade
 
-O aplicativo não envia seu repertório para um servidor. Os dados permanecem no armazenamento local do navegador. Exporte backups JSON antes de limpar os dados do site ou trocar de dispositivo.
+Sem entrar em uma conta, os dados permanecem somente no IndexedDB do navegador. Ao entrar, a integração Supabase sincroniza repertórios, posições e histórico entre dispositivos. O acesso às tabelas é protegido por RLS e cada conta acessa apenas seus próprios registros. Exporte backups JSON regularmente. Nesta primeira etapa, exclusões feitas em um dispositivo ainda não são propagadas como exclusões para os demais; evite excluir repertórios sincronizados até essa etapa ficar pronta.
 
 ## Licença
 
 A definir pelo mantenedor do repositório.
+
+
+## Configuração da sincronização
+
+1. No GitHub, abra **Settings → Secrets and variables → Actions → Variables**.
+2. Crie a variável `VITE_SUPABASE_URL` com a URL do projeto Supabase.
+3. Crie a variável `VITE_SUPABASE_PUBLISHABLE_KEY` com a Publishable Key do projeto.
+4. No Supabase, em **Authentication → URL Configuration**, inclua o endereço publicado do GitHub Pages em **Redirect URLs**.
+5. Aguarde a publicação da branch de teste. O botão de login envia um link mágico para o e-mail informado.
+
+A chave Publishable pode ser usada no navegador porque as tabelas exigem sessão autenticada e aplicam RLS. Nunca coloque uma chave `service_role` no frontend.
