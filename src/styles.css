@@ -382,3 +382,22 @@ footer{background:#0d0f11;border-color:#292e33}
   .cloud-controls { justify-content:flex-end; }
   .cloud-controls input { width:130px; }
 }
+
+
+/* Lichess-powered blind spot analysis */
+.blind-spot-panel{margin:14px 0;padding:17px;display:grid;gap:10px}
+.blind-spot-heading{display:flex;align-items:center;justify-content:space-between;gap:18px}
+.blind-spot-heading>div{min-width:0}
+.blind-spot-heading strong{display:block;margin-top:5px;font:700 16px Manrope,Inter,sans-serif;color:#f1f3f4}
+.blind-spot-heading p,.blind-spot-status,.blind-spot-meta,.blind-spot-empty{margin:6px 0 0;color:#aab2b8;font-size:10px;line-height:1.55}
+.blind-spot-heading .button{flex:none}
+.blind-spot-status{padding:8px 10px;border-radius:6px;background:#252a2f}
+.blind-spot-meta{color:#f2bd70}
+.blind-spot-results{display:grid;gap:7px}
+.blind-spot-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 12px;border:1px solid #414950;border-radius:7px;background:#202428}
+.blind-spot-row>div{display:grid;gap:4px;min-width:0}
+.blind-spot-row strong{color:#ffc36d;font:700 13px 'DM Mono',monospace}
+.blind-spot-row small{color:#aab2b8;font-size:9px;line-height:1.45;overflow-wrap:anywhere}
+.blind-spot-probability{flex:none;color:#f2bd70;font:700 17px 'DM Mono',monospace;text-align:right}
+.blind-spot-probability small{display:block;color:#929ba1;font:9px Inter,sans-serif;margin-top:3px}
+@media(max-width:560px){.blind-spot-panel{padding:12px}.blind-spot-heading{align-items:flex-start;flex-direction:column}.blind-spot-heading .button{width:100%}.blind-spot-row{align-items:flex-start}.blind-spot-probability{font-size:14px}}
