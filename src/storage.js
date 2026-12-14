@@ -1,5 +1,5 @@
 const DB_NAME = 'repertorio-xadrez-v3';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 export const LEGACY_REPERTOIRE_ID = 'legacy-default';
 
 let dbPromise;
@@ -21,7 +21,19 @@ export function openDatabase() {
         if (!positions.indexNames.contains('due')) positions.createIndex('due', 'due', { unique: false });
         if (!positions.indexNames.contains('opening')) positions.createIndex('opening', 'opening', { unique: false });
       }
-      if (!db.objectStoreNames.contains('reviews')) db.createObjectStore('reviews', { keyPath: 'id', autoIncrement: true });
+      if (!db.objectStoreNames.contains('reviews')) {
+        db.createObjectStore('reviews', { keyPath: 'id' });
+      } else if (event.oldVersion < 3) {
+        const oldReviews = tx.objectStore('reviews').getAll();
+        oldReviews.onsuccess = () => {
+          const records = oldReviews.result;
+          db.deleteObjectStore('reviews');
+          const migrated = db.createObjectStore('reviews', { keyPath: 'id' });
+          for (const record of records) {
+            migrated.put({ ...record, id: globalThis.crypto.randomUUID() });
+          }
+        };
+      }
       if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings', { keyPath: 'key' });
       const repertoires = db.objectStoreNames.contains('repertoires')
         ? tx.objectStore('repertoires')
@@ -70,12 +82,19 @@ export async function transaction(storeName, mode, operation) {
   });
 }
 
-export async function putPosition(position) { return transaction('positions', 'readwrite', store => store.put(position)); }
+export async function putPosition(position) {
+  return transaction('positions', 'readwrite', store => store.put({ ...position, updatedAt: new Date().toISOString() }));
+}
 export async function getAllPositions() { return transaction('positions', 'readonly', store => store.getAll()); }
 export async function deletePosition(id) { return transaction('positions', 'readwrite', store => store.delete(id)); }
-export async function addReview(review) { return transaction('reviews', 'readwrite', store => store.add(review)); }
+export async function addReview(review) {
+  const record = { ...review, id: review.id ?? globalThis.crypto.randomUUID(), updatedAt: new Date().toISOString() };
+  return transaction('reviews', 'readwrite', store => store.add(record));
+}
 export async function getAllReviews() { return transaction('reviews', 'readonly', store => store.getAll()); }
-export async function putRepertoire(repertoire) { return transaction('repertoires', 'readwrite', store => store.put(repertoire)); }
+export async function putRepertoire(repertoire) {
+  return transaction('repertoires', 'readwrite', store => store.put({ ...repertoire, updatedAt: new Date().toISOString() }));
+}
 export async function getAllRepertoires() { return transaction('repertoires', 'readonly', store => store.getAll()); }
 export async function setSetting(key, value) { return transaction('settings', 'readwrite', store => store.put({ key, value })); }
 export async function getSetting(key) {
