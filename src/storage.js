@@ -113,6 +113,18 @@ export async function addReview(review) {
   return transaction('reviews', 'readwrite', store => store.add(record));
 }
 export async function getAllReviews() { return transaction('reviews', 'readonly', store => store.getAll()); }
+export async function deleteReview(id) {
+  const deletedAt = new Date().toISOString();
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['reviews', 'syncTombstones'], 'readwrite');
+    tx.objectStore('reviews').delete(id);
+    tx.objectStore('syncTombstones').put({ id: 'sync_reviews:' + id, table: 'sync_reviews', recordId: String(id), deletedAt });
+    tx.oncomplete = () => resolve(true);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error('Não foi possível remover a avaliação.'));
+  });
+}
 export async function putReview(review) {
   const record = { ...review, id: String(review.id), updatedAt: review.updatedAt ?? new Date().toISOString() };
   return transaction('reviews', 'readwrite', store => store.put(record));
