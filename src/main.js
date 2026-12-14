@@ -12,7 +12,7 @@ import { scanBlindSpots, formatProbability } from './blind-spots.js';
 import { scopeExplorerGraph } from './analysis-scope.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '' };
+const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '' };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 
 function toast(message) {
@@ -432,7 +432,7 @@ function blindSpotPanelMarkup() {
     ? '<div class="blind-spot-results">' + rows.map((item, index) => {
         const total = item.whiteWins + item.draws + item.blackWins;
         const outcomes = total ? 'Brancas ' + formatProbability(item.whiteWins / total) + ' · Empates ' + formatProbability(item.draws / total) + ' · Pretas ' + formatProbability(item.blackWins / total) : 'Resultados não informados';
-        return '<article class="blind-spot-row"><div><strong>' + (index + 1) + '. ' + escapeHtml(item.san) + '</strong><small>' + escapeHtml(item.path.join(' · ')) + '</small><small>' + item.games.toLocaleString('pt-BR') + ' partidas · Frequência ' + formatProbability(item.frequency) + '</small><small>' + outcomes + '</small></div><span class="blind-spot-probability">' + formatProbability(item.occurrenceProbability) + '<small>chance acumulada</small></span></article>';
+        return '<button type="button" class="blind-spot-row" data-blind-spot-index="' + index + '" title="Ver esta posição no tabuleiro"><div><strong>' + (index + 1) + '. ' + escapeHtml(item.san) + '</strong><small>' + escapeHtml(item.path.join(' · ')) + '</small><small>' + item.games.toLocaleString('pt-BR') + ' partidas · Frequência ' + formatProbability(item.frequency) + '</small><small>' + outcomes + '</small></div><span class="blind-spot-probability">' + formatProbability(item.occurrenceProbability) + '<small>chance acumulada</small></span></button>';
       }).join('') + '</div>'
     : report ? '<p class="blind-spot-empty">Nenhum lance popular ausente do repertório foi identificado com os filtros atuais.</p>' : '';
   const reportMeta = report
@@ -533,7 +533,7 @@ function renderExplorer() {
     state.explorerHistoryIndex = 0;
   }
   state.boardFlipped = state.explorerFlipped;
-  state.selectedSquare = state.explorerSelectedSquare; state.legalTargets = [...state.explorerLegalTargets]; state.hintArrow = null;
+  state.selectedSquare = state.explorerSelectedSquare; state.legalTargets = [...state.explorerLegalTargets]; state.hintArrow = state.explorerBlindSpot?.uci ?? null;
   state.lastMoveSquares = [...state.explorerLastMove];
   state.explorerNodes = [];
   state.explorerEdges = [];
@@ -544,9 +544,31 @@ function renderExplorer() {
   ).join('');
   const transpositions = graph.nodes.reduce((count, node) => count + node.edges.filter(edge => edge.transposition).length, 0);
   const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
-  $('#view-root').innerHTML = '<div class="explorer-summary"><span>' + graph.nodes.filter(node => node.position).length + ' posições cadastradas</span><span>' + transpositions + ' transposições reconhecidas</span><span>' + graph.roots.length + ' início(s) de partida</span></div>' + blindSpotPanelMarkup() + '<div class="explorer-layout"><section class="card explorer-tree-card"><div class="card-top"><div><div class="eyebrow">ÁRVORE DE VARIANTES</div><strong>' + escapeHtml(active?.name ?? 'Repertório') + '</strong></div><button type="button" class="icon-button" id="tree-expand-roots">Expandir uma camada</button></div><div class="explorer-tree-scroll">' + treeMarkup + '</div></section><section class="card board-card explorer-board-card"><div class="card-top"><span class="pill">' + (state.explorerOffBook ? 'FORA DO REPERTÓRIO' : 'POSIÇÃO SELECIONADA') + '</span><span class="muted">' + escapeHtml(active?.color === 'b' ? 'Pretas' : active?.color === 'w' ? 'Brancas' : 'Ambas') + '</span></div>' + boardMarkup(state.explorerFen, true) + '<div class="board-controls"><button class="icon-button" id="explorer-back" type="button">← Voltar</button><button class="icon-button" id="explorer-forward" type="button">Avançar →</button><button class="icon-button" id="explorer-flip" type="button">↻ Girar</button><button class="icon-button" id="explorer-start" type="button">⌂ Início</button></div><div class="explorer-move-feedback">' + (state.explorerOffBook ? 'Esse lance é legal, mas não encontrei uma continuação cadastrada a partir dele. Você pode continuar explorando livremente.' : state.explorerMatchedEdgeKeys.length ? 'Continuação encontrada: as linhas correspondentes estão destacadas na árvore.' : 'Faça um lance no tabuleiro para localizar automaticamente as linhas que continuam.') + '</div><div class="explorer-fen"><span>FEN DA POSIÇÃO</span><code>' + escapeHtml(state.explorerFen) + '</code></div></section></div>';
+  $('#view-root').innerHTML = '<div class="explorer-summary"><span>' + graph.nodes.filter(node => node.position).length + ' posições cadastradas</span><span>' + transpositions + ' transposições reconhecidas</span><span>' + graph.roots.length + ' início(s) de partida</span></div>' + blindSpotPanelMarkup() + '<div class="explorer-layout"><section class="card explorer-tree-card"><div class="card-top"><div><div class="eyebrow">ÁRVORE DE VARIANTES</div><strong>' + escapeHtml(active?.name ?? 'Repertório') + '</strong></div><button type="button" class="icon-button" id="tree-expand-roots">Expandir uma camada</button></div><div class="explorer-tree-scroll">' + treeMarkup + '</div></section><section class="card board-card explorer-board-card"><div class="card-top"><span class="pill">' + (state.explorerOffBook ? 'FORA DO REPERTÓRIO' : 'POSIÇÃO SELECIONADA') + '</span><span class="muted">' + escapeHtml(active?.color === 'b' ? 'Pretas' : active?.color === 'w' ? 'Brancas' : 'Ambas') + '</span></div>' + boardMarkup(state.explorerFen, true) + '<div class="board-controls"><button class="icon-button" id="explorer-back" type="button">← Voltar</button><button class="icon-button" id="explorer-forward" type="button">Avançar →</button><button class="icon-button" id="explorer-flip" type="button">↻ Girar</button><button class="icon-button" id="explorer-start" type="button">⌂ Início</button></div><div class="explorer-move-feedback">' + (state.explorerBlindSpot ? 'Ponto cego: ' + escapeHtml(state.explorerBlindSpot.san) + ' é uma resposta popular que ainda não está cadastrada. A seta marca o lance no tabuleiro.' : (state.explorerOffBook ? 'Esse lance é legal, mas não encontrei uma continuação cadastrada a partir dele. Você pode continuar explorando livremente.' : state.explorerMatchedEdgeKeys.length ? 'Continuação encontrada: as linhas correspondentes estão destacadas na árvore.' : 'Faça um lance no tabuleiro para localizar automaticamente as linhas que continuam.')) + '</div><div class="explorer-fen"><span>FEN DA POSIÇÃO</span><code>' + escapeHtml(state.explorerFen) + '</code></div></section></div>';
   $('#blind-spot-start')?.addEventListener('input', event => { state.blindSpotStartMoves = event.target.value; });
   $('#blind-spot-scan')?.addEventListener('click', () => runBlindSpotAnalysis(graph, state.blindSpotStartMoves));
+  $('#view-root').querySelectorAll('[data-blind-spot-index]').forEach(button => button.addEventListener('click', () => {
+    const item = state.blindSpotReport?.blindSpots?.[Number(button.dataset.blindSpotIndex)];
+    if (!item?.fen) return;
+    const node = (item.nodeKey && graph.byKey.get(item.nodeKey))
+      || graph.nodes.find(candidate => normalizeFen(candidate.fen) === normalizeFen(item.fen))
+      || graph.roots.find(candidate => normalizeFen(candidate.fen) === normalizeFen(item.fen));
+    const key = node?.key ?? item.nodeKey ?? null;
+    state.explorerFen = item.fen;
+    state.explorerSelectedKey = key;
+    state.explorerBlindSpot = { san: item.san, uci: item.uci, fen: item.fen };
+    state.explorerOffBook = false;
+    state.explorerMatchedEdgeKeys = [];
+    state.explorerSelectedSquare = null;
+    state.explorerLegalTargets = [];
+    state.explorerLastMove = [];
+    state.explorerHistory = state.explorerHistory.slice(0, state.explorerHistoryIndex + 1);
+    state.explorerHistory.push({ fen: item.fen, key, lastMove: [] });
+    state.explorerHistoryIndex = state.explorerHistory.length - 1;
+    if (key) state.explorerExpanded.add(key);
+    renderExplorer();
+    $('#interactive-board')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }));
   $('#explorer-back').disabled = state.explorerHistoryIndex <= 0;
   const explorerBoard = $('#interactive-board');
   explorerBoard?.addEventListener('click', event => {
