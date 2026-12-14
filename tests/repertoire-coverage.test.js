@@ -12,9 +12,10 @@ const nextWhiteFen = '8/8/8/8/8/8/4k3/4K3 w - - 1 2';
 
 describe('calculateRepertoireCoverage', () => {
   it('counts only opponent moves and treats missing opponent moves as uncovered', () => {
-    const covered = node('covered', blackFen);
+    const finish = node('finish', nextWhiteFen);
+    const covered = node('covered', blackFen, [['e2e3', finish]]);
     const root = node('root', whiteRootFen, [['e1e2', covered]]);
-    const graph = { roots: [root], nodes: [root, covered] };
+    const graph = { roots: [root], nodes: [root, covered, finish] };
     const stats = new Map([
       [whiteRootFen.split(' ').slice(0, 4).join(' '), { moves: [{ uci: 'e1e2', games: 100 }] }],
       [blackFen.split(' ').slice(0, 4).join(' '), { moves: [{ uci: 'e2e3', games: 80 }, { uci: 'e2d3', games: 20 }] }]
@@ -47,14 +48,15 @@ describe('calculateRepertoireCoverage', () => {
   });
 
   it('merges transpositions by normalized FEN instead of counting them twice', () => {
-    const sharedA = node('shared-a', blackFen);
-    const sharedB = node('shared-b', blackFen);
+    const finish = node('finish', nextWhiteFen);
+    const sharedA = node('shared-a', blackFen, [['e2e3', finish]]);
+    const sharedB = node('shared-b', blackFen, [['e2e3', finish]]);
     const root = node('root', whiteRootFen, [['e1e2', sharedA], ['e1d2', sharedB]]);
     const stats = new Map([
       [whiteRootFen.split(' ').slice(0, 4).join(' '), { moves: [{ uci: 'e1e2', games: 50 }, { uci: 'e1d2', games: 50 }] }],
       [blackFen.split(' ').slice(0, 4).join(' '), { moves: [{ uci: 'e2e3', games: 100 }] }]
     ]);
-    const result = calculateRepertoireCoverage({ roots: [root], nodes: [root, sharedA, sharedB] }, stats, { repertoireColor: 'white', maxPlies: 2 });
+    const result = calculateRepertoireCoverage({ roots: [root], nodes: [root, sharedA, sharedB, finish] }, stats, { repertoireColor: 'white', maxPlies: 2 });
     expect(result.coveredMass).toBeCloseTo(1);
     expect(result.coverage).toBeCloseTo(1);
   });
