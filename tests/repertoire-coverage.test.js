@@ -1,66 +1,121 @@
 import { describe, expect, it } from 'vitest';
 import { calculateRepertoireCoverage } from '../src/repertoire-coverage.js';
 
-function node(key, fen, edges = []) {
-  const result = { key, fen, edges: [] };
-  result.edges = edges.map(([uci, target]) => ({ uci, target }));
-  return result;
+function node(key, fen, edges = [], position = null) {
+  return {
+    key,
+    fen,
+    position,
+    edges: edges.map(([uci, target]) => ({ uci, target }))
+  };
 }
-const whiteRootFen = '8/8/8/8/8/8/4k3/4K3 w - - 0 1';
-const blackFen = '8/8/8/8/8/8/4k3/4K3 b - - 0 1';
-const nextWhiteFen = '8/8/8/8/8/8/4k3/4K3 w - - 1 2';
+
+const whiteRootFen = '4k3/8/8/8/8/8/8/4K3 w - - 0 1';
+const blackAfterE2 = '4k3/8/8/8/8/8/4K3/8 b - - 1 1';
+const blackAfterD2 = '4k3/8/8/8/8/8/3K4/8 b - - 1 1';
+const afterBlackE7 = '8/4k3/8/8/8/8/4K3/8 w - - 2 2';
+
+const key = fen => fen.split(' ').slice(0, 4).join(' ');
 
 describe('calculateRepertoireCoverage', () => {
-  it('counts only opponent moves and treats missing opponent moves as uncovered', () => {
-    const finish = node('finish', nextWhiteFen);
-    const covered = node('covered', blackFen, [['e2e3', finish]]);
-    const root = node('root', whiteRootFen, [['e1e2', covered]]);
-    const graph = { roots: [root], nodes: [root, covered, finish] };
+  it('counts opponent moves by their complete Lichess probability distribution', () => {
+    const finish = node('finish', afterBlackE7);
+    const afterOwnMove = node('after-own', blackAfterE2, [['e8e7', finish]]);
+    const root = node('root', whiteRootFen, [['e1e2', afterOwnMove]]);
+    const graph = { roots: [root], nodes: [root, afterOwnMove, finish] };
     const stats = new Map([
-      [whiteRootFen.split(' ').slice(0, 4).join(' '), { moves: [{ uci: 'e1e2', games: 100 }] }],
-      [blackFen.split(' ').slice(0, 4).join(' '), { moves: [{ uci: 'e2e3', games: 80 }, { uci: 'e2d3', games: 20 }] }]
+      [key(whiteRootFen), { moves: [{ uci: 'e1e2', games: 100 }] }],
+      [key(blackAfterE2), { total: 100, moves: [{ uci: 'e8e7', games: 80 }, { uci: 'e8d8', games: 20 }] }]
     ]);
+
     const result = calculateRepertoireCoverage(graph, stats, { repertoireColor: 'white', maxPlies: 2 });
     expect(result.coverage).toBeCloseTo(0.8);
+    expect(result.coveredMass).toBeCloseTo(0.8);
     expect(result.uncoveredMass).toBeCloseTo(0.2);
   });
 
-  it('weights only saved own alternatives by their Lichess frequency', () => {
-    const rareBlackFen = '8/8/8/8/8/8/3k4/4K3 b - - 0 1';
-    const finish = node('finish', nextWhiteFen);
-    const afterPopular = node('popular', blackFen, [['e2e3', finish]]);
-    const afterRare = node('rare', rareBlackFen);
-    const root = node('root', whiteRootFen, [['e1e2', afterPopular], ['e1d2', afterRare]]);
+  it('recognizes every acceptedMoves answer even when the explorer has no edge for it', () => {
+    const finish = node('finish', afterBlackE7);
+    const afterPopular = node('popular', blackAfterE2, [['e8e7', finish]]);
+    const afterRare = node('rare', blackAfterD2);
+    const root = node('root', whiteRootFen, [], {
+      expectedUci: 'e1e2',
+      acceptedMoves: [{ uci: 'e1e2' }, { uci: 'e1d2' }]
+    });
     const graph = { roots: [root], nodes: [root, afterPopular, afterRare, finish] };
     const stats = new Map([
-      [whiteRootFen.split(' ').slice(0, 4).join(' '), { moves: [{ uci: 'e1e2', games: 90 }, { uci: 'e1d2', games: 10 }, { uci: 'e1f2', games: 900 }] }],
-      [blackFen.split(' ').slice(0, 4).join(' '), { moves: [{ uci: 'e2e3', games: 100 }] }],
-      [rareBlackFen.split(' ').slice(0, 4).join(' '), { moves: [{ uci: 'd2d3', games: 100 }] }]
+      [key(whiteRootFen), { moves: [
+        { uci: 'e1e2', games: 90 },
+        { uci: 'e1d2', games: 10 },
+        { uci: 'e1f2', games: 900 }
+      ] }],
+      [key(blackAfterE2), { moves: [{ uci: 'e8e7', games: 100 }] }],
+      [key(blackAfterD2), { moves: [{ uci: 'e8d8', games: 100 }] }]
     ]);
+
     const result = calculateRepertoireCoverage(graph, stats, { repertoireColor: 'white', maxPlies: 2 });
     expect(result.coveredMass).toBeCloseTo(0.9);
     expect(result.uncoveredMass).toBeCloseTo(0.1);
     expect(result.coverage).toBeCloseTo(0.9);
   });
 
+  it('uses expectedUci as a saved answer when acceptedMoves is absent', () => {
+    const afterOwnMove = node('after-own', blackAfterE2);
+    const root = node('root', whiteRootFen, [], { expectedUci: 'e1e2' });
+    const graph = { roots: [root], nodes: [root, afterOwnMove] };
+    const stats = new Map([
+      [key(whiteRootFen), { moves: [{ uci: 'e1e2', games: 100 }] }],
+      [key(blackAfterE2), { moves: [{ uci: 'e8e7', games: 100 }] }]
+    ]);
+
+    const result = calculateRepertoireCoverage(graph, stats, { repertoireColor: 'white', maxPlies: 1 });
+    expect(result.coveredMass).toBeCloseTo(1);
+    expect(result.coverage).toBeCloseTo(1);
+  });
+
+  it('counts probability omitted from the move list as uncovered, not as covered', () => {
+    const finish = node('finish', afterBlackE7);
+    const afterOwnMove = node('after-own', blackAfterE2, [['e8e7', finish]]);
+    const root = node('root', whiteRootFen, [['e1e2', afterOwnMove]]);
+    const stats = new Map([
+      [key(whiteRootFen), { moves: [{ uci: 'e1e2', games: 100 }] }],
+      [key(blackAfterE2), { total: 100, moves: [{ uci: 'e8e7', games: 70 }, { uci: 'e8d8', games: 20 }] }]
+    ]);
+
+    const result = calculateRepertoireCoverage({ roots: [root], nodes: [root, afterOwnMove, finish] }, stats, {
+      repertoireColor: 'white',
+      maxPlies: 2
+    });
+    expect(result.coveredMass).toBeCloseTo(0.7);
+    expect(result.uncoveredMass).toBeCloseTo(0.3);
+    expect(result.coverage).toBeCloseTo(0.7);
+  });
+
   it('reports missing statistics as unknown instead of uncovered', () => {
-    const root = node('root', whiteRootFen, []);
-    const result = calculateRepertoireCoverage({ roots: [root], nodes: [root] }, new Map(), { repertoireColor: 'white' });
+    const root = node('root', whiteRootFen);
+    const result = calculateRepertoireCoverage({ roots: [root], nodes: [root] }, new Map(), {
+      repertoireColor: 'white',
+      maxPlies: 1
+    });
     expect(result.coverage).toBeNull();
     expect(result.unknownMass).toBe(1);
     expect(result.dataCompleteness).toBe(0);
   });
 
-  it('merges transpositions by normalized FEN instead of counting them twice', () => {
-    const finish = node('finish', nextWhiteFen);
-    const sharedA = node('shared-a', blackFen, [['e2e3', finish]]);
-    const sharedB = node('shared-b', blackFen, [['e2e3', finish]]);
-    const root = node('root', whiteRootFen, [['e1e2', sharedA], ['e1d2', sharedB]]);
+  it('merges transposed roots with the same normalized FEN instead of counting twice', () => {
+    const rootA = node('root-a', whiteRootFen);
+    const rootB = node('root-b', '4k3/8/8/8/8/8/8/4K3 w - - 12 30');
+    const afterOwnMoveA = node('after-a', blackAfterE2, [['e8e7', node('finish-a', afterBlackE7)]]);
+    const afterOwnMoveB = node('after-b', '4k3/8/8/8/8/8/4K3/8 b - - 12 30', [['e8e7', node('finish-b', '8/4k3/8/8/8/8/4K3/8 w - - 13 31')]]);
+    rootA.edges.push({ uci: 'e1e2', target: afterOwnMoveA });
+    rootB.edges.push({ uci: 'e1e2', target: afterOwnMoveB });
+    const graph = { roots: [rootA, rootB], nodes: [rootA, rootB, afterOwnMoveA, afterOwnMoveB] };
     const stats = new Map([
-      [whiteRootFen.split(' ').slice(0, 4).join(' '), { moves: [{ uci: 'e1e2', games: 50 }, { uci: 'e1d2', games: 50 }] }],
-      [blackFen.split(' ').slice(0, 4).join(' '), { moves: [{ uci: 'e2e3', games: 100 }] }]
+      [key(whiteRootFen), { moves: [{ uci: 'e1e2', games: 100 }] }],
+      [key(blackAfterE2), { moves: [{ uci: 'e8e7', games: 100 }] }]
     ]);
-    const result = calculateRepertoireCoverage({ roots: [root], nodes: [root, sharedA, sharedB, finish] }, stats, { repertoireColor: 'white', maxPlies: 2 });
+
+    const result = calculateRepertoireCoverage(graph, stats, { repertoireColor: 'white', maxPlies: 2 });
     expect(result.coveredMass).toBeCloseTo(1);
     expect(result.coverage).toBeCloseTo(1);
   });
