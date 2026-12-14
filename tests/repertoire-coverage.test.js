@@ -26,17 +26,21 @@ describe('calculateRepertoireCoverage', () => {
   });
 
   it('weights only saved own alternatives by their Lichess frequency', () => {
-    const afterPopular = node('popular', blackFen);
-    const afterRare = node('rare', blackFen);
+    const rareBlackFen = '8/8/8/8/8/8/3k4/4K3 b - - 0 1';
+    const finish = node('finish', nextWhiteFen);
+    const afterPopular = node('popular', blackFen, [['e2e3', finish]]);
+    const afterRare = node('rare', rareBlackFen);
     const root = node('root', whiteRootFen, [['e1e2', afterPopular], ['e1d2', afterRare]]);
-    const graph = { roots: [root], nodes: [root, afterPopular, afterRare] };
+    const graph = { roots: [root], nodes: [root, afterPopular, afterRare, finish] };
     const stats = new Map([
       [whiteRootFen.split(' ').slice(0, 4).join(' '), { moves: [{ uci: 'e1e2', games: 90 }, { uci: 'e1d2', games: 10 }, { uci: 'e1f2', games: 900 }] }],
-      [blackFen.split(' ').slice(0, 4).join(' '), { moves: [{ uci: 'e2e3', games: 1 }] }]
+      [blackFen.split(' ').slice(0, 4).join(' '), { moves: [{ uci: 'e2e3', games: 100 }] }],
+      [rareBlackFen.split(' ').slice(0, 4).join(' '), { moves: [{ uci: 'd2d3', games: 100 }] }]
     ]);
-    const result = calculateRepertoireCoverage(graph, stats, { repertoireColor: 'white', maxPlies: 1 });
-    expect(result.coveredMass).toBeCloseTo(1);
-    expect(result.uncoveredMass).toBe(0);
+    const result = calculateRepertoireCoverage(graph, stats, { repertoireColor: 'white', maxPlies: 2 });
+    expect(result.coveredMass).toBeCloseTo(0.9);
+    expect(result.uncoveredMass).toBeCloseTo(0.1);
+    expect(result.coverage).toBeCloseTo(0.9);
   });
 
   it('reports missing statistics as unknown instead of uncovered', () => {
