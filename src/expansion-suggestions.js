@@ -16,13 +16,15 @@ function collectNodes(graph) {
   const nodes = new Map();
   const paths = new Map();
   const queue = (graph?.roots ?? []).map(node => ({ node, path: [] }));
+  const visited = new Set();
   while (queue.length) {
     const { node, path } = queue.shift();
-    if (!node?.key || !node?.fen) continue;
+    if (!node?.key || !node?.fen || visited.has(node.key)) continue;
+    visited.add(node.key);
     if (!nodes.has(node.key)) nodes.set(node.key, node);
-    if (!paths.has(node.key) || path.length < paths.get(node.key).length) paths.set(node.key, path);
+    paths.set(node.key, path);
     for (const edge of node.edges ?? []) {
-      if (edge?.target) queue.push({ node: edge.target, path: [...path, edge.san] });
+      if (edge?.target && !visited.has(edge.target.key)) queue.push({ node: edge.target, path: [...path, edge.san] });
     }
   }
   for (const node of graph?.nodes ?? []) if (node?.key && node?.fen && !nodes.has(node.key)) nodes.set(node.key, node);
