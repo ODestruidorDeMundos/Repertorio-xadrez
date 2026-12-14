@@ -126,6 +126,7 @@ export function calculateRepertoireCoverage(graph, statsByFen, {
   let uncoveredMass = 0;
   let unknownMass = 0;
   let missingStatistics = 0;
+  const progress = [];
 
   for (let ply = 0; ply < maxPlies && layer.size; ply += 1) {
     const next = new Map();
@@ -187,6 +188,16 @@ export function calculateRepertoireCoverage(graph, statsByFen, {
     }
 
     layer = next;
+    const coveredAtPly = [...layer.values()].reduce((total, value) => total + value, 0);
+    const knownAtPly = coveredAtPly + uncoveredMass;
+    progress.push({
+      ply: ply + 1,
+      coveredMass: coveredAtPly,
+      uncoveredMass,
+      unknownMass,
+      coverage: knownAtPly > 0 ? coveredAtPly / knownAtPly : null,
+      dataCompleteness: Math.max(0, Math.min(1, knownAtPly))
+    });
   }
 
   // Probability mass that survives all plies is fully covered through the horizon.
@@ -199,6 +210,7 @@ export function calculateRepertoireCoverage(graph, statsByFen, {
     unknownMass,
     dataCompleteness: Math.max(0, Math.min(1, knownMass)),
     missingStatistics,
-    maxPlies
+    maxPlies,
+    progress
   };
 }
