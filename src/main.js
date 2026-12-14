@@ -1,7 +1,7 @@
 import './styles.css';
 import { cloudConfigured, supabase, sendMagicLink, signOutCloud, syncAll } from './cloud.js';
 import { Chess } from 'chess.js';
-import { addReview, deleteReview, deleteRepertoireData, exportData, getAllPositions, getAllRepertoires, getAllReviews, importData, putPosition, putRepertoire, getSetting, setSetting, LEGACY_REPERTOIRE_ID } from './storage.js';
+import { addReview, undoReview, deleteRepertoireData, exportData, getAllPositions, getAllRepertoires, getAllReviews, importData, putPosition, putRepertoire, getSetting, setSetting, LEGACY_REPERTOIRE_ID } from './storage.js';
 import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } from './scheduler.js';
 import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
 import { buildExplorerGraph, countUniqueExplorerPositions, findExplorerMoveEdges, formatExplorerMoveLabel } from './explorer.js';
@@ -45,17 +45,19 @@ function chooseCard() {
     state.hintArrow = null;
   }
 }
-function cardMoveNumber(card) {
-  const line = (card?.lines ?? []).find(item => Array.isArray(item.replayMoves));
-  const replayMoves = Array.isArray(card?.replayMoves) ? card.replayMoves : line?.replayMoves;
-  const startFen = card?.replayStartFen ?? line?.replayStartFen;
-  if (Array.isArray(replayMoves) && startFen) {
+function cardMoveLabel(card) {
+  const numbers = new Set();
+  const addContext = (replayMoves, startFen) => {
+    if (!Array.isArray(replayMoves) || !startFen) return;
     const parts = String(startFen).trim().split(/\s+/);
     const fullmove = Math.max(1, Number(parts[5]) || 1);
     const startingPly = (fullmove - 1) * 2 + (parts[1] === 'b' ? 2 : 1);
-    return Math.ceil((startingPly + replayMoves.length) / 2);
-  }
-  return Math.ceil(Number(card?.ply || 1) / 2);
+    numbers.add(Math.ceil((startingPly + replayMoves.length) / 2));
+  };
+  addContext(card?.replayMoves, card?.replayStartFen);
+  for (const line of card?.lines ?? []) addContext(line.replayMoves, line.replayStartFen);
+  if (!numbers.size) numbers.add(Math.ceil(Number(card?.ply || 1) / 2));
+  return [...numbers].sort((a, b) => a - b).join(' / ');
 }
 function expectedMoveUci(card) {
   return (card?.acceptedMoves ?? []).find(answer => answer.uci)?.uci ?? card?.expectedUci ?? null;
@@ -228,7 +230,7 @@ function startLinePlayback() {
       state.playbackTimer = null;
       renderStudy();
       const feedback = $('#feedback');
-      if (feedback) feedback.textContent = 'Chegamos ao lance ' + cardMoveNumber(card) + '. Agora tente lembrar o lance do repertório.';
+      if (feedback) feedback.textContent = 'Chegamos ao lance ' + cardMoveLabel(card) + '. Agora tente lembrar o lance do repertório.';
       return;
     }
     const uci = card.replayMoves[state.replayIndex++];
@@ -251,9 +253,10 @@ function startLinePlayback() {
 function renderStudy() {
   chooseCard();
   if (!state.current) {
-    $('#view-root').innerHTML = `<div class="empty-state"><div class="empty-icon">♞</div><h2>Seu repertório está em dia!</h2><p>Não há posições pendentes para revisar neste momento. Quando chegar o próximo vencimento, o treino aparecerá aqui automaticamente.</p><div class="empty-next-review"><span>PRÓXIMA SESSÃO DE TREINO</span><strong id="next-review-countdown">${escapeHtml(nextReviewLabel())}</strong></div><button class="button" id="empty-import">＋ Importar PGN</button></div>`;
+    $('#view-root').innerHTML = `<div class="empty-state"><div class="empty-icon">♞</div><h2>Seu repertório está em dia!</h2><p>Não há posições pendentes para revisar neste momento. Quando chegar o próximo vencimento, o treino aparecerá aqui automaticamente.</p><div class="empty-next-review"><span>PRÓXIMA SESSÃO DE TREINO</span><strong id="next-review-countdown">${escapeHtml(nextReviewLabel())}</strong></div>${state.lastRatedReview ? '<button type="button" class="button button-quiet undo-review-button" id="undo-last-review">↶ Desfazer última avaliação</button>' : ''}<button class="button" id="empty-import">＋ Importar PGN</button></div>`;
     $('#empty-import')?.addEventListener('click', () => $('#pgn-file').click());
     renderWorkspaceRails();
+    $('#undo-last-review')?.addEventListener('click', undoLastReview);
     return;
   }
   const card = state.current;
@@ -352,7 +355,6 @@ async function undoLastReview() {
     return;
   }
   try {
-    await deleteReview(review.id);
     const restored = {
       ...card,
       schedule: hydrateSchedule(review.previousSchedule),
@@ -360,7 +362,7 @@ async function undoLastReview() {
       lapses: review.previousLapses,
       updatedAt: new Date().toISOString()
     };
-    await putPosition(restored);
+    await undoReview(review.id, restored);
     await loadPositions();
     state.current = state.positions.find(item => String(item.id) === String(review.positionId)) ?? null;
     state.revealed = false;
