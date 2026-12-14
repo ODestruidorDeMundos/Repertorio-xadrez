@@ -40,6 +40,19 @@ export function scanBlindSpots(graph, {
 
   const opponentColors = repertoireColor === 'white' ? new Set(['b'])
     : repertoireColor === 'black' ? new Set(['w']) : new Set(['w', 'b']);
+  // The explorer graph is path-oriented: one FEN can have several node objects
+  // (different PGN routes/transpositions). Coverage must be checked across all
+  // those representations, otherwise a known move can be mislabeled.
+  const repertoireMovesByFen = new Map();
+  const allNodes = [...(graph?.nodes ?? []), ...roots];
+  for (const candidate of allNodes) {
+    if (!candidate?.fen) continue;
+    const key = normalizeFen(candidate.fen);
+    if (!repertoireMovesByFen.has(key)) repertoireMovesByFen.set(key, new Set());
+    for (const edge of candidate.edges ?? []) {
+      if (edge?.uci) repertoireMovesByFen.get(key).add(String(edge.uci).trim().toLowerCase());
+    }
+  }
   const queue = roots.map(node => ({ node, probability: 1, path: [] }));
   const bestProbability = new Map();
   const blindSpots = [];
@@ -58,6 +71,7 @@ export function scanBlindSpots(graph, {
     const edges = node.edges ?? [];
     if (opponentColors.has(sideToMove)) {
       const moves = getMoveStats(readStats(statsByFen, node.fen));
+      const coveredMoves = repertoireMovesByFen.get(normalizeFen(node.fen)) ?? new Set();
       if (!moves) {
         missingStatistics++;
         for (const edge of edges) queue.push({ node: edge.target, probability: current.probability, path: [...current.path, edge.san] });
@@ -66,8 +80,8 @@ export function scanBlindSpots(graph, {
       scannedPositions++;
       for (const move of moves) {
         const occurrenceProbability = current.probability * move.frequency;
-        const coveredEdges = edges.filter(edge => edge.uci === move.uci);
-        if (!coveredEdges.length && (move.frequency >= minMoveFrequency || occurrenceProbability >= minReachProbability)) {
+        const coveredEdges = edges.filter(edge => String(edge.uci ?? '').trim().toLowerCase() === move.uci.trim().toLowerCase());
+        if (!coveredMoves.has(move.uci.trim().toLowerCase()) && (move.frequency >= minMoveFrequency || occurrenceProbability >= minReachProbability)) {
           blindSpots.push({
             fen: node.fen,
             nodeKey: node.key,
