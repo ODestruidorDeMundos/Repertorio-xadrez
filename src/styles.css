@@ -466,3 +466,5 @@ footer{background:#0d0f11;border-color:#292e33}
 .coverage-drop-row strong{font:700 12px 'DM Mono',monospace;color:#f2eee8}
 .coverage-drop-row small{font-size:10px;color:#aab2b8}
 .coverage-drop-row>b{font:700 13px 'DM Mono',monospace;color:#f0b36f;white-space:nowrap}
+
+.undo-review-button { width: 100%; margin: 0 0 12px; justify-content: center; }
