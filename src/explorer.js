@@ -146,3 +146,14 @@ export function buildExplorerGraph(positions = []) {
   const roots = [...rootsByFen.values()];
   return { roots, nodes, byKey, principalByFen };
 }
+
+/** Count stored cards once, even when the path-oriented tree repeats them. */
+export function countUniqueExplorerPositions(graph) {
+  const ids = new Set();
+  for (const node of graph?.nodes ?? []) {
+    if (!node?.position) continue;
+    const position = node.position;
+    ids.add(position.id ?? normalizeFen(position.fen ?? position.positionKey ?? node.fen));
+  }
+  return ids.size;
+}
