@@ -56,8 +56,18 @@ export function scanBlindSpots(graph, {
     if (!candidate?.fen) continue;
     const key = normalizeFen(candidate.fen);
     if (!repertoireMovesByFen.has(key)) repertoireMovesByFen.set(key, new Set());
+    const covered = repertoireMovesByFen.get(key);
+    // Cards preserve every accepted answer even when the path-oriented
+    // explorer cannot represent every answer as an outgoing tree edge.
+    const acceptedMoves = candidate.position?.acceptedMoves ?? [];
+    for (const answer of acceptedMoves) {
+      if (answer?.uci) covered.add(String(answer.uci).trim().toLowerCase());
+    }
+    if (candidate.position?.expectedUci) {
+      covered.add(String(candidate.position.expectedUci).trim().toLowerCase());
+    }
     for (const edge of candidate.edges ?? []) {
-      if (edge?.uci) repertoireMovesByFen.get(key).add(String(edge.uci).trim().toLowerCase());
+      if (edge?.uci) covered.add(String(edge.uci).trim().toLowerCase());
     }
   }
   const queue = roots.map(node => ({ node, probability: 1, path: [] }));
