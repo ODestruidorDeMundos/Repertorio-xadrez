@@ -32,11 +32,9 @@ async function syncStore(table, localRecords, saveLocal, foreignKey) {
   let downloaded = 0, uploaded = 0;
   for (const [id, row] of remoteById) {
     const local = localById.get(id);
-    if (!local || newer(row.payload, { ...row, updated_at: row.updated_at })) {
-      if (!local || (Date.parse(row.updated_at) || 0) > (Date.parse(local.updatedAt) || 0)) {
-        await saveLocal(row.payload);
-        downloaded++;
-      }
+    if (!local || (Date.parse(row.updated_at) || 0) > (Date.parse(local.updatedAt) || 0)) {
+      await saveLocal(row.payload);
+      downloaded++;
     }
   }
   const refreshed = await localRecords();
