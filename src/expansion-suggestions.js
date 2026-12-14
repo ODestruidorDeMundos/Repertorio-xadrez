@@ -58,7 +58,7 @@ export function findExpansionSuggestions(graph, statsByFen, {
   const bestPathLengthByFen = new Map();
   for (const node of nodes) {
     const fen = node.fen;
-    const side = String(fen).trim().split(/\\s+/)[1];
+    const side = String(fen).trim().split(/\s+/)[1];
     const isOwnerTurn = repertoireColor === 'both'
       || (repertoireColor === 'white' && side === 'w')
       || (repertoireColor === 'black' && side === 'b');
