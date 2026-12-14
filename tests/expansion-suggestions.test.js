@@ -19,6 +19,13 @@ describe('expansion suggestions', () => {
     expect(result[0]).toMatchObject({ san: 'Nd2', positionId: 'p1', frequency: 0.2 });
   });
 
+  it('does not suggest unrelated first moves from the standard initial position', () => {
+    const start = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+    const root = node('start', start, { id: 'start-card', acceptedMoves: [{ san: 'e4', uci: 'e2e4' }] });
+    const stats = new Map([[start, { total: 100, moves: [{ san: 'd4', uci: 'd2d4', white: 40, draws: 10, black: 10 }] }]]);
+    expect(findExpansionSuggestions({ roots: [root], nodes: [root] }, stats, { repertoireColor: 'white', minGames: 1 })).toEqual([]);
+  });
+
   it('does not suggest moves for the opponent side in a white repertoire', () => {
     const root = node('n1', FEN_BLACK, { id: 'p2', acceptedMoves: [] });
     const stats = new Map([[FEN_BLACK, { total: 100, moves: [{ san: 'Nf6', uci: 'g8f6', white: 20, draws: 10, black: 10 }] }]]);
