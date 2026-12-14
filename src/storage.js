@@ -1,5 +1,5 @@
 const DB_NAME = 'repertorio-xadrez-v3';
-const DB_VERSION = 3;
+const DB_VERSION = 4;
 export const LEGACY_REPERTOIRE_ID = 'legacy-default';
 
 let dbPromise;
@@ -33,6 +33,10 @@ export function openDatabase() {
             migrated.put({ ...record, id: globalThis.crypto.randomUUID() });
           }
         };
+      }
+      if (!db.objectStoreNames.contains('lichessCache')) {
+        const cache = db.createObjectStore('lichessCache', { keyPath: 'key' });
+        cache.createIndex('expiresAt', 'expiresAt', { unique: false });
       }
       if (!db.objectStoreNames.contains('settings')) db.createObjectStore('settings', { keyPath: 'key' });
       const repertoires = db.objectStoreNames.contains('repertoires')
@@ -175,5 +179,32 @@ export async function deleteRepertoireData(repertoireId) {
     tx.oncomplete = () => resolve({ positions: removedPositions, reviews: removedReviews });
     tx.onerror = () => reject(tx.error ?? new Error('Falha ao excluir o repertório.'));
     tx.onabort = () => reject(tx.error ?? new Error('Exclusão cancelada.'));
+  });
+}
+
+/** Opening Explorer cache is isolated from cards, reviews, backups and cloud sync. */
+export async function getLichessCacheEntry(key) {
+  return transaction('lichessCache', 'readonly', store => store.get(key));
+}
+export async function putLichessCacheEntry(entry) {
+  return transaction('lichessCache', 'readwrite', store => store.put(entry));
+}
+export async function deleteExpiredLichessCache(now = Date.now()) {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('lichessCache', 'readwrite');
+    const store = tx.objectStore('lichessCache');
+    const request = store.openCursor();
+    let removed = 0;
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) return;
+      if (Number(cursor.value.expiresAt) <= now) { cursor.delete(); removed += 1; }
+      cursor.continue();
+    };
+    request.onerror = () => tx.abort();
+    tx.oncomplete = () => resolve(removed);
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error ?? new Error('Falha ao limpar cache da Lichess.'));
   });
 }
