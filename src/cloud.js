@@ -23,16 +23,11 @@ export async function signOutCloud() {
   if (error) throw error;
 }
 
-function newer(local, remote) {
-  const a = Date.parse(local?.updatedAt ?? 0) || 0;
-  const b = Date.parse(remote?.updated_at ?? remote?.payload?.updatedAt ?? 0) || 0;
-  return a > b;
-}
-
 async function syncStore(table, localRecords, saveLocal, foreignKey) {
   const { data: remoteRows, error: readError } = await supabase.from(table).select('record_id,payload,updated_at');
   if (readError) throw readError;
-  const localById = new Map(localRecords.map(record => [String(record.id), record]));
+  const initialLocal = await localRecords();
+  const localById = new Map(initialLocal.map(record => [String(record.id), record]));
   const remoteById = new Map((remoteRows ?? []).map(row => [String(row.record_id), row]));
   let downloaded = 0, uploaded = 0;
   for (const [id, row] of remoteById) {
