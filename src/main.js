@@ -1,4 +1,5 @@
 import './styles.css';
+import { cloudConfigured, supabase, sendMagicLink, signOutCloud, syncAll } from './cloud.js';
 import { Chess } from 'chess.js';
 import { addReview, deleteRepertoireData, exportData, getAllPositions, getAllRepertoires, getAllReviews, importData, putPosition, putRepertoire, getSetting, setSetting, LEGACY_REPERTOIRE_ID } from './storage.js';
 import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } from './scheduler.js';
@@ -807,3 +808,71 @@ setInterval(() => {
   if (countdown && state.view === 'study') countdown.textContent = nextReviewLabel();
 }, 60000);
 initialize().catch(error => toast(`Falha ao iniciar o banco local: ${error.message}`));
+
+
+const cloudStatus = $('#cloud-status');
+const cloudLogin = $('#cloud-login');
+const cloudSync = $('#cloud-sync');
+const cloudLogout = $('#cloud-logout');
+const cloudEmail = $('#cloud-email');
+let cloudBusy = false;
+function showCloudSession(session) {
+  if (!cloudStatus) return;
+  if (!cloudConfigured) {
+    cloudStatus.textContent = 'Sincronização aguardando configuração';
+    cloudLogin.disabled = true;
+    cloudEmail.disabled = true;
+    return;
+  }
+  const signedIn = Boolean(session);
+  cloudStatus.textContent = signedIn ? 'Conta conectada: ' + (session.user.email ?? 'ativa') : 'Entre para sincronizar seus aparelhos';
+  cloudLogin.hidden = signedIn;
+  cloudSync.hidden = !signedIn;
+  cloudLogout.hidden = !signedIn;
+  cloudEmail.hidden = signedIn;
+}
+async function runCloudSync() {
+  if (cloudBusy || !supabase) return;
+  cloudBusy = true;
+  cloudSync.disabled = true;
+  cloudStatus.textContent = 'Sincronizando…';
+  try {
+    const result = await syncAll();
+    cloudStatus.textContent = 'Sincronizado · ' + result.uploaded + ' enviados, ' + result.downloaded + ' recebidos';
+    await loadPositions();
+    render();
+  } catch (error) {
+    cloudStatus.textContent = 'Falha na sincronização: ' + error.message;
+  } finally {
+    cloudBusy = false;
+    cloudSync.disabled = false;
+  }
+}
+cloudLogin?.addEventListener('click', async () => {
+  try {
+    const email = cloudEmail.value.trim();
+    if (!email) { toast('Informe seu e-mail.'); return; }
+    await sendMagicLink(email);
+    cloudStatus.textContent = 'Confira seu e-mail para entrar pelo link enviado.';
+  } catch (error) { cloudStatus.textContent = error.message; }
+});
+cloudSync?.addEventListener('click', runCloudSync);
+cloudLogout?.addEventListener('click', async () => {
+  try { await signOutCloud(); showCloudSession(null); }
+  catch (error) { cloudStatus.textContent = error.message; }
+});
+if (supabase) {
+  supabase.auth.getSession().then(({ data }) => {
+    showCloudSession(data.session);
+    if (data.session) runCloudSync();
+  });
+  supabase.auth.onAuthStateChange((_event, session) => {
+    showCloudSession(session);
+    if (session) setTimeout(runCloudSync, 0);
+  });
+  window.addEventListener('online', runCloudSync);
+  window.addEventListener('focus', runCloudSync);
+  setInterval(runCloudSync, 60000);
+} else {
+  showCloudSession(null);
+}
