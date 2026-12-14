@@ -58,9 +58,19 @@ export async function getLichessStatsCached(fen, {
     return { stats: cached.stats, cached: true, source, fetchedAt: cached.fetchedAt };
   }
 
-  const stats = await enqueueRequest(() => source === 'masters'
-    ? fetchLichessMastersStats(normalizedFen)
-    : fetchLichessOpeningStats(normalizedFen, { ratings, speeds }));
+  let stats;
+  // Pause and retry a rate-limited request once. Earlier positions remain cached.
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      stats = await enqueueRequest(() => source === 'masters'
+        ? fetchLichessMastersStats(normalizedFen)
+        : fetchLichessOpeningStats(normalizedFen, { ratings, speeds }));
+      break;
+    } catch (error) {
+      if (error?.status !== 429 || attempt >= 1) throw error;
+      await wait(RATE_LIMIT_COOLDOWN);
+    }
+  }
   const fetchedAt = new Date().toISOString();
   const ttl = source === 'masters' ? MASTERS_TTL : LICHESS_TTL;
   await putLichessCacheEntry({ key, source, fen: normalizedFen, filters: options, stats, fetchedAt, expiresAt: Date.now() + ttl });
