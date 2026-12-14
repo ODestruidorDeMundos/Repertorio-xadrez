@@ -89,7 +89,7 @@ async function syncStore(table, localRecords, saveLocal, userId, foreignKey, del
     const remote = remoteById.get(String(tombstone.recordId));
     const deletedAt = Date.parse(tombstone.deletedAt) || 0;
     const remoteVersion = remote ? (Date.parse(remote.deleted_at || remote.updated_at) || 0) : 0;
-    return !remote || deletedAt > remoteVersion;
+    return !remote || (remote.deleted_at ? deletedAt > remoteVersion : deletedAt >= remoteVersion);
   }).map(tombstone => ({
     user_id: userId,
     record_id: String(tombstone.recordId),
