@@ -156,9 +156,10 @@ describe('findLargestCoverageDrops', () => {
       { ply: 5, coverage: 0.055 },
       { ply: 6, coverage: 0.011 }
     ], 3);
-    expect(result.map(item => [item.fromPly, item.toPly])).toEqual([[2, 3], [4, 5], [1, 2]]);
+    expect(result.map(item => [item.fromPly, item.toPly])).toEqual([[2, 3], [1, 2], [4, 5]]);
     expect(result[0].drop).toBeCloseTo(0.54);
-    expect(result[1].drop).toBeCloseTo(0.125);
+    expect(result[1].drop).toBeCloseTo(0.2);
+    expect(result[2].drop).toBeCloseTo(0.125);
   });
 
   it('ignores missing values and non-declining transitions', async () => {
