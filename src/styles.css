@@ -468,3 +468,16 @@ footer{background:#0d0f11;border-color:#292e33}
 .coverage-drop-row>b{font:700 13px 'DM Mono',monospace;color:#f0b36f;white-space:nowrap}
 
 .undo-review-button { width: 100%; margin: 0 0 12px; justify-content: center; }
+
+
+/* Lichess-based repertoire expansion suggestions */
+.expansion-suggestions{margin-top:18px;padding-top:16px;border-top:1px solid var(--line)}
+.expansion-suggestions-heading{margin-bottom:10px}
+.expansion-suggestions-heading>strong,.expansion-suggestions>strong{display:block;font-size:13px;color:#e9f0e8}
+.expansion-suggestions-heading p,.expansion-suggestions>p{margin:5px 0 10px;color:var(--muted);font-size:11px;line-height:1.55}
+.expansion-suggestion-row{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid #2b382e}
+.expansion-suggestion-main{display:grid;gap:4px;flex:1;min-width:0;border:0;background:transparent;color:#e8eee9;text-align:left;padding:3px 0}
+.expansion-suggestion-main strong{font:600 13px 'DM Mono',monospace;color:var(--green2)}
+.expansion-suggestion-main small{font-size:10px;color:var(--muted);line-height:1.4}
+.expansion-suggestion-add{padding:8px 10px;font-size:10px}
+@media(max-width:560px){.expansion-suggestion-row{align-items:flex-start;gap:7px}.expansion-suggestion-add{white-space:normal;max-width:100px}}
