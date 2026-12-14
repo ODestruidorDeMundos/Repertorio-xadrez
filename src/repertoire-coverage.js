@@ -74,9 +74,7 @@ export function calculateRepertoireCoverage(graph, statsByFen, {
       const isOwnTurn = repertoireColor === 'both'
         ? false
         : (repertoireColor === 'white' ? sideToMove === 'w' : sideToMove === 'b');
-      const rawStats = statsFor(statsByFen, nodeInfo.fen);
-      const moves = normalizedMoves(rawStats);
-      console.log({ fenKey, fen: nodeInfo.fen, sideToMove, isOwnTurn, rawStats, moves, edges: [...nodeInfo.edges.keys()] });
+      const moves = normalizedMoves(statsFor(statsByFen, nodeInfo.fen));
       if (!moves) {
         unknownMass += reach;
         missingStatistics += 1;
