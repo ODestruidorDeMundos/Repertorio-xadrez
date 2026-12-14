@@ -108,9 +108,23 @@ export async function deletePosition(id) {
     tx.onabort = () => reject(tx.error ?? new Error('Exclusão cancelada.'));
   });
 }
-export async function addReview(review) {
-  const record = { ...review, id: review.id ?? globalThis.crypto.randomUUID(), updatedAt: new Date().toISOString() };
-  return transaction('reviews', 'readwrite', store => store.add(record));
+/** Persist the updated FSRS card and its review log as one atomic IndexedDB commit. */
+export async function saveReview(position, review) {
+  if (!position?.id || !review?.id || String(review.positionId) !== String(position.id)) {
+    throw new TypeError('Posição ou registro de revisão inválido.');
+  }
+  const db = await openDatabase();
+  const updatedAt = new Date().toISOString();
+  const savedPosition = { ...position, updatedAt };
+  const savedReview = { ...review, id: String(review.id), updatedAt };
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['positions', 'reviews'], 'readwrite');
+    tx.objectStore('positions').put(savedPosition);
+    tx.objectStore('reviews').add(savedReview);
+    tx.oncomplete = () => resolve({ position: savedPosition, review: savedReview });
+    tx.onerror = () => reject(tx.error ?? new Error('Falha ao salvar a avaliação.'));
+    tx.onabort = () => reject(tx.error ?? new Error('A avaliação foi cancelada; nenhum dado foi alterado.'));
+  });
 }
 export async function getAllReviews() { return transaction('reviews', 'readonly', store => store.getAll()); }
 export async function undoReview(reviewId, restoredPosition) {
