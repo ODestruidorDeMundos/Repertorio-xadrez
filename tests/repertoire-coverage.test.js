@@ -143,3 +143,33 @@ describe('calculateRepertoireCoverage', () => {
   });
 
 });
+
+
+describe('findLargestCoverageDrops', () => {
+  it('returns the largest adjacent declines in descending order', async () => {
+    const { findLargestCoverageDrops } = await import('../src/repertoire-coverage.js');
+    const result = findLargestCoverageDrops([
+      { ply: 1, coverage: 0.95 },
+      { ply: 2, coverage: 0.75 },
+      { ply: 3, coverage: 0.21 },
+      { ply: 4, coverage: 0.18 },
+      { ply: 5, coverage: 0.055 },
+      { ply: 6, coverage: 0.011 }
+    ], 3);
+    expect(result.map(item => [item.fromPly, item.toPly])).toEqual([[2, 3], [4, 5], [1, 2]]);
+    expect(result[0].drop).toBeCloseTo(0.54);
+    expect(result[1].drop).toBeCloseTo(0.125);
+  });
+
+  it('ignores missing values and non-declining transitions', async () => {
+    const { findLargestCoverageDrops } = await import('../src/repertoire-coverage.js');
+    expect(findLargestCoverageDrops([
+      { ply: 1, coverage: null },
+      { ply: 2, coverage: 0.5 },
+      { ply: 3, coverage: 0.6 },
+      { ply: 4, coverage: 0.4 }
+    ])).toEqual([{
+      fromPly: 3, toPly: 4, coverageBefore: 0.6, coverageAfter: 0.4, drop: 0.19999999999999996
+    }]);
+  });
+});
