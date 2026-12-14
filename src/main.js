@@ -1,7 +1,7 @@
 import './styles.css';
 import { cloudConfigured, supabase, sendMagicLink, signOutCloud, syncAll } from './cloud.js';
 import { Chess } from 'chess.js';
-import { addReview, deleteRepertoireData, exportData, getAllPositions, getAllRepertoires, getAllReviews, importData, putPosition, putRepertoire, getSetting, setSetting, LEGACY_REPERTOIRE_ID } from './storage.js';
+import { addReview, deleteReview, deleteRepertoireData, exportData, getAllPositions, getAllRepertoires, getAllReviews, importData, putPosition, putRepertoire, getSetting, setSetting, LEGACY_REPERTOIRE_ID } from './storage.js';
 import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } from './scheduler.js';
 import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
 import { buildExplorerGraph, countUniqueExplorerPositions, findExplorerMoveEdges, formatExplorerMoveLabel } from './explorer.js';
@@ -14,7 +14,7 @@ import { scopeExplorerGraph } from './analysis-scope.js';
 import { findSharedTranspositions, mergeSharedMove, classifySharedBlindSpots } from './shared-transpositions.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '' };
+const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', lastRatedReview: null };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 
 function toast(message) {
@@ -44,6 +44,18 @@ function chooseCard() {
     // Do not reveal the expected move before the learner attempts the position.
     state.hintArrow = null;
   }
+}
+function cardMoveNumber(card) {
+  const line = (card?.lines ?? []).find(item => Array.isArray(item.replayMoves));
+  const replayMoves = Array.isArray(card?.replayMoves) ? card.replayMoves : line?.replayMoves;
+  const startFen = card?.replayStartFen ?? line?.replayStartFen;
+  if (Array.isArray(replayMoves) && startFen) {
+    const parts = String(startFen).trim().split(/\s+/);
+    const fullmove = Math.max(1, Number(parts[5]) || 1);
+    const startingPly = (fullmove - 1) * 2 + (parts[1] === 'b' ? 2 : 1);
+    return Math.ceil((startingPly + replayMoves.length) / 2);
+  }
+  return Math.ceil(Number(card?.ply || 1) / 2);
 }
 function expectedMoveUci(card) {
   return (card?.acceptedMoves ?? []).find(answer => answer.uci)?.uci ?? card?.expectedUci ?? null;
@@ -216,7 +228,7 @@ function startLinePlayback() {
       state.playbackTimer = null;
       renderStudy();
       const feedback = $('#feedback');
-      if (feedback) feedback.textContent = 'Chegamos ao lance ' + Math.ceil(Number(card.ply || 1) / 2) + '. Agora tente lembrar o lance do repertório.';
+      if (feedback) feedback.textContent = 'Chegamos ao lance ' + cardMoveNumber(card) + '. Agora tente lembrar o lance do repertório.';
       return;
     }
     const uci = card.replayMoves[state.replayIndex++];
@@ -245,7 +257,7 @@ function renderStudy() {
     return;
   }
   const card = state.current;
-  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${Math.ceil(Number(card.ply || 1) / 2)}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${boardMarkup(state.boardFen ?? card.fen)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button>${card.replayMoves?.length ? '<button class="icon-button" id="play-line" type="button" '+(state.isPlayingLine?'disabled':'')+'>'+(state.isPlayingLine?'▶ Reproduzindo…':'▶ Reproduzir linha até aqui')+'</button>' : ''}<span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div></div></div>`;
+  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${cardMoveNumber(card)}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${boardMarkup(state.boardFen ?? card.fen)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button>${card.replayMoves?.length ? '<button class="icon-button" id="play-line" type="button" '+(state.isPlayingLine?'disabled':'')+'>'+(state.isPlayingLine?'▶ Reproduzindo…':'▶ Reproduzir linha até aqui')+'</button>' : ''}<span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div></div></div>`;
   bindInteractiveBoard();
   $('#flip-board').addEventListener('click',()=>{state.boardFlipped=!state.boardFlipped;renderStudy();});
   $('#play-line')?.addEventListener('click', startLinePlayback);
@@ -306,6 +318,9 @@ async function rateCard(value) {
   const card = state.current;
   if (!card || !state.revealed || state.isRating || ![1,2,3,4].includes(value)) return;
   state.isRating = true;
+  const previousSchedule = card.schedule ? JSON.parse(JSON.stringify(card.schedule)) : null;
+  const previousReps = Number(card.reps) || 0;
+  const previousLapses = Number(card.lapses) || 0;
   document.querySelectorAll('[data-rating]').forEach(button => { button.disabled = true; });
   try {
     const mapping = {1:ReviewRating.AGAIN,2:ReviewRating.HARD,3:ReviewRating.GOOD,4:ReviewRating.EASY};
@@ -314,13 +329,51 @@ async function rateCard(value) {
     card.schedule = result.card; card.reps += 1;
     if (value === 1) card.lapses += 1;
     await putPosition(card);
-    await addReview({ positionId: card.id, rating: value, reviewedAt: now.toISOString(), due: result.card.dueAt.toISOString(), log: result.log });
+    const reviewId = globalThis.crypto.randomUUID();
+    await addReview({ id: reviewId, positionId: card.id, rating: value, reviewedAt: now.toISOString(), due: result.card.dueAt.toISOString(), log: result.log, previousSchedule, previousReps, previousLapses, afterSchedule: result.card });
+    state.lastRatedReview = { id: reviewId, positionId: card.id, previousSchedule, previousReps, previousLapses, afterSchedule: result.card };
     refreshCounts(); renderStudy();
   } catch (error) {
     toast('Não foi possível salvar a avaliação: ' + error.message);
     document.querySelectorAll('[data-rating]').forEach(button => { button.disabled = false; });
   } finally {
     state.isRating = false;
+  }
+}
+async function undoLastReview() {
+  const review = state.lastRatedReview;
+  if (!review || state.isRating) return;
+  const card = state.positions.find(item => String(item.id) === String(review.positionId));
+  if (!card) { toast('O card desta avaliação não está neste repertório.'); return; }
+  const time = value => value ? new Date(value).getTime() : null;
+  if (time(card.schedule?.dueAt) !== time(review.afterSchedule?.dueAt) ||
+      time(card.schedule?.lastReviewAt) !== time(review.afterSchedule?.lastReviewAt)) {
+    toast('Esta posição mudou depois da avaliação. Para proteger seus dados, não foi possível desfazer.');
+    return;
+  }
+  try {
+    await deleteReview(review.id);
+    const restored = {
+      ...card,
+      schedule: hydrateSchedule(review.previousSchedule),
+      reps: review.previousReps,
+      lapses: review.previousLapses,
+      updatedAt: new Date().toISOString()
+    };
+    await putPosition(restored);
+    await loadPositions();
+    state.current = state.positions.find(item => String(item.id) === String(review.positionId)) ?? null;
+    state.revealed = false;
+    state.boardFen = state.current?.fen ?? null;
+    state.lastPlayedMoves = [];
+    state.lastMoveSquares = [];
+    state.hintArrow = null;
+    state.selectedSquare = null;
+    state.legalTargets = [];
+    renderStudy();
+    toast('Última avaliação desfeita. A posição voltou para o treino.');
+  } catch (error) {
+    toast('Não foi possível desfazer a avaliação: ' + error.message);
   }
 }
 async function importPgnFile(file) {
@@ -954,12 +1007,13 @@ function renderWorkspaceRails() {
     const card = state.current;
     const annotations = annotationLabels(card);
     rail.innerHTML = heading +
-      '<section class="rail-card contextual-card"><span class="eyebrow">POSIÇÃO EM ESTUDO</span><strong class="context-title">Lance ' + Math.ceil(Number(card.ply || 1) / 2) + '</strong><span class="rail-caption">' + escapeHtml(card.opening ?? active?.name ?? '') + '</span>' +
+      '<section class="rail-card contextual-card"><span class="eyebrow">POSIÇÃO EM ESTUDO</span><strong class="context-title">Lance ' + cardMoveNumber(card) + '</strong><span class="rail-caption">' + escapeHtml(card.opening ?? active?.name ?? '') + '</span>' +
       (annotations.length ? '<div class="context-tags">' + annotations.map(item => '<span title="' + escapeHtml(item.label) + '">' + escapeHtml(item.symbol) + ' ' + escapeHtml(item.label) + '</span>').join('') + '</div>' : '') +
       (card.comments?.length ? '<div class="context-comments">' + card.comments.map(escapeHtml).join('<br>') + '</div>' : '<p class="rail-caption">Sem comentários nesta posição.</p>') +
       '<div class="context-divider"></div><label class="context-input-label" for="move-answer">SEU LANCE</label><div class="move-entry context-move-entry"><input id="move-answer" placeholder="Ex.: Nf3" autocomplete="off" ' + (state.revealed ? 'disabled' : '') + '/><button class="button" id="check-move">' + (state.revealed ? 'Lance registrado' : 'Conferir') + '</button></div><p class="hint context-feedback" id="feedback">' + (state.revealed ? 'Lance registrado! Avalie sua recuperação para salvar no FSRS.' : 'Mova uma peça no tabuleiro ou digite o lance em SAN.') + '</p>' +
       (state.revealed ? '<div class="rating-row context-rating-row" role="group" aria-label="Avalie sua recuperação"><button class="button rating-again" data-rating="1"><kbd>1</kbd> De novo</button><button class="button button-quiet" data-rating="2"><kbd>2</kbd> Difícil</button><button class="button button-quiet" data-rating="3"><kbd>3</kbd> Bom</button><button class="button rating-easy" data-rating="4"><kbd>4</kbd> Fácil</button></div>' : '<div class="context-divider"></div><span class="eyebrow">ATALHOS DEPOIS DO LANCE</span><div class="shortcut-row"><kbd>1</kbd> De novo</div><div class="shortcut-row"><kbd>2</kbd> Difícil</div><div class="shortcut-row"><kbd>3</kbd> Bom</div><div class="shortcut-row"><kbd>4</kbd> Fácil</div>') + '</section>' +
-      summary + '<section class="rail-card"><span class="eyebrow">PRÓXIMA REVISÃO</span><p class="rail-next-review">' + escapeHtml(nextReviewLabel()) + '</p><span class="rail-caption">Calculada pelo FSRS</span></section>';
+      (state.lastRatedReview ? '<button type="button" class="button button-quiet undo-review-button" id="undo-last-review">↶ Desfazer última avaliação</button>' : '') + summary + '<section class="rail-card"><span class="eyebrow">PRÓXIMA REVISÃO</span><p class="rail-next-review">' + escapeHtml(nextReviewLabel()) + '</p><span class="rail-caption">Calculada pelo FSRS</span></section>';
+    $('#undo-last-review')?.addEventListener('click', undoLastReview);
     $('#check-move')?.addEventListener('click', checkMove);
     $('#move-answer')?.addEventListener('keydown', event => { if (event.key === 'Enter') checkMove(); });
     rail.querySelectorAll('[data-rating]').forEach(button => button.addEventListener('click', () => rateCard(Number(button.dataset.rating))));
@@ -991,6 +1045,12 @@ async function loadPositions(){
   if (previousActiveRepertoireId !== state.activeRepertoireId) { state.blindSpotReport = null; state.blindSpotStatus = ''; }
   state.allPositions = await getAllPositions();
   state.positions=state.allPositions.filter(p=>(p.repertoireId??LEGACY_REPERTOIRE_ID)===state.activeRepertoireId).map(p=>({...p,schedule:hydrateSchedule(p.schedule)}));
+  const activePositionIds = new Set(state.positions.map(position => String(position.id)));
+  const repertoireReviews = (await getAllReviews()).filter(review => activePositionIds.has(String(review.positionId))).sort((a, b) => (Date.parse(a.reviewedAt) || 0) - (Date.parse(b.reviewedAt) || 0));
+  const latestReview = repertoireReviews.at(-1);
+  state.lastRatedReview = latestReview && Object.hasOwn(latestReview, 'previousSchedule') && latestReview.afterSchedule
+    ? { id: latestReview.id, positionId: latestReview.positionId, previousSchedule: latestReview.previousSchedule, previousReps: latestReview.previousReps, previousLapses: latestReview.previousLapses, afterSchedule: latestReview.afterSchedule }
+    : null;
   state.explorerFen = null; state.explorerSelectedKey = null; state.explorerLastMove = []; state.explorerExpanded = new Set(); state.explorerInitialized = false; state.explorerHistory = []; state.explorerHistoryIndex = 0;
   if(state.current && !state.positions.some(p=>p.id===state.current.id)) state.current=null;
   refreshCounts();
