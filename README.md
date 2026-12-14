@@ -17,7 +17,7 @@ Treinador gratuito de repertório de xadrez, com repetição espaçada FSRS-7. O
 
 ### Versão de demonstração no navegador
 
-A publicação de teste é feita pelo GitHub Actions / GitHub Pages a partir da branch `feat/v3-fsrs-trainer`. Depois que a primeira execução do workflow terminar com sucesso e o GitHub Pages estiver configurado para usar GitHub Actions, o endereço será:
+A publicação é feita pelo GitHub Actions / GitHub Pages a partir da branch `feat/v3-fsrs-trainer` durante o desenvolvimento e da `main` após o lançamento. Depois que a primeira execução do workflow terminar com sucesso e o GitHub Pages estiver configurado para usar GitHub Actions, o endereço será:
 
 https://odestruidordemundos.github.io/Repertorio-xadrez/
 
@@ -28,7 +28,7 @@ Os dados são armazenados localmente no navegador utilizado. Para não perder se
 Requer Node.js 24 ou superior.
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
 
@@ -37,6 +37,7 @@ Abra o endereço local informado pelo Vite no terminal (normalmente `http://loca
 ### Testes automatizados
 
 ```bash
+npm ci
 npm test
 npm run build
 ```
@@ -60,7 +61,7 @@ npm run build
 
 ## Privacidade
 
-Sem entrar em uma conta, os dados permanecem somente no IndexedDB do navegador. Ao entrar, a integração Supabase sincroniza repertórios, posições e histórico entre dispositivos. O acesso às tabelas é protegido por RLS e cada conta acessa apenas seus próprios registros. Exporte backups JSON regularmente. Nesta primeira etapa, exclusões feitas em um dispositivo ainda não são propagadas como exclusões para os demais; evite excluir repertórios sincronizados até essa etapa ficar pronta.
+Sem entrar em uma conta, os dados permanecem somente no IndexedDB do navegador. Ao entrar, a integração Supabase sincroniza repertórios, posições e histórico entre dispositivos. O acesso às tabelas é protegido por RLS e cada conta acessa apenas seus próprios registros. Exporte backups JSON regularmente. Exclusões de repertórios, posições e revisões são propagadas entre dispositivos por marcadores de exclusão sincronizados (`deleted_at`). Restaurar um backup substitui os dados locais, mas não deve ser entendido como uma instrução para apagar registros remotos ausentes no arquivo.
 
 ## Licença
 
