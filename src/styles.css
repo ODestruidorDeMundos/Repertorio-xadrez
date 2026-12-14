@@ -401,3 +401,5 @@ footer{background:#0d0f11;border-color:#292e33}
 .blind-spot-probability{flex:none;color:#f2bd70;font:700 17px 'DM Mono',monospace;text-align:right}
 .blind-spot-probability small{display:block;color:#929ba1;font:9px Inter,sans-serif;margin-top:3px}
 @media(max-width:560px){.blind-spot-panel{padding:12px}.blind-spot-heading{align-items:flex-start;flex-direction:column}.blind-spot-heading .button{width:100%}.blind-spot-row{align-items:flex-start}.blind-spot-probability{font-size:14px}}
+
+.blind-spot-scope-label{display:block;margin-top:2px;color:#dce1e4;font-size:11px;font-weight:650}.blind-spot-scope-input{width:100%;min-height:40px;padding:9px 11px;border:1px solid #46515a;border-radius:7px;background:#171c20;color:#f1f3f4;font:12px 'DM Mono',monospace;outline:none}.blind-spot-scope-input:focus{border-color:#d8a85d;box-shadow:0 0 0 2px #d8a85d22}.blind-spot-scope-help{color:#929ba1;font-size:9px;line-height:1.45}
