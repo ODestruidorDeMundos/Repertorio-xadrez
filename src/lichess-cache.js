@@ -5,7 +5,12 @@ import { fetchLichessOpeningStats, fetchLichessMastersStats } from './lichess.js
 const CACHE_VERSION = 1;
 const LICHESS_TTL = 7 * 24 * 60 * 60 * 1000;
 const MASTERS_TTL = 30 * 24 * 60 * 60 * 1000;
+// Explorer requests are serialized and spaced to avoid bursts that trigger HTTP 429.
+const MIN_REQUEST_INTERVAL = 1100;
+const RATE_LIMIT_COOLDOWN = 60 * 1000;
 let requestQueue = Promise.resolve();
+let lastRequestAt = 0;
+let cooldownUntil = 0;
 
 export function lichessCacheKey(fen, { source = 'lichess', ratings = [2000, 2200, 2500], speeds = ['rapid', 'classical'] } = {}) {
   const filters = source === 'lichess'
@@ -14,8 +19,26 @@ export function lichessCacheKey(fen, { source = 'lichess', ratings = [2000, 2200
   return `v${CACHE_VERSION}|${source}|${normalizeFen(fen)}|${filters}`;
 }
 
+function wait(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
 function enqueueRequest(operation) {
-  const result = requestQueue.then(operation, operation);
+  const result = requestQueue.then(async () => {
+    const delay = Math.max(
+      MIN_REQUEST_INTERVAL - (Date.now() - lastRequestAt),
+      cooldownUntil - Date.now(),
+      0
+    );
+    if (delay > 0) await wait(delay);
+    lastRequestAt = Date.now();
+    try {
+      return await operation();
+    } catch (error) {
+      if (error?.status === 429) cooldownUntil = Date.now() + RATE_LIMIT_COOLDOWN;
+      throw error;
+    }
+  });
   requestQueue = result.catch(() => {});
   return result;
 }
@@ -28,18 +51,18 @@ export async function getLichessStatsCached(fen, {
   now = Date.now()
 } = {}) {
   const options = { source, ratings, speeds };
-  const key = lichessCacheKey(fen, options);
+  const normalizedFen = normalizeFen(fen);
+  const key = lichessCacheKey(normalizedFen, options);
   const cached = await getLichessCacheEntry(key);
   if (cached && cached.expiresAt > now) {
     return { stats: cached.stats, cached: true, source, fetchedAt: cached.fetchedAt };
   }
 
-  // Lichess asks clients to make only one Explorer request at a time.
   const stats = await enqueueRequest(() => source === 'masters'
-    ? fetchLichessMastersStats(normalizeFen(fen))
-    : fetchLichessOpeningStats(normalizeFen(fen), { ratings, speeds }));
-  const fetchedAt = new Date(now).toISOString();
+    ? fetchLichessMastersStats(normalizedFen)
+    : fetchLichessOpeningStats(normalizedFen, { ratings, speeds }));
+  const fetchedAt = new Date().toISOString();
   const ttl = source === 'masters' ? MASTERS_TTL : LICHESS_TTL;
-  await putLichessCacheEntry({ key, source, fen: normalizeFen(fen), filters: options, stats, fetchedAt, expiresAt: now + ttl });
+  await putLichessCacheEntry({ key, source, fen: normalizedFen, filters: options, stats, fetchedAt, expiresAt: Date.now() + ttl });
   return { stats, cached: false, source, fetchedAt };
 }
