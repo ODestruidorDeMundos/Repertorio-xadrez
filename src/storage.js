@@ -178,7 +178,7 @@ export async function deleteRepertoireData(repertoireId) {
   if (!repertoireId) throw new Error('Repertório inválido.');
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
-    const tx = db.transaction(['positions', 'reviews', 'repertoires'], 'readwrite');
+    const tx = db.transaction(['positions', 'reviews', 'repertoires', 'syncTombstones'], 'readwrite');
     const positions = tx.objectStore('positions');
     const reviews = tx.objectStore('reviews');
     const repertoires = tx.objectStore('repertoires');
