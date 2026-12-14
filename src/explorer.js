@@ -143,6 +143,56 @@ export function buildExplorerGraph(positions = []) {
     }
   }
 
+  // Include explicitly accepted alternatives (for example, a move selected
+  // from expansion suggestions) even when they were not present in imported PGNs.
+  const nodesToAugment = [...nodes];
+  const firstNodeByFen = new Map();
+  for (const node of nodesToAugment) {
+    const key = normalizeFen(node.fen);
+    if (!firstNodeByFen.has(key)) firstNodeByFen.set(key, node);
+  }
+  for (const source of nodesToAugment) {
+    const answers = source.position?.acceptedMoves?.length
+      ? source.position.acceptedMoves
+      : source.position?.expectedUci ? [{ san: source.position.expectedSan, uci: source.position.expectedUci }] : [];
+    for (const answer of answers) {
+      const uci = String(answer.uci ?? '').trim().toLowerCase();
+      if (!uci || source.edges.some(edge => edge.uci === uci)) continue;
+      const chess = new Chess(source.fen);
+      const move = moveFromUci(chess, uci);
+      if (!move) continue;
+      const targetFen = chess.fen();
+      const targetFenKey = normalizeFen(targetFen);
+      let target = principalByFen.get(targetFenKey) ?? firstNodeByFen.get(targetFenKey) ?? null;
+      const isTransposition = Boolean(target);
+      if (!target) {
+        target = {
+          key: 'accepted:' + source.key + ':' + uci,
+          fen: targetFen,
+          position: cardsByFen.get(targetFenKey) ?? null,
+          edges: [],
+          primary: false
+        };
+        nodes.push(target);
+        byKey.set(target.key, target);
+        firstNodeByFen.set(targetFenKey, target);
+      }
+      source.edges.push({
+        uci,
+        san: move.san,
+        from: move.from,
+        to: move.to,
+        fen: targetFen,
+        source,
+        annotations: [...(source.position?.annotations ?? [])],
+        comments: [...(source.position?.comments ?? [])],
+        sourceGames: [...(source.position?.sourceGames ?? [])],
+        target,
+        transposition: isTransposition
+      });
+    }
+  }
+
   const roots = [...rootsByFen.values()];
   return { roots, nodes, byKey, principalByFen };
 }
