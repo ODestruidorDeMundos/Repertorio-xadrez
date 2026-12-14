@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Chess } from 'chess.js';
-import { findSharedTranspositions, mergeSharedMove } from '../src/shared-transpositions.js';
+import { findSharedTranspositions, mergeSharedMove, classifySharedBlindSpots } from '../src/shared-transpositions.js';
 
 describe('shared repertoire transpositions', () => {
   it('finds the same legal position across other non-archived repertoires', () => {
