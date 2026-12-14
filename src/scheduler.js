@@ -42,3 +42,16 @@ export function isDue(card, now = new Date()) {
 export function dueCount(cards, now = new Date()) {
   return cards.filter(item => isDue(item.schedule, now)).length;
 }
+
+/** Build the next in-memory card snapshot without mutating the persisted/current card. */
+export function reviewedPositionSnapshot(position, schedule, rating, reviewedAt = new Date()) {
+  const reps = Number(position?.reps) || 0;
+  const lapses = Number(position?.lapses) || 0;
+  return {
+    ...position,
+    schedule,
+    reps: reps + 1,
+    lapses: lapses + (rating === ReviewRating.AGAIN ? 1 : 0),
+    updatedAt: reviewedAt.toISOString()
+  };
+}
