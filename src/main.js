@@ -35,10 +35,8 @@ function chooseCard() {
     state.boardFen = state.current?.fen ?? null;
     state.lastPlayedMoves = [];
     state.lastMoveSquares = [];
-    // New cards start with a gentle visual hint for the repertoire's first move.
-    state.hintArrow = state.current && state.current.reps === 0
-      ? expectedMoveUci(state.current)
-      : null;
+    // Do not reveal the expected move before the learner attempts the position.
+    state.hintArrow = null;
   }
 }
 function expectedMoveUci(card) {
@@ -212,7 +210,7 @@ function startLinePlayback() {
       state.playbackTimer = null;
       renderStudy();
       const feedback = $('#feedback');
-      if (feedback) feedback.textContent = 'Chegamos à posição ' + card.ply + '. Agora tente lembrar o lance do repertório.';
+      if (feedback) feedback.textContent = 'Chegamos ao lance ' + Math.ceil(Number(card.ply || 1) / 2) + '. Agora tente lembrar o lance do repertório.';
       return;
     }
     const uci = card.replayMoves[state.replayIndex++];
@@ -241,7 +239,7 @@ function renderStudy() {
     return;
   }
   const card = state.current;
-  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${card.ply}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${boardMarkup(state.boardFen ?? card.fen)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button>${card.replayMoves?.length ? '<button class="icon-button" id="play-line" type="button" '+(state.isPlayingLine?'disabled':'')+'>'+(state.isPlayingLine?'▶ Reproduzindo…':'▶ Reproduzir linha até aqui')+'</button>' : ''}<span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div></div></div>`;
+  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${Math.ceil(Number(card.ply || 1) / 2)}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${boardMarkup(state.boardFen ?? card.fen)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button>${card.replayMoves?.length ? '<button class="icon-button" id="play-line" type="button" '+(state.isPlayingLine?'disabled':'')+'>'+(state.isPlayingLine?'▶ Reproduzindo…':'▶ Reproduzir linha até aqui')+'</button>' : ''}<span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div></div></div>`;
   bindInteractiveBoard();
   $('#flip-board').addEventListener('click',()=>{state.boardFlipped=!state.boardFlipped;renderStudy();});
   $('#play-line')?.addEventListener('click', startLinePlayback);
@@ -735,7 +733,7 @@ function renderWorkspaceRails() {
     const card = state.current;
     const annotations = annotationLabels(card);
     rail.innerHTML = heading +
-      '<section class="rail-card contextual-card"><span class="eyebrow">POSIÇÃO EM ESTUDO</span><strong class="context-title">Lance ' + card.ply + '</strong><span class="rail-caption">' + escapeHtml(card.opening ?? active?.name ?? '') + '</span><div class="context-move"><span>LANCE ESPERADO</span><strong>' + escapeHtml(card.expectedSan ?? '—') + '</strong></div>' +
+      '<section class="rail-card contextual-card"><span class="eyebrow">POSIÇÃO EM ESTUDO</span><strong class="context-title">Lance ' + Math.ceil(Number(card.ply || 1) / 2) + '</strong><span class="rail-caption">' + escapeHtml(card.opening ?? active?.name ?? '') + '</span><div class="context-move context-position-indicator"><span>QUAL É O SEU LANCE?</span><strong>?</strong></div>' +
       (annotations.length ? '<div class="context-tags">' + annotations.map(item => '<span title="' + escapeHtml(item.label) + '">' + escapeHtml(item.symbol) + ' ' + escapeHtml(item.label) + '</span>').join('') + '</div>' : '') +
       (card.comments?.length ? '<div class="context-comments">' + card.comments.map(escapeHtml).join('<br>') + '</div>' : '<p class="rail-caption">Sem comentários nesta posição.</p>') +
       '<div class="context-divider"></div><label class="context-input-label" for="move-answer">SEU LANCE</label><div class="move-entry context-move-entry"><input id="move-answer" placeholder="Ex.: Nf3" autocomplete="off" ' + (state.revealed ? 'disabled' : '') + '/><button class="button" id="check-move">' + (state.revealed ? 'Lance registrado' : 'Conferir') + '</button></div><p class="hint context-feedback" id="feedback">' + (state.revealed ? 'Lance registrado! Avalie sua recuperação para salvar no FSRS.' : 'Mova uma peça no tabuleiro ou digite o lance em SAN.') + '</p>' +
