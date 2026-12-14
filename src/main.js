@@ -9,7 +9,7 @@ import { buildPerformanceStats } from './performance.js';
 import { beginLichessLogin, completeLichessLogin, signOutLichess, isLichessConnected } from './lichess.js';
 import { getLichessStatsCached } from './lichess-cache.js';
 import { scanBlindSpots, formatProbability } from './blind-spots.js';
-import { calculateRepertoireCoverage } from './repertoire-coverage.js';
+import { calculateRepertoireCoverage, findLargestCoverageDrops } from './repertoire-coverage.js';
 import { scopeExplorerGraph } from './analysis-scope.js';
 import { findSharedTranspositions, mergeSharedMove, classifySharedBlindSpots } from './shared-transpositions.js';
 
@@ -449,6 +449,16 @@ function blindSpotPanelMarkup() {
     ? '<p class="blind-spot-meta">' + report.scannedPositions + ' posições com estatísticas · ' + report.missingStatistics + ' sem dados · ' + report.queried + ' consultas novas · ' + report.cached + ' leituras do cache · ' + sharedRows.length + ' respostas compartilhadas</p>'
     : '';
   const coverageProgress = report?.coverage?.[12]?.progress ?? [];
+  const coverageDrops = findLargestCoverageDrops(coverageProgress, 3);
+  const coverageDropMarkup = coverageDrops.length
+    ? '<div class="coverage-drop-panel"><strong>Onde a cobertura mais cai</strong><p>Maiores quedas entre meios-lances consecutivos:</p>' + coverageDrops.map(drop => {
+        const fromSide = drop.fromPly % 2 ? 'B' : 'P';
+        const toSide = drop.toPly % 2 ? 'B' : 'P';
+        const fromLabel = Math.ceil(drop.fromPly / 2) + fromSide;
+        const toLabel = Math.ceil(drop.toPly / 2) + toSide;
+        return '<div class="coverage-drop-row"><span><strong>' + fromLabel + ' → ' + toLabel + '</strong><small>' + formatProbability(drop.coverageBefore) + ' → ' + formatProbability(drop.coverageAfter) + '</small></span><b>−' + formatProbability(drop.drop) + '</b></div>';
+      }).join('') + '</div>'
+    : '';
   const coverageChart = coverageProgress.length
     ? '<div class="coverage-chart-wrap"><div class="coverage-chart-heading"><strong>Como a cobertura evolui lance a lance</strong><span>Até o lance 12</span></div><div class="coverage-chart-legend"><span><i class="coverage-legend-covered"></i>Cobertura</span><span><i class="coverage-legend-evaluable"></i>Caminhos avaliáveis</span></div><div class="coverage-ply-chart">' + coverageProgress.map(item => {
         const coverageValue = item.coverage === null ? 0 : Math.round(item.coverage * 100);
@@ -456,7 +466,7 @@ function blindSpotPanelMarkup() {
         const side = item.ply % 2 ? 'B' : 'P';
         const title = 'Meio-lance ' + item.ply + ' (' + (side === 'B' ? 'brancas' : 'pretas') + ') · cobertura ' + (item.coverage === null ? 'sem dados' : formatProbability(item.coverage)) + ' · caminhos avaliáveis ' + formatProbability(item.dataCompleteness);
         return '<div class="coverage-ply" title="' + title + '"><div class="coverage-ply-bars"><span class="coverage-ply-covered" style="height:' + coverageValue + '%"></span><span class="coverage-ply-evaluable" style="height:' + evaluableValue + '%"></span></div><small>' + Math.ceil(item.ply / 2) + side + '</small></div>';
-      }).join('') + '</div><p class="coverage-chart-note">Cada coluna representa um meio-lance: B = brancas, P = pretas. Passe o cursor sobre uma coluna para ver os percentuais exatos.</p></div>'
+      }).join('') + '</div><p class="coverage-chart-note">Cada coluna representa um meio-lance: B = brancas, P = pretas. Passe o cursor sobre uma coluna para ver os percentuais exatos.</p></div>' + coverageDropMarkup
     : '';
   const coverageMarkup = report?.coverage
     ? '<div class="coverage-metrics"><div class="coverage-metric"><span>COBERTURA ATÉ O LANCE 10</span><strong>' + (report.coverage[10].coverage === null ? '—' : formatProbability(report.coverage[10].coverage)) + '</strong><small>Caminhos avaliáveis: ' + formatProbability(report.coverage[10].dataCompleteness) + '</small></div><div class="coverage-metric"><span>COBERTURA ATÉ O LANCE 12</span><strong>' + (report.coverage[12].coverage === null ? '—' : formatProbability(report.coverage[12].coverage)) + '</strong><small>Caminhos avaliáveis: ' + formatProbability(report.coverage[12].dataCompleteness) + '</small></div></div>' + coverageChart + '<p class="blind-spot-meta">Estimativa ponderada pelas partidas do Lichess. No seu turno, só entram as alternativas salvas; transposições são contadas uma única vez.</p>'
