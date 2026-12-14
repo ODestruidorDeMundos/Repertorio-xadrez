@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Chess } from 'chess.js';
 import { parsePgnCollection, normalizeFen } from '../src/pgn.js';
-import { buildExplorerGraph, findExplorerMoveEdges, formatExplorerMoveLabel } from '../src/explorer.js';
+import { buildExplorerGraph, countUniqueExplorerPositions, findExplorerMoveEdges, formatExplorerMoveLabel } from '../src/explorer.js';
 
 describe('repertoire explorer graph', () => {
   it('builds legal move edges and reaches the exact resulting FEN', () => {
@@ -68,6 +68,18 @@ describe('repertoire explorer graph', () => {
 
     chess.move('d3');
     expect(formatExplorerMoveLabel(chess.fen(), 'Be7')).toBe('4... Be7');
+  });
+
+  it('counts each stored position once when multiple tree paths reference its card', () => {
+    const sharedCard = { id: 'card-1', fen: new Chess().fen() };
+    const otherCard = { id: 'card-2', fen: new Chess().fen() };
+    const graph = { nodes: [
+      { position: sharedCard },
+      { position: sharedCard },
+      { position: otherCard },
+      { position: null }
+    ] };
+    expect(countUniqueExplorerPositions(graph)).toBe(2);
   });
 
 });
