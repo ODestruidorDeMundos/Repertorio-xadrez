@@ -370,3 +370,15 @@ footer{background:#0d0f11;border-color:#292e33}
  .tree-move{font-size:9px;padding:4px}
  .tree-line-kind,.tree-source{display:none}
 }
+
+
+/* Supabase account controls */
+.cloud-controls { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+.cloud-controls input { width:170px; min-width:0; padding:8px 10px; border:1px solid var(--line, #39443d); border-radius:8px; background:var(--surface, #171f1a); color:inherit; font:inherit; font-size:12px; }
+.cloud-button { padding:8px 11px; border:1px solid var(--line, #39443d); border-radius:8px; background:var(--surface, #171f1a); color:inherit; font:inherit; font-size:12px; cursor:pointer; }
+.cloud-button:disabled { opacity:.55; cursor:wait; }
+#cloud-status { font-size:11px; opacity:.8; }
+@media (max-width: 760px) {
+  .cloud-controls { justify-content:flex-end; }
+  .cloud-controls input { width:130px; }
+}
