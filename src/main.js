@@ -2,7 +2,7 @@ import './styles.css';
 import { formatCardMoveNumbers } from './move-number.js';
 import { cloudConfigured, supabase, sendMagicLink, signOutCloud, syncAll } from './cloud.js';
 import { Chess } from 'chess.js';
-import { addReview, undoReview, deleteRepertoireData, exportData, getAllPositions, getAllRepertoires, getAllReviews, importData, putPosition, putRepertoire, getSetting, setSetting, LEGACY_REPERTOIRE_ID } from './storage.js';
+import { saveReview, undoReview, deleteRepertoireData, exportData, getAllPositions, getAllRepertoires, getAllReviews, importData, putPosition, putRepertoire, getSetting, setSetting, LEGACY_REPERTOIRE_ID } from './storage.js';
 import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } from './scheduler.js';
 import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
 import { buildExplorerGraph, countUniqueExplorerPositions, findExplorerMoveEdges, formatExplorerMoveLabel } from './explorer.js';
@@ -308,24 +308,60 @@ function submitMove(move) {
 async function rateCard(value) {
   const card = state.current;
   if (!card || !state.revealed || state.isRating || ![1,2,3,4].includes(value)) return;
+
+  // Lock synchronously before the first await: clicks and keyboard shortcuts share this guard.
   state.isRating = true;
+  document.querySelectorAll('[data-rating]').forEach(button => { button.disabled = true; });
   const previousSchedule = card.schedule ? JSON.parse(JSON.stringify(card.schedule)) : null;
   const previousReps = Number(card.reps) || 0;
   const previousLapses = Number(card.lapses) || 0;
-  document.querySelectorAll('[data-rating]').forEach(button => { button.disabled = true; });
+
   try {
     const mapping = {1:ReviewRating.AGAIN,2:ReviewRating.HARD,3:ReviewRating.GOOD,4:ReviewRating.EASY};
     const now = new Date();
     const result = await reviewCard(card.schedule ?? await newScheduleCard(now), mapping[value], now);
-    card.schedule = result.card; card.reps += 1;
-    if (value === 1) card.lapses += 1;
-    await putPosition(card);
     const reviewId = globalThis.crypto.randomUUID();
-    await addReview({ id: reviewId, positionId: card.id, rating: value, reviewedAt: now.toISOString(), due: result.card.dueAt.toISOString(), log: result.log, previousSchedule, previousReps, previousLapses, afterSchedule: result.card });
-    state.lastRatedReview = { id: reviewId, positionId: card.id, previousSchedule, previousReps, previousLapses, afterSchedule: result.card };
-    refreshCounts(); renderStudy();
+    const updatedCard = {
+      ...card,
+      schedule: result.card,
+      reps: previousReps + 1,
+      lapses: previousLapses + (value === 1 ? 1 : 0),
+      updatedAt: now.toISOString()
+    };
+    const review = {
+      id: reviewId, positionId: card.id, rating: value,
+      reviewedAt: now.toISOString(), due: result.card.dueAt.toISOString(),
+      log: result.log, previousSchedule, previousReps, previousLapses,
+      afterSchedule: result.card
+    };
+
+    // Both records commit or neither does. Do not mutate in-memory state before success.
+    await saveReview(updatedCard, review);
+
+    const positionIndex = state.positions.findIndex(item => String(item.id) === String(card.id));
+    if (positionIndex !== -1) state.positions[positionIndex] = updatedCard;
+    state.current = updatedCard;
+    state.lastRatedReview = {
+      id: reviewId, positionId: card.id, previousSchedule,
+      previousReps, previousLapses, afterSchedule: result.card
+    };
+
+    // A completed rating ends any stale playback and advances from the committed queue.
+    if (state.playbackTimer) clearTimeout(state.playbackTimer);
+    state.playbackTimer = null;
+    state.isPlayingLine = false;
+    state.revealed = false;
+    state.boardFen = updatedCard.fen;
+    state.lastPlayedMoves = [];
+    state.lastMoveSquares = [];
+    state.hintArrow = null;
+    state.selectedSquare = null;
+    state.legalTargets = [];
+    refreshCounts();
+    renderStudy();
   } catch (error) {
-    toast('Não foi possível salvar a avaliação: ' + error.message);
+    toast('Não foi possível salvar a avaliação. Nenhuma alteração parcial foi aplicada: ' + error.message);
+    // Keep the revealed position available for a safe retry.
     document.querySelectorAll('[data-rating]').forEach(button => { button.disabled = false; });
   } finally {
     state.isRating = false;
