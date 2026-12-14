@@ -155,6 +155,7 @@ export async function importData(data) {
     const positions = tx.objectStore('positions');
     const reviews = tx.objectStore('reviews');
     const repertoires = tx.objectStore('repertoires');
+    tx.objectStore('syncTombstones').clear();
     positions.clear(); reviews.clear(); repertoires.clear();
     const legacy = {
       id: LEGACY_REPERTOIRE_ID, name: 'Meu repertório anterior',
