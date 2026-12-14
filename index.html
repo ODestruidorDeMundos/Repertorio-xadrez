@@ -11,7 +11,13 @@
     <div id="app">
       <header class="topbar">
         <a class="brand" href="#" aria-label="Repertório início"><span class="brand-mark">♞</span><span>repertório<span class="brand-dot">.</span></span></a>
-        <div class="top-meta"><span class="local-indicator"></span> LOCAL · PRIVADO</div>
+        <div class="top-meta cloud-controls">
+          <span id="cloud-status">Somente neste dispositivo</span>
+          <input id="cloud-email" type="email" placeholder="Seu e-mail" aria-label="E-mail para sincronização" />
+          <button class="cloud-button" id="cloud-login">Entrar</button>
+          <button class="cloud-button" id="cloud-sync" hidden>Sincronizar</button>
+          <button class="cloud-button" id="cloud-logout" hidden>Sair</button>
+        </div>
       </header>
       <main class="layout">
         <aside class="sidebar">
