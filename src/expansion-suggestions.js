@@ -62,7 +62,9 @@ export function findExpansionSuggestions(graph, statsByFen, {
     const isOwnerTurn = repertoireColor === 'both'
       || (repertoireColor === 'white' && side === 'w')
       || (repertoireColor === 'black' && side === 'b');
-    if (!isOwnerTurn || !node.position?.id) continue;
+    const isStandardInitialPosition = paths.get(node.key)?.length === 0
+      && fen.startsWith('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w ');
+    if (!isOwnerTurn || isStandardInitialPosition || !node.position?.id) continue;
 
     const snapshot = readStats(statsByFen, fen);
     const moves = Array.isArray(snapshot?.moves) ? snapshot.moves : [];
