@@ -1,4 +1,5 @@
 import './styles.css';
+import { formatCardMoveNumbers } from './move-number.js';
 import { cloudConfigured, supabase, sendMagicLink, signOutCloud, syncAll } from './cloud.js';
 import { Chess } from 'chess.js';
 import { addReview, undoReview, deleteRepertoireData, exportData, getAllPositions, getAllRepertoires, getAllReviews, importData, putPosition, putRepertoire, getSetting, setSetting, LEGACY_REPERTOIRE_ID } from './storage.js';
@@ -44,20 +45,6 @@ function chooseCard() {
     // Do not reveal the expected move before the learner attempts the position.
     state.hintArrow = null;
   }
-}
-function cardMoveLabel(card) {
-  const numbers = new Set();
-  const addContext = (replayMoves, startFen) => {
-    if (!Array.isArray(replayMoves) || !startFen) return;
-    const parts = String(startFen).trim().split(/\s+/);
-    const fullmove = Math.max(1, Number(parts[5]) || 1);
-    const startingPly = (fullmove - 1) * 2 + (parts[1] === 'b' ? 2 : 1);
-    numbers.add(Math.ceil((startingPly + replayMoves.length) / 2));
-  };
-  addContext(card?.replayMoves, card?.replayStartFen);
-  for (const line of card?.lines ?? []) addContext(line.replayMoves, line.replayStartFen);
-  if (!numbers.size) numbers.add(Math.ceil(Number(card?.ply || 1) / 2));
-  return [...numbers].sort((a, b) => a - b).join(' / ');
 }
 function expectedMoveUci(card) {
   return (card?.acceptedMoves ?? []).find(answer => answer.uci)?.uci ?? card?.expectedUci ?? null;
@@ -230,7 +217,7 @@ function startLinePlayback() {
       state.playbackTimer = null;
       renderStudy();
       const feedback = $('#feedback');
-      if (feedback) feedback.textContent = 'Chegamos ao lance ' + cardMoveLabel(card) + '. Agora tente lembrar o lance do repertório.';
+      if (feedback) feedback.textContent = 'Chegamos ao lance ' + formatCardMoveNumbers(card) + '. Agora tente lembrar o lance do repertório.';
       return;
     }
     const uci = card.replayMoves[state.replayIndex++];
