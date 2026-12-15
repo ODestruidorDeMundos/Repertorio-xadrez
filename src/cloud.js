@@ -31,6 +31,10 @@ async function syncStore(table, localRecords, saveLocal, userId, foreignKey, del
 
   const initialLocal = await localRecords();
   const localById = new Map(initialLocal.map(record => [String(record.id), record]));
+  let blockedByTombstone = 0;
+  let localNewer = 0;
+  let sameOrOlderLocal = 0;
+  let remoteNewer = 0;
   const tombstones = (await getAllSyncTombstones()).filter(item => item.table === table);
   const tombstoneById = new Map(tombstones.map(item => [String(item.recordId), item]));
   const remoteById = new Map((remoteRows ?? []).map(row => [String(row.record_id), row]));
@@ -45,8 +49,8 @@ async function syncStore(table, localRecords, saveLocal, userId, foreignKey, del
     const tombstoneVersion = Date.parse(localTombstone?.deletedAt) || 0;
 
     if (row.deleted_at) {
-      if (local && localVersion > remoteVersion) continue;
-      if (tombstoneVersion > remoteVersion) continue;
+      if (local && localVersion > remoteVersion) { localNewer++; continue; }
+      if (tombstoneVersion > remoteVersion) { blockedByTombstone++; continue; }
       if (local) {
         await deleteLocal(id);
         downloaded++;
@@ -56,12 +60,20 @@ async function syncStore(table, localRecords, saveLocal, userId, foreignKey, del
       continue;
     }
 
-    if (tombstoneVersion >= (Date.parse(row.updated_at) || 0) && tombstoneVersion >= localVersion) continue;
+    if (tombstoneVersion >= (Date.parse(row.updated_at) || 0) && tombstoneVersion >= localVersion) {
+      blockedByTombstone++;
+      continue;
+    }
     if (!local || (Date.parse(row.updated_at) || 0) > localVersion) {
       await saveLocal(row.payload);
       await clearSyncTombstone(table, id);
       tombstoneById.delete(id);
+      if (local) remoteNewer++;
       downloaded++;
+    } else if (localVersion > (Date.parse(row.updated_at) || 0)) {
+      localNewer++;
+    } else {
+      sameOrOlderLocal++;
     }
   }
 
@@ -112,7 +124,26 @@ async function syncStore(table, localRecords, saveLocal, userId, foreignKey, del
       await clearSyncTombstone(table, id);
     }
   }
-  return { downloaded, uploaded };
+  const pendingUploads = liveRows.length;
+  const pendingDeletions = deletionRows.length;
+  return {
+    downloaded,
+    uploaded,
+    diagnostics: {
+      localCount: refreshed.length,
+      remoteCount: remoteRows?.length ?? 0,
+      downloaded,
+      uploaded,
+      missingUpdatedAt: refreshed.filter(record => !record.updatedAt).length,
+      pendingUploads,
+      pendingDeletions,
+      tombstoneCount: tombstoneById.size,
+      blockedByTombstone,
+      localNewer,
+      remoteNewer,
+      sameOrOlderLocal
+    }
+  };
 }
 
 export async function syncAll() {
@@ -126,6 +157,11 @@ export async function syncAll() {
   const reviews = await syncStore('sync_reviews', getAllReviews, putReview, userId, 'position_id', id => deleteSyncedRecord('sync_reviews', id));
   return {
     downloaded: repertoires.downloaded + positions.downloaded + reviews.downloaded,
-    uploaded: repertoires.uploaded + positions.uploaded + reviews.uploaded
+    uploaded: repertoires.uploaded + positions.uploaded + reviews.uploaded,
+    diagnostics: {
+      repertoires: repertoires.diagnostics,
+      positions: positions.diagnostics,
+      reviews: reviews.diagnostics
+    }
   };
 }
