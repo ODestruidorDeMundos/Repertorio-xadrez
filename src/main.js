@@ -1337,7 +1337,17 @@ async function runCloudSync() {
   cloudStatus.textContent = 'Sincronizando…';
   try {
     const result = await syncAll();
-    cloudStatus.textContent = 'Sincronizado · ' + result.uploaded + ' enviados, ' + result.downloaded + ' recebidos';
+    const describeSync = (label, item) =>
+      label + ': local ' + item.localCount + ' / nuvem ' + item.remoteCount +
+      ' · env ' + item.uploaded + ' / rec ' + item.downloaded +
+      ' · sem data ' + item.missingUpdatedAt +
+      ' · bloqueados ' + item.blockedByTombstone;
+    const details = result.diagnostics;
+    cloudStatus.textContent =
+      'Sincronizado · ' + result.uploaded + ' enviados, ' + result.downloaded + ' recebidos. ' +
+      describeSync('Repertórios', details.repertoires) + ' | ' +
+      describeSync('Posições', details.positions) + ' | ' +
+      describeSync('Revisões', details.reviews);
     await loadPositions();
     render();
   } catch (error) {
