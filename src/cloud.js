@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { getAllPositions, getAllRepertoires, getAllReviews, getAllSyncTombstones, putSyncTombstone, clearSyncTombstone, deleteSyncedRecord, putPosition, putRepertoire, putReview } from './storage.js';
+import { mergePositionMoveCards } from './study-cards.js';
 
 const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
@@ -40,7 +41,15 @@ async function fetchAllRemoteRows(table) {
   return rows;
 }
 
-async function syncStore(table, localRecords, saveLocal, userId, foreignKey, deleteLocal) {
+function stableStringify(value) {
+  if (Array.isArray(value)) return '[' + value.map(stableStringify).join(',') + ']';
+  if (value && typeof value === 'object') {
+    return '{' + Object.keys(value).sort().map(key => JSON.stringify(key) + ':' + stableStringify(value[key])).join(',') + '}';
+  }
+  return JSON.stringify(value);
+}
+
+async function syncStore(table, localRecords, saveLocal, userId, foreignKey, deleteLocal, mergeLocalRemote = null) {
   const remoteRows = await fetchAllRemoteRows(table);
 
   const initialLocal = await localRecords();
@@ -76,6 +85,31 @@ async function syncStore(table, localRecords, saveLocal, userId, foreignKey, del
 
     if (tombstoneVersion >= (Date.parse(row.updated_at) || 0) && tombstoneVersion >= localVersion) {
       blockedByTombstone++;
+      continue;
+    }
+    if (local && mergeLocalRemote) {
+      const remotePayload = {
+        ...row.payload,
+        updatedAt: row.payload?.updatedAt || row.updated_at
+      };
+      const merged = await mergeLocalRemote(local, remotePayload);
+      const differsLocal = stableStringify(merged) !== stableStringify(local);
+      const differsRemote = stableStringify(merged) !== stableStringify(remotePayload);
+      if (differsRemote) {
+        const stamp = new Date(Math.max(Date.now(), localVersion + 1, remoteVersion + 1)).toISOString();
+        merged.updatedAt = stamp;
+        if (Array.isArray(merged.moveCards)) merged.moveCardsUpdatedAt = stamp;
+      }
+      if (differsLocal || differsRemote) {
+        await saveLocal(merged);
+        localById.set(id, merged);
+        if (differsLocal) downloaded++;
+        if (differsRemote) localNewer++;
+      } else {
+        sameOrOlderLocal++;
+      }
+      await clearSyncTombstone(table, id);
+      tombstoneById.delete(id);
       continue;
     }
     if (!local || (Date.parse(row.updated_at) || 0) > localVersion) {
@@ -189,7 +223,7 @@ export async function syncAll() {
   if (!session) throw new Error('Entre na sua conta para sincronizar.');
   const userId = session.user.id;
   const repertoires = await syncStore('sync_repertoires', getAllRepertoires, putRepertoire, userId, null, id => deleteSyncedRecord('sync_repertoires', id));
-  const positions = await syncStore('sync_positions', getAllPositions, putPosition, userId, 'repertoire_id', id => deleteSyncedRecord('sync_positions', id));
+  const positions = await syncStore('sync_positions', getAllPositions, putPosition, userId, 'repertoire_id', id => deleteSyncedRecord('sync_positions', id), mergePositionMoveCards);
   const reviews = await syncStore('sync_reviews', getAllReviews, putReview, userId, 'position_id', id => deleteSyncedRecord('sync_reviews', id));
   return {
     downloaded: repertoires.downloaded + positions.downloaded + reviews.downloaded,
