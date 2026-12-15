@@ -4,7 +4,7 @@ import { cloudConfigured, supabase, sendMagicLink, signOutCloud, syncAll } from 
 import { Chess } from 'chess.js';
 import { saveReview, undoReview, deleteRepertoireData, exportData, getAllPositions, getAllRepertoires, getAllReviews, importData, putPosition, putRepertoire, getSetting, setSetting, LEGACY_REPERTOIRE_ID } from './storage.js';
 import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } from './scheduler.js';
-import { ensureMoveCards, flattenStudyCards, reviewedMoveCardSnapshot, restoreMoveCardSnapshot } from './study-cards.js';
+import { ensureMoveCards, flattenStudyCards, reviewedMoveCardSnapshot, restoreMoveCardSnapshot, classifyMoveAttempt } from './study-cards.js';
 import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
 import { buildExplorerGraph, countUniqueExplorerPositions, findExplorerMoveEdges, formatExplorerMoveLabel } from './explorer.js';
 import { buildPerformanceStats } from './performance.js';
@@ -281,7 +281,8 @@ function submitMove(move) {
   const card = state.current; if (!card || state.revealed || !move) return;
   const uci = move.from + move.to + (move.promotion ?? '');
   const accepted = card.acceptedMoves ?? [{ san: card.expectedSan, uci: card.expectedUci }];
-  if (!accepted.some(answer => answer.uci === uci)) {
+  const attempt = classifyMoveAttempt(card, uci);
+  if (attempt === 'outside') {
     state.selectedSquare=null;state.legalTargets=[];
     state.hintArrow = expectedMoveUci(card);
     renderStudy();
@@ -289,7 +290,7 @@ function submitMove(move) {
     $('#feedback').style.color='var(--red)';
     return;
   }
-  if (uci !== card.moveUci) {
+  if (attempt === 'alternative') {
     state.selectedSquare=null;state.legalTargets=[];state.hintArrow=null;
     const answer = $('#move-answer');
     if (answer) answer.value = '';
