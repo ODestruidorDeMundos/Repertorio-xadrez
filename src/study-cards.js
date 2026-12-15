@@ -20,8 +20,10 @@ export async function ensureMoveCards(position, now = new Date()) {
   const byUci = new Map(previous.map(card => [String(card.uci), card]));
   const positionUpdatedAt = Date.parse(position.updatedAt) || 0;
   const cardsUpdatedAt = Date.parse(position.moveCardsUpdatedAt) || 0;
+  const previousRepsTotal = previous.reduce((sum, card) => sum + (Number(card.reps) || 0), 0);
+  const previousLapsesTotal = previous.reduce((sum, card) => sum + (Number(card.lapses) || 0), 0);
   // V3 may still review the legacy position-level card. If it changed after
-  // V4 created moveCards, reconcile that legacy schedule into the primary move.
+  // V4 created moveCards, apply only the legacy counter delta to the primary move.
   const legacyWasUpdated = previous.length > 0 && cardsUpdatedAt > 0 && positionUpdatedAt > cardsUpdatedAt;
   const addedAlternative = previous.length > 0 && accepted.some(answer => !byUci.has(answer.uci));
   const moveCards = [];
@@ -34,8 +36,8 @@ export async function ensureMoveCards(position, now = new Date()) {
         ? {
             ...existing,
             schedule: position.schedule ?? existing.schedule,
-            reps: Number(position.reps) || 0,
-            lapses: Number(position.lapses) || 0,
+            reps: Math.max(0, (Number(existing.reps) || 0) + (Number(position.reps) || 0) - previousRepsTotal),
+            lapses: Math.max(0, (Number(existing.lapses) || 0) + (Number(position.lapses) || 0) - previousLapsesTotal),
             updatedAt: position.updatedAt || now.toISOString()
           }
         : {
