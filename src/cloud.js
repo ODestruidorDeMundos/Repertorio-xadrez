@@ -54,15 +54,6 @@ async function syncStore(table, localRecords, saveLocal, userId, foreignKey, del
   const remoteRows = await fetchAllRemoteRows(table);
 
   const initialLocal = await localRecords();
-  if (mergeLocalRemote) {
-    for (let index = 0; index < initialLocal.length; index += 1) {
-      const normalized = await ensureMoveCards(initialLocal[index]);
-      if (stableStringify(normalized) !== stableStringify(initialLocal[index])) {
-        await saveLocal(normalized);
-        initialLocal[index] = normalized;
-      }
-    }
-  }
   const localById = new Map(initialLocal.map(record => [String(record.id), record]));
   let blockedByTombstone = 0;
   let localNewer = 0;
@@ -135,6 +126,25 @@ async function syncStore(table, localRecords, saveLocal, userId, foreignKey, del
       localNewer++;
     } else {
       sameOrOlderLocal++;
+    }
+  }
+
+  // Normalize local-only positions only after checking remote tombstones. This
+  // avoids turning a legacy card migration into a newer edit that could revive a deletion.
+  if (mergeLocalRemote) {
+    for (let index = 0; index < initialLocal.length; index += 1) {
+      const record = initialLocal[index];
+      const id = String(record.id);
+      if (remoteById.has(id)) continue;
+      const tombstone = tombstoneById.get(id);
+      const localVersion = Date.parse(record.updatedAt) || Date.parse(record.createdAt) || 0;
+      if ((Date.parse(tombstone?.deletedAt) || 0) >= localVersion) continue;
+      const normalized = await ensureMoveCards(record);
+      if (stableStringify(normalized) !== stableStringify(record)) {
+        await saveLocal(normalized);
+        initialLocal[index] = normalized;
+        localById.set(id, normalized);
+      }
     }
   }
 
