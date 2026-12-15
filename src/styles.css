@@ -549,3 +549,24 @@ footer{background:#0d0f11;border-color:#292e33}
 .explorer-stat-row strong{font:700 12px 'DM Mono',monospace;color:#f2bd70}
 .explorer-stat-row>span{font:700 12px 'DM Mono',monospace;color:#d5f6a9}
 .explorer-stat-row small{grid-column:1/-1;color:#929ba1;font-size:9px}
+
+
+/* Side-by-side opening explorer comparison: general pool vs Masters. */
+.explorer-compare-sources{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.explorer-compare-source{display:grid;gap:4px;min-width:0;padding:10px;border:1px solid var(--line);border-radius:7px;background:#171e19}
+.explorer-compare-source>strong{font-size:10px;color:#c9d8c7}
+.explorer-compare-source>b{font:700 19px Manrope,sans-serif;color:var(--green2)}
+.explorer-compare-source>small{font-size:9px;color:var(--muted);line-height:1.4}
+.explorer-compare-table-wrap{width:100%;overflow-x:auto}
+.explorer-compare-table{width:100%;border-collapse:collapse;font-size:10px;white-space:nowrap}
+.explorer-compare-table th,.explorer-compare-table td{padding:8px 7px;border-bottom:1px solid var(--line);text-align:right}
+.explorer-compare-table thead th{color:var(--muted);font:9px 'DM Mono',monospace}
+.explorer-compare-table thead th:first-child,.explorer-compare-table tbody th{text-align:left}
+.explorer-compare-table tbody th strong{font:700 12px 'DM Mono',monospace;color:#f2bd70}
+.explorer-compare-table td strong{display:block;color:#e7eee7;font:700 11px 'DM Mono',monospace}
+.explorer-compare-table td small{display:block;margin-top:2px;color:var(--muted);font-size:8px}
+.explorer-compare-table td:last-child{font:700 10px 'DM Mono',monospace;color:#c5cdd1}
+.explorer-compare-table td.is-higher{color:#b8ec78}
+.explorer-compare-table td.is-lower{color:#e6a17f}
+.explorer-compare-missing{color:#77817b}
+@media(max-width:560px){.explorer-compare-sources{grid-template-columns:1fr 1fr}.explorer-compare-source{padding:8px}.explorer-compare-source>b{font-size:17px}.explorer-compare-table th,.explorer-compare-table td{padding:7px 5px}}
