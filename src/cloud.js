@@ -79,7 +79,10 @@ async function syncStore(table, localRecords, saveLocal, userId, foreignKey, del
       continue;
     }
     if (!local || (Date.parse(row.updated_at) || 0) > localVersion) {
-      await saveLocal(row.payload);
+      await saveLocal({
+        ...row.payload,
+        updatedAt: row.payload?.updatedAt || row.updated_at
+      });
       await clearSyncTombstone(table, id);
       tombstoneById.delete(id);
       if (local) remoteNewer++;
