@@ -18,15 +18,32 @@ export async function ensureMoveCards(position, now = new Date()) {
   const accepted = acceptedMovesFor(position);
   const previous = Array.isArray(position.moveCards) ? position.moveCards : [];
   const byUci = new Map(previous.map(card => [String(card.uci), card]));
+  const positionUpdatedAt = Date.parse(position.updatedAt) || 0;
+  const cardsUpdatedAt = Date.parse(position.moveCardsUpdatedAt) || 0;
+  // V3 may still review the legacy position-level card. If it changed after
+  // V4 created moveCards, reconcile that legacy schedule into the primary move.
+  const legacyWasUpdated = previous.length > 0 && cardsUpdatedAt > 0 && positionUpdatedAt > cardsUpdatedAt;
+  let changed = !previous.length || !position.moveCardsUpdatedAt || legacyWasUpdated
+    || previous.length !== accepted.length
+    || accepted.some((answer, index) => previous[index]?.uci !== answer.uci);
   const moveCards = [];
 
   for (let index = 0; index < accepted.length; index += 1) {
     const answer = accepted[index];
     const existing = byUci.get(answer.uci);
     if (existing) {
-      moveCards.push({ ...existing, uci: answer.uci, san: answer.san });
+      const reconciled = legacyWasUpdated && index === 0
+        ? {
+            ...existing,
+            schedule: position.schedule ?? existing.schedule,
+            reps: Number(position.reps) || 0,
+            lapses: Number(position.lapses) || 0
+          }
+        : existing;
+      moveCards.push({ ...reconciled, uci: answer.uci, san: answer.san });
       continue;
     }
+    changed = true;
     const inheritsLegacy = previous.length === 0 && index === 0;
     moveCards.push({
       id: String(position.id) + '::' + answer.uci,
@@ -39,10 +56,13 @@ export async function ensureMoveCards(position, now = new Date()) {
   }
 
   const first = moveCards[0];
+  const stamp = changed ? now.toISOString() : (position.moveCardsUpdatedAt || position.updatedAt || now.toISOString());
   return {
     ...position,
     acceptedMoves: accepted,
     moveCards,
+    moveCardsUpdatedAt: stamp,
+    updatedAt: changed ? stamp : (position.updatedAt || stamp),
     schedule: first?.schedule ?? position.schedule ?? null,
     reps: moveCards.reduce((sum, card) => sum + (Number(card.reps) || 0), 0),
     lapses: moveCards.reduce((sum, card) => sum + (Number(card.lapses) || 0), 0)
