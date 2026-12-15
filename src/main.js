@@ -347,6 +347,8 @@ async function rateCard(value) {
 
     const positionIndex = state.positions.findIndex(item => String(item.id) === String(position.id));
     if (positionIndex !== -1) state.positions[positionIndex] = updatedPosition;
+    const allPositionIndex = state.allPositions.findIndex(item => String(item.id) === String(position.id));
+    if (allPositionIndex !== -1) state.allPositions[allPositionIndex] = updatedPosition;
     state.studyCards = flattenStudyCards(state.positions);
     state.current = state.studyCards.find(item => item.cardId === card.cardId) ?? null;
     state.lastRatedReview = {
