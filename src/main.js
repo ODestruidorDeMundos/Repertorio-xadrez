@@ -1248,6 +1248,8 @@ async function loadPositions(){
   for (const stored of storedPositions) {
     const accepted = stored.acceptedMoves?.length ? stored.acceptedMoves : stored.expectedUci ? [{ uci: stored.expectedUci, san: stored.expectedSan }] : [];
     const needsMoveCards = !Array.isArray(stored.moveCards)
+      || !stored.moveCardsUpdatedAt
+      || (Date.parse(stored.updatedAt) || 0) > (Date.parse(stored.moveCardsUpdatedAt) || 0)
       || stored.moveCards.length !== accepted.length
       || accepted.some((answer, index) => stored.moveCards?.[index]?.uci !== answer.uci);
     const normalized = await ensureMoveCards(stored);
