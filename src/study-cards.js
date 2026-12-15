@@ -80,16 +80,21 @@ export function flattenStudyCards(positions = []) {
           reps: index === 0 ? position.reps : 0,
           lapses: index === 0 ? position.lapses : 0
         }));
-    return cards.map((card, index) => ({
-      ...position,
-      cardId: String(card.id ?? (String(position.id) + '::' + card.uci)),
-      moveUci: String(card.uci),
-      moveSan: String(card.san ?? card.uci),
-      moveCardIndex: index,
-      schedule: hydrateSchedule(card.schedule),
-      reps: Number(card.reps) || 0,
-      lapses: Number(card.lapses) || 0
-    }));
+    return cards.map((card, index) => {
+      const line = (position.lines ?? []).find(item => item.uci === card.uci);
+      return {
+        ...position,
+        cardId: String(card.id ?? (String(position.id) + '::' + card.uci)),
+        moveUci: String(card.uci),
+        moveSan: String(card.san ?? card.uci),
+        moveCardIndex: index,
+        replayStartFen: line?.replayStartFen ?? position.replayStartFen,
+        replayMoves: line?.replayMoves ?? position.replayMoves,
+        schedule: hydrateSchedule(card.schedule),
+        reps: Number(card.reps) || 0,
+        lapses: Number(card.lapses) || 0
+      };
+    });
   });
 }
 
