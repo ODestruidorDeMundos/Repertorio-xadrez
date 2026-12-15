@@ -98,6 +98,14 @@ export function flattenStudyCards(positions = []) {
   });
 }
 
+
+export function classifyMoveAttempt(card, uci) {
+  if (!card || !uci) return 'outside';
+  if (String(uci) === String(card.moveUci)) return 'expected';
+  const accepted = card.acceptedMoves ?? [];
+  return accepted.some(answer => String(answer.uci) === String(uci)) ? 'alternative' : 'outside';
+}
+
 export function reviewedMoveCardSnapshot(position, moveUci, schedule, rating, reviewedAt = new Date()) {
   const cards = (position.moveCards ?? []).map(card => card.uci === moveUci
     ? {
