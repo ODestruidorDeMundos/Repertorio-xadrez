@@ -107,26 +107,29 @@ describe('independent study cards for alternative moves', () => {
       id: 'position-legacy-sync',
       acceptedMoves: [{ uci: 'g1f3', san: 'Nf3' }, { uci: 'b1c3', san: 'Nc3' }],
       schedule: { dueAt: new Date('2026-04-02T00:00:00.000Z') },
-      reps: 2,
-      lapses: 1,
+      reps: 6,
+      lapses: 3,
       updatedAt: '2026-04-01T10:00:00.000Z',
       moveCardsUpdatedAt: '2026-04-01T10:00:00.000Z',
       moveCards: [
         { id: 'position-legacy-sync::g1f3', uci: 'g1f3', san: 'Nf3', schedule: { dueAt: new Date('2026-04-02T00:00:00.000Z') }, reps: 2, lapses: 1, updatedAt: '2026-04-01T10:00:00.000Z' },
-        { id: 'position-legacy-sync::b1c3', uci: 'b1c3', san: 'Nc3', schedule: { dueAt: new Date('2026-04-08T00:00:00.000Z') }, reps: 0, lapses: 0, updatedAt: '2026-04-01T10:00:00.000Z' }
+        { id: 'position-legacy-sync::b1c3', uci: 'b1c3', san: 'Nc3', schedule: { dueAt: new Date('2026-04-08T00:00:00.000Z') }, reps: 4, lapses: 2, updatedAt: '2026-04-01T10:00:00.000Z' }
       ]
     };
     const remote = {
       id: local.id,
       acceptedMoves: local.acceptedMoves,
       schedule: { dueAt: new Date('2026-04-15T00:00:00.000Z') },
-      reps: 3,
-      lapses: 1,
+      reps: 7,
+      lapses: 4,
       updatedAt: '2026-04-01T10:10:00.000Z'
     };
     const merged = await mergePositionMoveCards(local, remote, new Date('2026-04-01T10:11:00.000Z'));
     expect(merged.moveCards.find(card => card.uci === 'g1f3').schedule.dueAt).toEqual(remote.schedule.dueAt);
     expect(merged.moveCards.find(card => card.uci === 'g1f3').reps).toBe(3);
+    expect(merged.moveCards.find(card => card.uci === 'g1f3').lapses).toBe(2);
+    expect(merged.moveCards.find(card => card.uci === 'b1c3').reps).toBe(4);
+    expect(merged.moveCards.find(card => card.uci === 'b1c3').lapses).toBe(2);
     expect(merged.moveCards.find(card => card.uci === 'b1c3').schedule.dueAt).toEqual(local.moveCards[1].schedule.dueAt);
   });
 
