@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ensureMoveCards, flattenStudyCards, reviewedMoveCardSnapshot, restoreMoveCardSnapshot } from '../src/study-cards.js';
+import { ensureMoveCards, flattenStudyCards, reviewedMoveCardSnapshot, restoreMoveCardSnapshot, classifyMoveAttempt } from '../src/study-cards.js';
 
 describe('independent study cards for alternative moves', () => {
   it('creates one stable card per accepted move and preserves the legacy schedule on the first', async () => {
@@ -30,6 +30,34 @@ describe('independent study cards for alternative moves', () => {
     expect(cards.map(card => card.moveUci)).toEqual(['e2e4', 'd2d4']);
     expect(cards[0].id).toBe(cards[1].id);
     expect(cards[0].cardId).not.toBe(cards[1].cardId);
+  });
+
+
+  it('distinguishes the expected move from another accepted repertoire move without revealing it', () => {
+    const card = {
+      moveUci: 'g1f3',
+      acceptedMoves: [{ uci: 'g1f3', san: 'Nf3' }, { uci: 'b1c3', san: 'Nc3' }]
+    };
+    expect(classifyMoveAttempt(card, 'g1f3')).toBe('expected');
+    expect(classifyMoveAttempt(card, 'b1c3')).toBe('alternative');
+    expect(classifyMoveAttempt(card, 'd2d4')).toBe('outside');
+  });
+
+  it('adds a newly imported alternative without changing the existing card schedule', async () => {
+    const firstSchedule = { dueAt: new Date('2026-03-01T00:00:00.000Z'), stability: 8 };
+    const original = {
+      id: 'position-4',
+      acceptedMoves: [{ uci: 'g1f3', san: 'Nf3' }],
+      moveCards: [{ id: 'position-4::g1f3', uci: 'g1f3', san: 'Nf3', schedule: firstSchedule, reps: 3, lapses: 1 }],
+      moveCardsUpdatedAt: '2026-02-01T00:00:00.000Z',
+      updatedAt: '2026-02-01T00:00:00.000Z'
+    };
+    const expanded = await ensureMoveCards({
+      ...original,
+      acceptedMoves: [...original.acceptedMoves, { uci: 'b1c3', san: 'Nc3' }]
+    });
+    expect(expanded.moveCards[0]).toMatchObject({ schedule: firstSchedule, reps: 3, lapses: 1 });
+    expect(expanded.moveCards[1]).toMatchObject({ uci: 'b1c3', reps: 0, lapses: 0 });
   });
 
   it('updates and restores only the reviewed alternative schedule and counters', async () => {
