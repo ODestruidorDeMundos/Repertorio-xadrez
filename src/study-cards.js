@@ -23,9 +23,6 @@ export async function ensureMoveCards(position, now = new Date()) {
   // V3 may still review the legacy position-level card. If it changed after
   // V4 created moveCards, reconcile that legacy schedule into the primary move.
   const legacyWasUpdated = previous.length > 0 && cardsUpdatedAt > 0 && positionUpdatedAt > cardsUpdatedAt;
-  let changed = !previous.length || !position.moveCardsUpdatedAt || legacyWasUpdated
-    || previous.length !== accepted.length
-    || accepted.some((answer, index) => previous[index]?.uci !== answer.uci);
   const addedAlternative = previous.length > 0 && accepted.some(answer => !byUci.has(answer.uci));
   const moveCards = [];
 
@@ -48,7 +45,6 @@ export async function ensureMoveCards(position, now = new Date()) {
       moveCards.push({ ...reconciled, uci: answer.uci, san: answer.san });
       continue;
     }
-    changed = true;
     const inheritsLegacy = previous.length === 0 && index === 0;
     moveCards.push({
       id: String(position.id) + '::' + answer.uci,
