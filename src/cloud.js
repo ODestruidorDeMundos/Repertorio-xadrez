@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js';
 import { getAllPositions, getAllRepertoires, getAllReviews, getAllSyncTombstones, putSyncTombstone, clearSyncTombstone, deleteSyncedRecord, putPosition, putRepertoire, putReview } from './storage.js';
-import { mergePositionMoveCards } from './study-cards.js';
+import { ensureMoveCards, mergePositionMoveCards } from './study-cards.js';
 
 const url = import.meta.env.VITE_SUPABASE_URL;
 const key = import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY;
@@ -54,6 +54,15 @@ async function syncStore(table, localRecords, saveLocal, userId, foreignKey, del
   const remoteRows = await fetchAllRemoteRows(table);
 
   const initialLocal = await localRecords();
+  if (mergeLocalRemote) {
+    for (let index = 0; index < initialLocal.length; index += 1) {
+      const normalized = await ensureMoveCards(initialLocal[index]);
+      if (stableStringify(normalized) !== stableStringify(initialLocal[index])) {
+        await saveLocal(normalized);
+        initialLocal[index] = normalized;
+      }
+    }
+  }
   const localById = new Map(initialLocal.map(record => [String(record.id), record]));
   let blockedByTombstone = 0;
   let localNewer = 0;
