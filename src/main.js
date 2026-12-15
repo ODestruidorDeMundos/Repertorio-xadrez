@@ -3,7 +3,8 @@ import { formatCardMoveNumbers } from './move-number.js';
 import { cloudConfigured, supabase, sendMagicLink, signOutCloud, syncAll } from './cloud.js';
 import { Chess } from 'chess.js';
 import { saveReview, undoReview, deleteRepertoireData, exportData, getAllPositions, getAllRepertoires, getAllReviews, importData, putPosition, putRepertoire, getSetting, setSetting, LEGACY_REPERTOIRE_ID } from './storage.js';
-import { newScheduleCard, reviewCard, reviewedPositionSnapshot, ReviewRating, isDue, hydrateSchedule } from './scheduler.js';
+import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } from './scheduler.js';
+import { ensureMoveCards, flattenStudyCards, reviewedMoveCardSnapshot, restoreMoveCardSnapshot } from './study-cards.js';
 import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
 import { buildExplorerGraph, countUniqueExplorerPositions, findExplorerMoveEdges, formatExplorerMoveLabel } from './explorer.js';
 import { buildPerformanceStats } from './performance.js';
@@ -16,7 +17,7 @@ import { findSharedTranspositions, mergeSharedMove, classifySharedBlindSpots } f
 import { findExpansionSuggestions, mergeExpansionSuggestion } from './expansion-suggestions.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, lastRatedReview: null };
+const state = { view: 'study', positions: [], studyCards: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, lastRatedReview: null };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 
 function toast(message) {
@@ -25,16 +26,17 @@ function toast(message) {
 }
 function refreshCounts() {
   const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
-  const due = state.positions.filter(p => (active?.color === 'both' || !active?.color || p.color === active.color) && isDue(p.schedule)).length;
+  const cards = state.studyCards ?? [];
+  const due = cards.filter(card => (active?.color === 'both' || !active?.color || card.color === active.color) && isDue(card.schedule)).length;
   $('#due-count').textContent = due;
-  const eligible = state.positions.filter(p => active?.color === 'both' || !active?.color || p.color === active.color);
-  const done = eligible.filter(p => p.reps > 0).length;
+  const eligible = cards.filter(card => active?.color === 'both' || !active?.color || card.color === active.color);
+  const done = eligible.filter(card => card.reps > 0).length;
   $('#daily-progress').style.width = eligible.length ? `${Math.min(100, done / eligible.length * 100)}%` : '0%';
 }
 function chooseCard() {
   const activeRepertoire = state.repertoires.find(item => item.id === state.activeRepertoireId);
-  const queue = state.positions.filter(p => (activeRepertoire?.color === 'both' || !activeRepertoire?.color || p.color === activeRepertoire.color) && isDue(p.schedule)).sort((a,b) => new Date(a.schedule?.dueAt ?? 0) - new Date(b.schedule?.dueAt ?? 0));
-  if (!state.current || !queue.some(p => p.id === state.current.id)) {
+  const queue = (state.studyCards ?? []).filter(card => (activeRepertoire?.color === 'both' || !activeRepertoire?.color || card.color === activeRepertoire.color) && isDue(card.schedule)).sort((a,b) => new Date(a.schedule?.dueAt ?? 0) - new Date(b.schedule?.dueAt ?? 0));
+  if (!state.current || !queue.some(card => card.cardId === state.current.cardId)) {
     if (state.playbackTimer) clearTimeout(state.playbackTimer);
     state.playbackTimer = null; state.isPlayingLine = false;
     state.current = queue[0] ?? null;
@@ -48,15 +50,15 @@ function chooseCard() {
   }
 }
 function expectedMoveUci(card) {
-  return (card?.acceptedMoves ?? []).find(answer => answer.uci)?.uci ?? card?.expectedUci ?? null;
+  return card?.moveUci ?? (card?.acceptedMoves ?? []).find(answer => answer.uci)?.uci ?? card?.expectedUci ?? null;
 }
 function nextReviewLabel() {
   const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
-  const eligible = state.positions.filter(p => active?.color === 'both' || !active?.color || p.color === active.color);
-  if (!eligible.length) return 'Nenhuma posição cadastrada neste repertório';
-  const dueCount = eligible.filter(p => isDue(p.schedule)).length;
-  if (dueCount) return dueCount === 1 ? '1 posição disponível para revisar agora' : dueCount + ' posições disponíveis para revisar agora';
-  const next = eligible.map(p => p.schedule?.dueAt ? new Date(p.schedule.dueAt) : null)
+  const eligible = (state.studyCards ?? []).filter(card => active?.color === 'both' || !active?.color || card.color === active.color);
+  if (!eligible.length) return 'Nenhum card cadastrado neste repertório';
+  const dueCount = eligible.filter(card => isDue(card.schedule)).length;
+  if (dueCount) return dueCount === 1 ? '1 card disponível para revisar agora' : dueCount + ' cards disponíveis para revisar agora';
+  const next = eligible.map(card => card.schedule?.dueAt ? new Date(card.schedule.dueAt) : null)
     .filter(date => date && Number.isFinite(date.getTime())).sort((a,b) => a-b)[0];
   if (!next) return 'Ainda não há revisão futura agendada';
   const ms = next.getTime() - Date.now();
@@ -283,12 +285,20 @@ function submitMove(move) {
     state.selectedSquare=null;state.legalTargets=[];
     state.hintArrow = expectedMoveUci(card);
     renderStudy();
-    $('#feedback').textContent='Esse lance é legal, mas não faz parte do repertório nesta posição. A seta mostra um lance aceito pelo repertório.';
+    $('#feedback').textContent='Esse lance é legal, mas não faz parte do repertório nesta posição. A seta mostra o lance esperado neste card.';
     $('#feedback').style.color='var(--red)';
     return;
   }
+  if (uci !== card.moveUci) {
+    state.selectedSquare=null;state.legalTargets=[];state.hintArrow=null;
+    const answer = $('#move-answer');
+    if (answer) answer.value = '';
+    renderStudy();
+    $('#feedback').textContent='Esse lance também pertence ao repertório, mas não é o esperado neste card. Há outra alternativa cadastrada para esta posição.';
+    $('#feedback').style.color='var(--blue, #2563eb)';
+    return;
+  }
   state.hintArrow = null;
-  const acceptedText = accepted.map(answer => answer.san).join(' / ');
   const playedGame = new Chess(card.fen);
   playedGame.move({ from: move.from, to: move.to, promotion: move.promotion });
   state.lastPlayedMoves = [move.san];
@@ -303,11 +313,13 @@ function submitMove(move) {
   state.boardFen=playedGame.fen();
   state.selectedSquare=null;state.legalTargets=[];
   state.revealed=true;renderStudy();
-  $('#feedback').textContent='Correto! '+replyMessage+' Respostas aceitas: '+acceptedText+'. Avalie sua recuperação.';
+  $('#feedback').textContent='Correto! '+replyMessage+' Avalie sua recuperação.';
 }
 async function rateCard(value) {
   const card = state.current;
   if (!card || !state.revealed || state.isRating || ![1,2,3,4].includes(value)) return;
+  const position = state.positions.find(item => String(item.id) === String(card.id));
+  if (!position) { toast('Não foi possível localizar a posição deste card.'); return; }
 
   // Lock synchronously before the first await: clicks and keyboard shortcuts share this guard.
   state.isRating = true;
@@ -321,23 +333,24 @@ async function rateCard(value) {
     const now = new Date();
     const result = await reviewCard(card.schedule ?? await newScheduleCard(now), mapping[value], now);
     const reviewId = globalThis.crypto.randomUUID();
-    const updatedCard = reviewedPositionSnapshot(card, result.card, mapping[value], now);
+    const updatedPosition = reviewedMoveCardSnapshot(position, card.moveUci, result.card, mapping[value], now);
     const review = {
-      id: reviewId, positionId: card.id, rating: value,
+      id: reviewId, positionId: position.id, cardId: card.cardId, moveUci: card.moveUci, rating: value,
       reviewedAt: now.toISOString(), due: result.card.dueAt.toISOString(),
       log: result.log, previousSchedule, previousReps, previousLapses,
       afterSchedule: result.card
     };
 
     // Both records commit or neither does. Do not mutate in-memory state before success.
-    await saveReview(updatedCard, review);
+    await saveReview(updatedPosition, review);
 
-    const positionIndex = state.positions.findIndex(item => String(item.id) === String(card.id));
-    if (positionIndex !== -1) state.positions[positionIndex] = updatedCard;
-    state.current = updatedCard;
+    const positionIndex = state.positions.findIndex(item => String(item.id) === String(position.id));
+    if (positionIndex !== -1) state.positions[positionIndex] = updatedPosition;
+    state.studyCards = flattenStudyCards(state.positions);
+    state.current = state.studyCards.find(item => item.cardId === card.cardId) ?? null;
     state.lastRatedReview = {
-      id: reviewId, positionId: card.id, previousSchedule,
-      previousReps, previousLapses, afterSchedule: result.card
+      id: reviewId, positionId: position.id, cardId: card.cardId, moveUci: card.moveUci,
+      previousSchedule, previousReps, previousLapses, afterSchedule: result.card
     };
 
     // A completed rating ends any stale playback and advances from the committed queue.
@@ -345,7 +358,7 @@ async function rateCard(value) {
     state.playbackTimer = null;
     state.isPlayingLine = false;
     state.revealed = false;
-    state.boardFen = updatedCard.fen;
+    state.boardFen = updatedPosition.fen;
     state.lastPlayedMoves = [];
     state.lastMoveSquares = [];
     state.hintArrow = null;
@@ -364,25 +377,25 @@ async function rateCard(value) {
 async function undoLastReview() {
   const review = state.lastRatedReview;
   if (!review || state.isRating) return;
-  const card = state.positions.find(item => String(item.id) === String(review.positionId));
-  if (!card) { toast('O card desta avaliação não está neste repertório.'); return; }
+  const position = state.positions.find(item => String(item.id) === String(review.positionId));
+  if (!position) { toast('O card desta avaliação não está neste repertório.'); return; }
+  const moveUci = review.moveUci ?? position.acceptedMoves?.[0]?.uci;
+  const moveCard = position.moveCards?.find(item => item.uci === moveUci);
+  if (!moveCard) { toast('Não foi possível localizar a alternativa desta avaliação.'); return; }
   const time = value => value ? new Date(value).getTime() : null;
-  if (time(card.schedule?.dueAt) !== time(review.afterSchedule?.dueAt) ||
-      time(card.schedule?.lastReviewAt) !== time(review.afterSchedule?.lastReviewAt)) {
-    toast('Esta posição mudou depois da avaliação. Para proteger seus dados, não foi possível desfazer.');
+  if (time(moveCard.schedule?.dueAt) !== time(review.afterSchedule?.dueAt) ||
+      time(moveCard.schedule?.lastReviewAt) !== time(review.afterSchedule?.lastReviewAt)) {
+    toast('Este card mudou depois da avaliação. Para proteger seus dados, não foi possível desfazer.');
     return;
   }
   try {
-    const restored = {
-      ...card,
-      schedule: hydrateSchedule(review.previousSchedule),
-      reps: review.previousReps,
-      lapses: review.previousLapses,
-      updatedAt: new Date().toISOString()
-    };
+    const restored = restoreMoveCardSnapshot(
+      position, moveUci, hydrateSchedule(review.previousSchedule),
+      review.previousReps, review.previousLapses, new Date()
+    );
     await undoReview(review.id, restored);
     await loadPositions();
-    state.current = state.positions.find(item => String(item.id) === String(review.positionId)) ?? null;
+    state.current = state.studyCards.find(item => item.cardId === (review.cardId ?? (String(position.id) + '::' + moveUci))) ?? null;
     state.revealed = false;
     state.boardFen = state.current?.fen ?? null;
     state.lastPlayedMoves = [];
@@ -391,7 +404,7 @@ async function undoLastReview() {
     state.selectedSquare = null;
     state.legalTargets = [];
     renderStudy();
-    toast('Última avaliação desfeita. A posição voltou para o treino.');
+    toast('Última avaliação desfeita. O card voltou para o treino.');
   } catch (error) {
     toast('Não foi possível desfazer a avaliação: ' + error.message);
   }
@@ -410,21 +423,23 @@ async function importPgnFile(file) {
     const existing = existingByKey.get(key);
     if (existing) {
       const before = (existing.acceptedMoves ?? [{ uci: existing.expectedUci }]).length;
-      const merged = mergePosition(existing, imported);
+      const merged = await ensureMoveCards(mergePosition(existing, imported));
       addedAnswers += Math.max(0, merged.acceptedMoves.length - before);
       await putPosition(merged);
       existingByKey.set(key, merged);
     } else {
       imported.schedule = await newScheduleCard();
-      await putPosition(imported);
-      existingByKey.set(key, imported);
+      const withMoveCards = await ensureMoveCards(imported);
+      await putPosition(withMoveCards);
+      existingByKey.set(key, withMoveCards);
       newCards += 1;
     }
   }
   await loadPositions();
   const failures = parsed.errors.length ? ` ${parsed.errors.length} partida(s) não foram importadas.` : '';
   const variants = parsed.positions.reduce((sum, position) => sum + (position.lines?.filter(line => line.path !== 'mainline').length ?? 0), 0);
-  toast(`${newCards} novas posições, ${addedAnswers} respostas adicionais e ${variants} linhas alternativas.${failures}`);
+  const alternativeCards = parsed.positions.reduce((sum, position) => sum + Math.max(0, (position.acceptedMoves?.length ?? 1) - 1), 0);
+  toast(`${newCards} novas posições, ${addedAnswers} respostas adicionais (${alternativeCards} cards alternativos) e ${variants} linhas alternativas.${failures}`);
   renderStudy();
 }
 
@@ -1100,7 +1115,7 @@ function renderRepertoire() {
 }
 async function renderStats() {
   const repertoireId = state.activeRepertoireId;
-  const positions = [...state.positions];
+  const positions = [...(state.studyCards ?? [])];
   const period = [7, 30, 90].includes(state.statsPeriod) ? state.statsPeriod : 30;
   $('#view-root').innerHTML = '<div class="empty-state"><div class="empty-icon">▥</div><h2>Preparando seu painel…</h2><p>Reunindo seu histórico de revisões deste repertório.</p></div>';
   let allReviews;
@@ -1141,10 +1156,10 @@ async function renderStats() {
   const html = [
     '<div class="performance-intro"><div><div class="eyebrow">VISÃO GERAL DO REPERTÓRIO</div><p>Seu progresso é calculado a partir das revisões registradas, sem alterar os agendamentos FSRS.</p></div><div class="performance-period" role="group" aria-label="Período do gráfico">' + periodButtons + '</div></div>',
     '<div class="stat-grid performance-kpis">',
-    '<div class="stat-card"><span>POSIÇÕES CADASTRADAS</span><strong>' + stats.totalPositions + '</strong><small>' + stats.newPositions + ' novas · ' + stats.reviewedPositions + ' já revisadas</small></div>',
+    '<div class="stat-card"><span>CARDS DE LANCES</span><strong>' + stats.totalPositions + '</strong><small>' + stats.newPositions + ' novos · ' + stats.reviewedPositions + ' já revisados</small></div>',
     '<div class="stat-card"><span>REVISÕES REGISTRADAS</span><strong>' + stats.totalReviews + '</strong><small>Histórico deste repertório</small></div>',
     '<div class="stat-card"><span>RECUPERAÇÃO BEM-SUCEDIDA</span><strong>' + recall + '</strong><small>' + stats.successfulReviews + ' de ' + ratingTotal + ' avaliações sem “De novo”</small></div>',
-    '<div class="stat-card"><span>LAPSOS REGISTRADOS</span><strong>' + positions.reduce((sum, item) => sum + (Number(item.lapses) || 0), 0) + '</strong><small>Respostas avaliadas como “De novo”</small></div></div>',
+    '<div class="stat-card"><span>LAPSOS REGISTRADOS</span><strong>' + positions.reduce((sum, item) => sum + (Number(item.lapses) || 0), 0) + '</strong><small>Cards avaliados como “De novo”</small></div></div>',
     '<div class="performance-section card"><div class="performance-section-heading"><div><div class="eyebrow">RITMO DE ESTUDO</div><h2>Revisões por dia</h2></div><span class="muted">' + period + ' dias</span></div><div class="performance-chart" role="img" aria-label="Quantidade de revisões por dia nos últimos ' + period + ' dias">' + chart + '</div><p class="hint">Cada barra representa a quantidade de avaliações salvas naquele dia. Dias sem barra tiveram zero revisões.</p></div>',
     '<div class="performance-two-columns"><section class="card performance-section"><div class="eyebrow">COMO VOCÊ RECUPERA</div><h2>Distribuição das avaliações</h2><div class="rating-distribution">' + ratingRows + '</div><p class="hint">Difícil, Bom e Fácil contam como recuperação bem-sucedida; De novo conta como lapso. Isso descreve suas avaliações, não uma medição independente da memória.</p></section>',
     '<section class="card performance-section"><div class="eyebrow">CALENDÁRIO FSRS</div><h2>Próximas revisões</h2><div class="performance-list">' + upcomingRows + '</div><p class="hint">O calendário mostra os vencimentos atuais dos cartões, sem recalcular nem modificar os intervalos.</p></section></div>',
@@ -1171,13 +1186,13 @@ function renderWorkspaceRails() {
       return '<button type="button" class="repertoire-rail-item ' + (item.id === state.activeRepertoireId ? 'selected' : '') + '" data-repertoire-id="' + escapeHtml(item.id) + '"><span class="repertoire-rail-name">' + escapeHtml(item.name) + '</span><span class="repertoire-rail-meta">' + count + ' posições · ' + (item.color === 'w' ? 'Brancas' : item.color === 'b' ? 'Pretas' : 'Ambas') + '</span></button>';
     }).join('') || '<p class="rail-empty">Importe um PGN para começar.</p>';
   }
-  const eligible = state.positions.filter(position => active?.color === 'both' || !active?.color || position.color === active.color);
-  const due = eligible.filter(position => isDue(position.schedule)).length;
-  const reviewed = eligible.filter(position => (position.reps ?? 0) > 0).length;
+  const eligible = (state.studyCards ?? []).filter(card => active?.color === 'both' || !active?.color || card.color === active.color);
+  const due = eligible.filter(card => isDue(card.schedule)).length;
+  const reviewed = eligible.filter(card => (card.reps ?? 0) > 0).length;
   const rail = $('#workspace-rail');
   if (!rail) return;
   const heading = '<div class="workspace-rail-heading"><span class="eyebrow">PAINEL DE CONTEXTO</span><strong>' + escapeHtml(active?.name ?? 'Seu repertório') + '</strong><span class="workspace-rail-subtitle">' + (active?.color === 'w' ? 'Repertório de brancas' : active?.color === 'b' ? 'Repertório de pretas' : 'Repertório para ambos os lados') + '</span></div>';
-  const summary = '<section class="rail-card"><span class="eyebrow">PARA REVISAR</span><strong class="rail-number">' + due + '</strong><span class="rail-caption">posições disponíveis agora</span></section><section class="rail-card"><span class="eyebrow">JÁ ESTUDADAS</span><strong class="rail-number">' + reviewed + '<small> / ' + eligible.length + '</small></strong><div class="rail-progress"><span style="width:' + (eligible.length ? Math.min(100, reviewed / eligible.length * 100) : 0) + '%"></span></div></section>';
+  const summary = '<section class="rail-card"><span class="eyebrow">PARA REVISAR</span><strong class="rail-number">' + due + '</strong><span class="rail-caption">cards disponíveis agora</span></section><section class="rail-card"><span class="eyebrow">JÁ ESTUDADOS</span><strong class="rail-number">' + reviewed + '<small> / ' + eligible.length + '</small></strong><div class="rail-progress"><span style="width:' + (eligible.length ? Math.min(100, reviewed / eligible.length * 100) : 0) + '%"></span></div></section>';
   if (state.view === 'study' && state.current) {
     const card = state.current;
     const annotations = annotationLabels(card);
@@ -1222,16 +1237,35 @@ async function loadPositions(){
   if(saved && state.repertoires.some(item=>item.id===saved && !item.archived)) state.activeRepertoireId=saved;
   if(!state.repertoires.some(item=>item.id===state.activeRepertoireId && !item.archived)) state.activeRepertoireId=state.repertoires.find(item=>!item.archived)?.id ?? LEGACY_REPERTOIRE_ID;
   if (previousActiveRepertoireId !== state.activeRepertoireId) { state.blindSpotReport = null; state.blindSpotStatus = ''; }
-  state.allPositions = await getAllPositions();
-  state.positions=state.allPositions.filter(p=>(p.repertoireId??LEGACY_REPERTOIRE_ID)===state.activeRepertoireId).map(p=>({...p,schedule:hydrateSchedule(p.schedule)}));
+  const storedPositions = await getAllPositions();
+  state.allPositions = [];
+  for (const stored of storedPositions) {
+    const accepted = stored.acceptedMoves?.length ? stored.acceptedMoves : stored.expectedUci ? [{ uci: stored.expectedUci, san: stored.expectedSan }] : [];
+    const needsMoveCards = !Array.isArray(stored.moveCards)
+      || stored.moveCards.length !== accepted.length
+      || accepted.some((answer, index) => stored.moveCards?.[index]?.uci !== answer.uci);
+    const normalized = await ensureMoveCards(stored);
+    if (needsMoveCards) await putPosition(normalized);
+    state.allPositions.push(normalized);
+  }
+  state.positions = state.allPositions
+    .filter(p => (p.repertoireId ?? LEGACY_REPERTOIRE_ID) === state.activeRepertoireId)
+    .map(p => ({
+      ...p,
+      schedule: hydrateSchedule(p.schedule),
+      moveCards: (p.moveCards ?? []).map(card => ({ ...card, schedule: hydrateSchedule(card.schedule) }))
+    }));
+  state.studyCards = flattenStudyCards(state.positions);
   const activePositionIds = new Set(state.positions.map(position => String(position.id)));
   const repertoireReviews = (await getAllReviews()).filter(review => activePositionIds.has(String(review.positionId))).sort((a, b) => (Date.parse(a.reviewedAt) || 0) - (Date.parse(b.reviewedAt) || 0));
   const latestReview = repertoireReviews.at(-1);
+  const latestPosition = latestReview ? state.positions.find(position => String(position.id) === String(latestReview.positionId)) : null;
+  const latestMoveUci = latestReview?.moveUci ?? latestPosition?.acceptedMoves?.[0]?.uci;
   state.lastRatedReview = latestReview && Object.hasOwn(latestReview, 'previousSchedule') && latestReview.afterSchedule
-    ? { id: latestReview.id, positionId: latestReview.positionId, previousSchedule: latestReview.previousSchedule, previousReps: latestReview.previousReps, previousLapses: latestReview.previousLapses, afterSchedule: latestReview.afterSchedule }
+    ? { id: latestReview.id, positionId: latestReview.positionId, cardId: latestReview.cardId ?? (latestMoveUci ? String(latestReview.positionId) + '::' + latestMoveUci : null), moveUci: latestMoveUci, previousSchedule: latestReview.previousSchedule, previousReps: latestReview.previousReps, previousLapses: latestReview.previousLapses, afterSchedule: latestReview.afterSchedule }
     : null;
   state.explorerFen = null; state.explorerSelectedKey = null; state.explorerLastMove = []; state.explorerExpanded = new Set(); state.explorerInitialized = false; state.explorerHistory = []; state.explorerHistoryIndex = 0;
-  if(state.current && !state.positions.some(p=>p.id===state.current.id)) state.current=null;
+  if(state.current && !state.studyCards.some(card=>card.cardId===state.current.cardId)) state.current=null;
   refreshCounts();
 }
 document.querySelectorAll('.nav-item').forEach(btn=>btn.addEventListener('click',()=>{state.view=btn.dataset.view;render();}));
