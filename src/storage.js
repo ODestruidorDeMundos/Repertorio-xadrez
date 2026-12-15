@@ -88,7 +88,10 @@ export async function transaction(storeName, mode, operation) {
 }
 
 export async function putPosition(position) {
-  return transaction('positions', 'readwrite', store => store.put({ ...position, updatedAt: position.updatedAt ?? new Date().toISOString() }));
+  return transaction('positions', 'readwrite', store => store.put({
+    ...position,
+    updatedAt: position.updatedAt ?? position.moveCardsUpdatedAt ?? new Date().toISOString()
+  }));
 }
 export async function getAllPositions() { return transaction('positions', 'readonly', store => store.getAll()); }
 export async function deletePosition(id) {
@@ -115,7 +118,11 @@ export async function saveReview(position, review) {
   }
   const db = await openDatabase();
   const updatedAt = new Date().toISOString();
-  const savedPosition = { ...position, updatedAt };
+  const savedPosition = {
+    ...position,
+    updatedAt,
+    ...(Array.isArray(position.moveCards) ? { moveCardsUpdatedAt: updatedAt } : {})
+  };
   const savedReview = { ...review, id: String(review.id), updatedAt };
   return new Promise((resolve, reject) => {
     const tx = db.transaction(['positions', 'reviews'], 'readwrite');
@@ -132,7 +139,11 @@ export async function undoReview(reviewId, restoredPosition) {
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(['positions', 'reviews', 'syncTombstones'], 'readwrite');
-    tx.objectStore('positions').put({ ...restoredPosition, updatedAt: deletedAt });
+    tx.objectStore('positions').put({
+      ...restoredPosition,
+      updatedAt: deletedAt,
+      ...(Array.isArray(restoredPosition.moveCards) ? { moveCardsUpdatedAt: deletedAt } : {})
+    });
     tx.objectStore('reviews').delete(reviewId);
     tx.objectStore('syncTombstones').put({
       id: 'sync_reviews:' + reviewId,
