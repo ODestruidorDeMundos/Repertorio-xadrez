@@ -19,6 +19,20 @@ describe('independent study cards for alternative moves', () => {
     expect((await ensureMoveCards(normalized)).moveCards).toEqual(normalized.moveCards);
   });
 
+
+  it('keeps the original timestamp when adding move-card metadata to a legacy position', async () => {
+    const legacy = {
+      id: 'position-tombstone-safe',
+      acceptedMoves: [{ uci: 'e2e4', san: 'e4' }, { uci: 'd2d4', san: 'd4' }],
+      schedule: { dueAt: new Date('2026-01-10T00:00:00.000Z') },
+      createdAt: '2025-12-01T00:00:00.000Z',
+      updatedAt: '2025-12-02T00:00:00.000Z'
+    };
+    const normalized = await ensureMoveCards(legacy, new Date('2026-12-15T00:00:00.000Z'));
+    expect(normalized.updatedAt).toBe(legacy.updatedAt);
+    expect(normalized.moveCardsUpdatedAt).toBe(legacy.updatedAt);
+  });
+
   it('flattens alternatives into separate review cards while retaining the shared position', async () => {
     const position = await ensureMoveCards({
       id: 'position-2',
