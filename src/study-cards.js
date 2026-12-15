@@ -37,9 +37,13 @@ export async function ensureMoveCards(position, now = new Date()) {
             ...existing,
             schedule: position.schedule ?? existing.schedule,
             reps: Number(position.reps) || 0,
-            lapses: Number(position.lapses) || 0
+            lapses: Number(position.lapses) || 0,
+            updatedAt: position.updatedAt || now.toISOString()
           }
-        : existing;
+        : {
+            ...existing,
+            updatedAt: existing.updatedAt || position.updatedAt || position.createdAt || now.toISOString()
+          };
       moveCards.push({ ...reconciled, uci: answer.uci, san: answer.san });
       continue;
     }
@@ -51,7 +55,8 @@ export async function ensureMoveCards(position, now = new Date()) {
       san: answer.san,
       schedule: inheritsLegacy && position.schedule ? position.schedule : await newScheduleCard(now),
       reps: inheritsLegacy ? Number(position.reps) || 0 : 0,
-      lapses: inheritsLegacy ? Number(position.lapses) || 0 : 0
+      lapses: inheritsLegacy ? Number(position.lapses) || 0 : 0,
+      updatedAt: inheritsLegacy ? (position.updatedAt || position.createdAt || now.toISOString()) : now.toISOString()
     });
   }
 
@@ -67,6 +72,64 @@ export async function ensureMoveCards(position, now = new Date()) {
     reps: moveCards.reduce((sum, card) => sum + (Number(card.reps) || 0), 0),
     lapses: moveCards.reduce((sum, card) => sum + (Number(card.lapses) || 0), 0)
   };
+}
+
+
+/** Merge per-move schedules so offline reviews of different alternatives cannot overwrite each other. */
+export async function mergePositionMoveCards(local, remote, now = new Date()) {
+  if (!local || !remote || String(local.id) !== String(remote.id)) {
+    throw new TypeError('As posições precisam ter o mesmo identificador.');
+  }
+  const timestamp = record => Date.parse(record?.updatedAt) || Date.parse(record?.createdAt) || 0;
+  const localPrepared = Array.isArray(local.moveCards)
+    ? await ensureMoveCards(local, new Date(timestamp(local) || now.getTime()))
+    : local;
+  const remotePrepared = Array.isArray(remote.moveCards)
+    ? await ensureMoveCards(remote, new Date(timestamp(remote) || now.getTime()))
+    : remote;
+  const answers = [];
+  for (const answer of [
+    ...(localPrepared.acceptedMoves ?? (localPrepared.expectedUci ? [{ uci: localPrepared.expectedUci, san: localPrepared.expectedSan }] : [])),
+    ...(remotePrepared.acceptedMoves ?? (remotePrepared.expectedUci ? [{ uci: remotePrepared.expectedUci, san: remotePrepared.expectedSan }] : []))
+  ]) {
+    if (answer?.uci && !answers.some(item => item.uci === answer.uci)) answers.push({ uci: String(answer.uci), san: String(answer.san ?? answer.uci) });
+  }
+  const localCards = new Map((localPrepared.moveCards ?? []).map(card => [String(card.uci), card]));
+  const remoteCards = new Map((remotePrepared.moveCards ?? []).map(card => [String(card.uci), card]));
+  const moveCards = answers.flatMap(answer => {
+    const left = localCards.get(answer.uci);
+    const right = remoteCards.get(answer.uci);
+    if (!left && !right) return [];
+    if (!left) return [{ ...right, san: answer.san }];
+    if (!right) return [{ ...left, san: answer.san }];
+    const leftVersion = Date.parse(left.updatedAt) || timestamp(localPrepared);
+    const rightVersion = Date.parse(right.updatedAt) || timestamp(remotePrepared);
+    return [{ ...(rightVersion > leftVersion ? right : left), san: answer.san }];
+  });
+  const base = timestamp(localPrepared) >= timestamp(remotePrepared) ? localPrepared : remotePrepared;
+  const mergeUnique = (a = [], b = [], keyOf = value => value) => {
+    const values = new Map();
+    for (const item of [...a, ...b]) values.set(keyOf(item), item);
+    return [...values.values()];
+  };
+  const merged = {
+    ...base,
+    acceptedMoves: answers,
+    expectedSan: answers[0]?.san ?? base.expectedSan,
+    expectedUci: answers[0]?.uci ?? base.expectedUci,
+    moveCards,
+    sourceGames: mergeUnique(localPrepared.sourceGames, remotePrepared.sourceGames),
+    lines: mergeUnique(localPrepared.lines, remotePrepared.lines, item => [item.game, item.path, item.uci].join('|')),
+    continuations: mergeUnique(localPrepared.continuations, remotePrepared.continuations, item => [item.afterUci, item.replyUci, item.resultingFen].join('|')),
+    comments: mergeUnique(localPrepared.comments, remotePrepared.comments),
+    annotations: mergeUnique(localPrepared.annotations, remotePrepared.annotations),
+    updatedAt: new Date(Math.max(timestamp(localPrepared), timestamp(remotePrepared))).toISOString(),
+    moveCardsUpdatedAt: new Date(Math.max(
+      Date.parse(localPrepared.moveCardsUpdatedAt) || 0,
+      Date.parse(remotePrepared.moveCardsUpdatedAt) || 0
+    ) || now.getTime()).toISOString()
+  };
+  return ensureMoveCards(merged, now);
 }
 
 export function flattenStudyCards(positions = []) {
