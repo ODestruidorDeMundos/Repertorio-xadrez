@@ -23,11 +23,25 @@ export async function signOutCloud() {
   if (error) throw error;
 }
 
+async function fetchAllRemoteRows(table) {
+  const pageSize = 1000;
+  const rows = [];
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await supabase
+      .from(table)
+      .select('record_id,payload,updated_at,deleted_at')
+      .order('record_id', { ascending: true })
+      .range(from, from + pageSize - 1);
+    if (error) throw error;
+    const page = data ?? [];
+    rows.push(...page);
+    if (page.length < pageSize) break;
+  }
+  return rows;
+}
+
 async function syncStore(table, localRecords, saveLocal, userId, foreignKey, deleteLocal) {
-  const { data: remoteRows, error: readError } = await supabase
-    .from(table)
-    .select('record_id,payload,updated_at,deleted_at');
-  if (readError) throw readError;
+  const remoteRows = await fetchAllRemoteRows(table);
 
   const initialLocal = await localRecords();
   const localById = new Map(initialLocal.map(record => [String(record.id), record]));
@@ -77,6 +91,22 @@ async function syncStore(table, localRecords, saveLocal, userId, foreignKey, del
     }
   }
 
+  // Legacy records without updatedAt must receive a stable timestamp before upload.
+  // Prefer createdAt so old records do not appear newer merely because they were migrated.
+  for (const record of initialLocal) {
+    if (record.updatedAt) continue;
+    const id = String(record.id);
+    if (remoteById.has(id)) continue; // A remote copy, if present, was reconciled above.
+    const tombstone = tombstoneById.get(id);
+    const tombstoneVersion = Date.parse(tombstone?.deletedAt) || 0;
+    const createdVersion = Date.parse(record.createdAt) || 0;
+    if (tombstoneVersion >= createdVersion) continue;
+    await saveLocal({
+      ...record,
+      updatedAt: record.createdAt || new Date().toISOString()
+    });
+  }
+
   const refreshed = await localRecords();
   const liveRows = refreshed.filter(record => {
     const id = String(record.id);
@@ -91,8 +121,11 @@ async function syncStore(table, localRecords, saveLocal, userId, foreignKey, del
   }).map(record => ({
     user_id: userId,
     record_id: String(record.id),
-    payload: record,
-    updated_at: record.updatedAt ?? new Date().toISOString(),
+    payload: {
+      ...record,
+      updatedAt: record.updatedAt || record.createdAt || new Date().toISOString()
+    },
+    updated_at: record.updatedAt || record.createdAt || new Date().toISOString(),
     deleted_at: null,
     ...(foreignKey ? { [foreignKey]: String(record[foreignKey === 'repertoire_id' ? 'repertoireId' : 'positionId'] ?? '') } : {})
   }));
