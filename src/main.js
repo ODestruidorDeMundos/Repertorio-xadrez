@@ -801,10 +801,13 @@ function renderExplorer() {
     const merged = mergeSharedMove(target, move);
     if (merged === target) { toast('Esse lance já está cadastrado neste repertório.'); return; }
     try {
-      await putPosition(merged);
-      state.positions = state.positions.map(position => position.id === merged.id
-        ? { ...position, acceptedMoves: merged.acceptedMoves } : position);
-      state.allPositions = state.allPositions.map(position => position.id === merged.id ? merged : position);
+      const withMoveCards = await ensureMoveCards(merged);
+      await putPosition(withMoveCards);
+      state.positions = state.positions.map(position => position.id === withMoveCards.id
+        ? { ...withMoveCards, schedule: hydrateSchedule(withMoveCards.schedule), moveCards: withMoveCards.moveCards.map(card => ({ ...card, schedule: hydrateSchedule(card.schedule) })) } : position);
+      state.allPositions = state.allPositions.map(position => position.id === withMoveCards.id ? withMoveCards : position);
+      state.studyCards = flattenStudyCards(state.positions);
+      refreshCounts();
       renderExplorer();
       toast('Lance compartilhado adicionado. Histórico FSRS preservado!');
     } catch (error) {
@@ -844,11 +847,14 @@ function renderExplorer() {
     const merged = mergeExpansionSuggestion(position, item);
     if (merged === position) { toast('Esse lance já está cadastrado.'); return; }
     try {
-      await putPosition(merged);
-      state.allPositions = state.allPositions.map(candidate => candidate.id === merged.id ? merged : candidate);
-      state.positions = state.positions.map(candidate => candidate.id === merged.id
-        ? { ...candidate, acceptedMoves: merged.acceptedMoves, expectedSan: merged.expectedSan, expectedUci: merged.expectedUci, updatedAt: merged.updatedAt }
+      const withMoveCards = await ensureMoveCards(merged);
+      await putPosition(withMoveCards);
+      state.allPositions = state.allPositions.map(candidate => candidate.id === withMoveCards.id ? withMoveCards : candidate);
+      state.positions = state.positions.map(candidate => candidate.id === withMoveCards.id
+        ? { ...withMoveCards, schedule: hydrateSchedule(withMoveCards.schedule), moveCards: withMoveCards.moveCards.map(card => ({ ...card, schedule: hydrateSchedule(card.schedule) })) }
         : candidate);
+      state.studyCards = flattenStudyCards(state.positions);
+      refreshCounts();
       renderExplorer();
       toast('Alternativa adicionada ao repertório! O agendamento FSRS e o histórico foram preservados.');
     } catch (error) {
@@ -1265,7 +1271,7 @@ async function loadPositions(){
     ? { id: latestReview.id, positionId: latestReview.positionId, cardId: latestReview.cardId ?? (latestMoveUci ? String(latestReview.positionId) + '::' + latestMoveUci : null), moveUci: latestMoveUci, previousSchedule: latestReview.previousSchedule, previousReps: latestReview.previousReps, previousLapses: latestReview.previousLapses, afterSchedule: latestReview.afterSchedule }
     : null;
   state.explorerFen = null; state.explorerSelectedKey = null; state.explorerLastMove = []; state.explorerExpanded = new Set(); state.explorerInitialized = false; state.explorerHistory = []; state.explorerHistoryIndex = 0;
-  if(state.current && !state.studyCards.some(card=>card.cardId===state.current.cardId)) state.current=null;
+  if (state.current) state.current = state.studyCards.find(card => card.cardId === state.current.cardId) ?? null;
   refreshCounts();
 }
 document.querySelectorAll('.nav-item').forEach(btn=>btn.addEventListener('click',()=>{state.view=btn.dataset.view;render();}));
