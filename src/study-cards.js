@@ -123,7 +123,7 @@ export async function mergePositionMoveCards(local, remote, now = new Date()) {
     continuations: mergeUnique(localPrepared.continuations, remotePrepared.continuations, item => [item.afterUci, item.replyUci, item.resultingFen].join('|')),
     comments: mergeUnique(localPrepared.comments, remotePrepared.comments),
     annotations: mergeUnique(localPrepared.annotations, remotePrepared.annotations),
-    updatedAt: new Date(Math.max(timestamp(localPrepared), timestamp(remotePrepared))).toISOString(),
+    updatedAt: new Date(Math.max(timestamp(localPrepared), timestamp(remotePrepared)) || now.getTime()).toISOString(),
     moveCardsUpdatedAt: new Date(Math.max(
       Date.parse(localPrepared.moveCardsUpdatedAt) || 0,
       Date.parse(remotePrepared.moveCardsUpdatedAt) || 0
