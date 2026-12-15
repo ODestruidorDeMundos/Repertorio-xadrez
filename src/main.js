@@ -1145,7 +1145,7 @@ async function renderStats() {
     ? stats.byOpening.map(item => '<div class="performance-list-row"><div><strong>' + escapeHtml(item.name) + '</strong><small>' + item.positions + ' posições · ' + item.reviews + ' revisões</small></div><span class="performance-lapse">' + item.lapses + ' lapsos</span></div>').join('')
     : '<p class="hint">As aberturas aparecerão aqui conforme você importar e revisar posições.</p>';
   const hardestRows = stats.hardestPositions.length
-    ? stats.hardestPositions.map(item => '<div class="performance-list-row"><div><strong>' + escapeHtml(item.opening) + '</strong><small>Posição ' + escapeHtml(item.ply ?? '—') + ' · ' + item.reviews + ' revisões</small></div><span class="performance-lapse">' + item.lapses + ' ' + (item.lapses === 1 ? 'lapso' : 'lapsos') + '</span></div>').join('')
+    ? stats.hardestPositions.map(item => '<div class="performance-list-row"><div><strong>' + escapeHtml(item.opening) + '</strong><small>Posição ' + escapeHtml(item.ply ?? '—') + (item.moveSan ? ' · Lance ' + escapeHtml(item.moveSan) : '') + ' · ' + item.reviews + ' revisões</small></div><span class="performance-lapse">' + item.lapses + ' ' + (item.lapses === 1 ? 'lapso' : 'lapsos') + '</span></div>').join('')
     : '<p class="hint">Ainda não há lapsos registrados neste repertório. Continue treinando para identificar as posições mais difíceis.</p>';
   const upcomingRows = [
     ['Vencidas ou disponíveis agora', stats.upcoming.overdue],
