@@ -26,6 +26,7 @@ export async function ensureMoveCards(position, now = new Date()) {
   let changed = !previous.length || !position.moveCardsUpdatedAt || legacyWasUpdated
     || previous.length !== accepted.length
     || accepted.some((answer, index) => previous[index]?.uci !== answer.uci);
+  const addedAlternative = previous.length > 0 && accepted.some(answer => !byUci.has(answer.uci));
   const moveCards = [];
 
   for (let index = 0; index < accepted.length; index += 1) {
@@ -61,13 +62,19 @@ export async function ensureMoveCards(position, now = new Date()) {
   }
 
   const first = moveCards[0];
-  const stamp = changed ? now.toISOString() : (position.moveCardsUpdatedAt || position.updatedAt || now.toISOString());
+  // Initializing cards is a data-shape migration, not a user edit: retain the
+  // legacy timestamp so a newer cloud tombstone cannot be accidentally revived.
+  const stamp = addedAlternative
+    ? now.toISOString()
+    : legacyWasUpdated
+      ? (position.updatedAt || now.toISOString())
+      : (position.moveCardsUpdatedAt || position.updatedAt || position.createdAt || now.toISOString());
   return {
     ...position,
     acceptedMoves: accepted,
     moveCards,
     moveCardsUpdatedAt: stamp,
-    updatedAt: changed ? stamp : (position.updatedAt || stamp),
+    updatedAt: addedAlternative ? stamp : (position.updatedAt || position.createdAt || stamp),
     schedule: first?.schedule ?? position.schedule ?? null,
     reps: moveCards.reduce((sum, card) => sum + (Number(card.reps) || 0), 0),
     lapses: moveCards.reduce((sum, card) => sum + (Number(card.lapses) || 0), 0)
