@@ -1,4 +1,4 @@
-import { newScheduleCard, hydrateSchedule } from './scheduler.js';
+import { newScheduleCard, hydrateSchedule, ReviewRating } from './scheduler.js';
 
 function acceptedMovesFor(position) {
   const moves = position?.acceptedMoves?.length
@@ -79,7 +79,7 @@ export function reviewedMoveCardSnapshot(position, moveUci, schedule, rating, re
         ...card,
         schedule,
         reps: (Number(card.reps) || 0) + 1,
-        lapses: (Number(card.lapses) || 0) + (rating === 1 ? 1 : 0),
+        lapses: (Number(card.lapses) || 0) + (rating === ReviewRating.AGAIN ? 1 : 0),
         updatedAt: reviewedAt.toISOString()
       }
     : card);
