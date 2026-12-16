@@ -2,7 +2,7 @@ import { normalizeFen } from './pgn.js';
 import { getLichessCacheEntry, putLichessCacheEntry } from './storage.js';
 import { fetchLichessOpeningStats, fetchLichessMastersStats } from './lichess.js';
 
-const CACHE_VERSION = 1;
+const CACHE_VERSION = 2;
 const LICHESS_TTL = 7 * 24 * 60 * 60 * 1000;
 const MASTERS_TTL = 30 * 24 * 60 * 60 * 1000;
 // Explorer requests are serialized and spaced to avoid bursts that trigger HTTP 429.
@@ -11,6 +11,13 @@ const RATE_LIMIT_COOLDOWN = 60 * 1000;
 let requestQueue = Promise.resolve();
 let lastRequestAt = 0;
 let cooldownUntil = 0;
+
+export function ratingsForMinimum(minimum = 2000) {
+  const groups = [1600, 1800, 2000, 2200, 2500];
+  const threshold = Number(minimum);
+  if (!groups.includes(threshold)) throw new RangeError('Faixa mínima de rating inválida.');
+  return groups.filter(rating => rating >= threshold);
+}
 
 export function lichessCacheKey(fen, { source = 'lichess', ratings = [2000, 2200, 2500], speeds = ['rapid', 'classical'] } = {}) {
   const filters = source === 'lichess'

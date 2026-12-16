@@ -1,10 +1,11 @@
-name: Publicar demonstração V3
+name: Publicar demo estável + prévia V4
 
 on:
   push:
     branches:
       - main
       - feat/v3-fsrs-trainer
+      - feat/v4-atomic-fsrs-review
   workflow_dispatch:
 
 permissions:
@@ -23,8 +24,17 @@ jobs:
       url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - name: Baixar código da branch publicada
+      - name: Baixar versão estável da main
         uses: actions/checkout@v4
+        with:
+          ref: main
+          path: main-src
+
+      - name: Baixar versão candidata da V4
+        uses: actions/checkout@v4
+        with:
+          ref: feat/v4-atomic-fsrs-review
+          path: v4-src
 
       - name: Configurar GitHub Pages
         uses: actions/configure-pages@v5
@@ -35,23 +45,32 @@ jobs:
           node-version: 24
 
       - name: Instalar dependências
-        run: npm ci
+        run: |
+          npm ci --prefix main-src
+          npm ci --prefix v4-src
 
-      - name: Executar testes
-        run: npm test
+      - name: Executar testes da V4
+        run: npm test --prefix v4-src
 
-      - name: Compilar para GitHub Pages
+      - name: Compilar versão estável e prévia V4
         env:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
-        run: npm run build -- --base=/Repertorio-xadrez/
+        run: |
+          npm run build --prefix main-src -- --base=/Repertorio-xadrez/
+          npm run build --prefix v4-src -- --base=/Repertorio-xadrez/v4-preview/
+          mkdir -p site/v4-preview
+          cp -a main-src/dist/. site/
+          cp -a v4-src/dist/. site/v4-preview/
 
       - name: Preparar artefato do Pages
         uses: actions/upload-pages-artifact@v3
         with:
-          path: ./dist
+          name: github-pages-${{ github.run_id }}
+          path: ./site
 
       - name: Publicar demonstração
         id: deployment
         uses: actions/deploy-pages@v4
-        with: {}
+        with:
+          artifact_name: github-pages-${{ github.run_id }}
