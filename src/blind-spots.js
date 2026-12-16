@@ -30,6 +30,7 @@ function getMoveStats(snapshot) {
  */
 export function scanBlindSpots(graph, {
   statsByFen = new Map(),
+  repertoirePositions = [],
   repertoireColor = 'white',
   minMoveFrequency = 0.10,
   minReachProbability = 0.02,
@@ -68,6 +69,23 @@ export function scanBlindSpots(graph, {
     }
     for (const edge of candidate.edges ?? []) {
       if (edge?.uci) covered.add(String(edge.uci).trim().toLowerCase());
+    }
+  }
+  // The path-oriented explorer graph may contain only one node for a
+  // transposed FEN, while IndexedDB can contain several independent cards
+  // (one per accepted move) for that same position. Include every stored
+  // position in the active repertoire when determining move coverage.
+  for (const position of repertoirePositions ?? []) {
+    const fen = position?.fen ?? position?.positionKey;
+    if (!fen) continue;
+    const key = normalizeFen(fen);
+    if (!repertoireMovesByFen.has(key)) repertoireMovesByFen.set(key, new Set());
+    const covered = repertoireMovesByFen.get(key);
+    const acceptedMoves = position.acceptedMoves?.length
+      ? position.acceptedMoves
+      : position.expectedUci ? [{ uci: position.expectedUci }] : [];
+    for (const answer of acceptedMoves) {
+      if (answer?.uci) covered.add(String(answer.uci).trim().toLowerCase());
     }
   }
   const queue = roots.map(node => ({ node, probability: 1, path: [] }));
