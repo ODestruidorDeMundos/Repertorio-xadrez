@@ -499,7 +499,7 @@ async function runBlindSpotAnalysis(graph, moveSequence = '') {
       const snapshot = result.stats;
       if (Array.isArray(snapshot?.moves) && snapshot.moves.length) statsByFen.set(normalizeFen(fen), snapshot);
     }
-    const report = scanBlindSpots(analysisGraph, { statsByFen, repertoireColor });
+    const report = scanBlindSpots(analysisGraph, { statsByFen, repertoirePositions: state.positions, repertoireColor });
     const coverage = {
       10: calculateRepertoireCoverage(analysisGraph, statsByFen, { repertoireColor, maxPlies: 20 }),
       12: calculateRepertoireCoverage(analysisGraph, statsByFen, { repertoireColor, maxPlies: 24 })
