@@ -1186,14 +1186,44 @@ async function renderStats() {
   $('#backup-file').addEventListener('change',async e=>{try{if(e.target.files[0]){await importData(JSON.parse(await e.target.files[0].text()));await loadPositions();renderStats();toast('Backup restaurado.');}}catch(err){toast(err.message);}finally{e.target.value='';}});
 }
 function downloadBlob(text, name, type) { const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();URL.revokeObjectURL(url); }
+function repertoireDueSummary(repertoire) {
+  const positions = (state.allPositions ?? state.positions)
+    .filter(position => (position.repertoireId ?? LEGACY_REPERTOIRE_ID) === repertoire.id);
+  const cards = flattenStudyCards(positions).filter(card =>
+    repertoire.color === 'both' || !repertoire.color || card.color === repertoire.color
+  );
+  const due = cards.filter(card => isDue(card.schedule));
+  if (due.length) return due.length + (due.length === 1 ? ' card para treinar' : ' cards para treinar');
+  const next = cards.map(card => card.schedule?.dueAt ? new Date(card.schedule.dueAt) : null)
+    .filter(date => date && Number.isFinite(date.getTime()))
+    .sort((a, b) => a - b)[0];
+  if (!cards.length) return 'Sem posições cadastradas';
+  if (!next) return 'Sem revisão agendada';
+  const minutes = Math.max(1, Math.ceil((next.getTime() - Date.now()) / 60000));
+  if (minutes < 60) return 'Próxima em ' + minutes + ' min';
+  const hours = Math.ceil(minutes / 60);
+  if (hours < 24) return 'Próxima em ' + hours + ' h';
+  const days = Math.ceil(hours / 24);
+  if (days === 1) return 'Próxima amanhã';
+  return 'Próxima em ' + days + ' dias';
+}
 function renderWorkspaceRails() {
   const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
   const list = $('#repertoire-list');
   if (list) {
-    list.innerHTML = state.repertoires.filter(item => !item.archived).map(item => {
-      const count = (state.allPositions ?? state.positions).filter(position => (position.repertoireId ?? LEGACY_REPERTOIRE_ID) === item.id).length;
-      return '<button type="button" class="repertoire-rail-item ' + (item.id === state.activeRepertoireId ? 'selected' : '') + '" data-repertoire-id="' + escapeHtml(item.id) + '"><span class="repertoire-rail-name">' + escapeHtml(item.name) + '</span><span class="repertoire-rail-meta">' + count + ' posições · ' + (item.color === 'w' ? 'Brancas' : item.color === 'b' ? 'Pretas' : 'Ambas') + '</span></button>';
-    }).join('') || '<p class="rail-empty">Importe um PGN para começar.</p>';
+    const available = state.repertoires.filter(item => !item.archived);
+    const renderGroup = (title, items) => items.length
+      ? '<div class="repertoire-rail-group"><div class="repertoire-rail-group-title">' + title + '</div>' + items.map(item =>
+          '<button type="button" class="repertoire-rail-item ' + (item.id === state.activeRepertoireId ? 'selected' : '') + '" data-repertoire-id="' + escapeHtml(item.id) + '"><span class="repertoire-rail-name">' + escapeHtml(item.name) + '</span><span class="repertoire-rail-meta">' + escapeHtml(repertoireDueSummary(item)) + '</span></button>'
+        ).join('') + '</div>'
+      : '';
+    const white = available.filter(item => item.color === 'w');
+    const black = available.filter(item => item.color === 'b');
+    const both = available.filter(item => item.color !== 'w' && item.color !== 'b');
+    list.innerHTML = renderGroup('REPERTÓRIOS DE BRANCAS', white)
+      + renderGroup('REPERTÓRIOS DE NEGRAS', black)
+      + renderGroup('AMBOS OS LADOS', both)
+      || '<p class="rail-empty">Importe um PGN para começar.</p>';
   }
   const eligible = (state.studyCards ?? []).filter(card => active?.color === 'both' || !active?.color || card.color === active.color);
   const due = eligible.filter(card => isDue(card.schedule)).length;
