@@ -48,7 +48,7 @@ export function buildExplorerGraph(positions = []) {
     if (lines.length) {
       for (const line of lines) {
         const id = (line.sourceGroupId ?? 'legacy') + '|' + line.game + '|' + line.path;
-        if (!groups.has(id)) groups.set(id, { id, sourceGroupId: line.sourceGroupId ?? null, rootSan: line.rootSan ?? null, game: Number(line.game) || 1, path: line.path, startFen: line.replayStartFen ?? position.replayStartFen ?? START_FEN, records: [] });
+        if (!groups.has(id)) groups.set(id, { id, sourceGroupId: line.sourceGroupId ?? null, lineSelector: { sourceGroupId: line.sourceGroupId ?? null, game: Number(line.game) || 1, path: line.path ?? 'mainline', replayStartFen: line.replayStartFen ?? position.replayStartFen ?? START_FEN }, rootSan: line.rootSan ?? null, game: Number(line.game) || 1, path: line.path, startFen: line.replayStartFen ?? position.replayStartFen ?? START_FEN, records: [] });
         groups.get(id).records.push({ sequence: [...line.replayMoves, line.uci], position, line });
       }
     } else {
@@ -108,7 +108,7 @@ export function buildExplorerGraph(positions = []) {
       const sourceCard = cardsByFen.get(normalizeFen(sourceFen));
       const targetPrincipal = principalByFen.get(targetFenKey);
       const edge = {
-        uci, san: move.san, from: move.from, to: move.to, fen: targetFen, sourceGroupId: group.sourceGroupId, rootSan: group.rootSan,
+        uci, san: move.san, from: move.from, to: move.to, fen: targetFen, sourceGroupId: group.sourceGroupId, lineSelector: group.lineSelector ?? null, rootSan: group.rootSan,
         source: node, annotations: [...(sourceCard?.annotations ?? [])],
         comments: [...(sourceCard?.comments ?? [])],
         sourceGames: [...(sourceCard?.sourceGames ?? [group.game])],
