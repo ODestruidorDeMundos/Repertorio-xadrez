@@ -43,6 +43,24 @@ describe('repertoire explorer graph', () => {
     expect(findExplorerMoveEdges(graph, root.fen, 'd2d4', root.key)).toHaveLength(0);
   });
 
+  it('finds repertoire moves recorded on another path node for the same position', () => {
+    const fen = new Chess().fen();
+    const target = { key: 'target', fen, edges: [] };
+    const exactPath = { key: 'selected-path', fen, edges: [] };
+    const otherPath = {
+      key: 'other-path',
+      fen,
+      edges: [{ uci: 'e2e4', san: 'e4', source: null, target: { key: 'after-e4' } }]
+    };
+    otherPath.edges[0].source = otherPath;
+    const graph = {
+      nodes: [exactPath, otherPath, target],
+      byKey: new Map([[exactPath.key, exactPath], [otherPath.key, otherPath], [target.key, target]])
+    };
+
+    expect(findExplorerMoveEdges(graph, fen, 'e2e4', exactPath.key)).toHaveLength(1);
+  });
+
   it('can find a continuation by position when free exploration reaches a transposed node', () => {
     const parsed = parsePgnCollection('[Event "Transposed lookup"]\n[Result "*"]\n\n1. Nf3 Nf6 2. g3 g6 3. Bg2 *');
     const graph = buildExplorerGraph(parsed.positions);
