@@ -626,7 +626,7 @@ function renderExplorerBranch(firstEdge, depth, rendered, branchIndex, siblingCo
     const deleteLineAction = first && edge.sourceGroupId && lineSelector?.prefixUci?.length === 1
       ? '<button type="button" class="tree-line-delete" data-line-delete="' + escapeHtml(edge.sourceGroupId) + '" data-line-label="' + escapeHtml(edge.rootSan || moveLabel) + '" title="Excluir a importação inteira desta linha">Excluir linha</button>'
       : '';
-    const deleteBranchAction = first && lineSelector?.prefixUci?.length
+    const deleteBranchAction = lineSelector?.prefixUci?.length
       ? '<button type="button" class="tree-line-delete" data-line-branch="' + escapeHtml(JSON.stringify(lineSelector)) + '" data-line-label="' + escapeHtml(moveLabel) + '" title="Excluir somente este lance e suas continuações">Excluir ramo</button>'
       : '';
     parts.push('<span class="tree-ply"><button type="button" class="tree-move' + active + autoMatch + '" data-tree-edge="' + edgeId + '"><span>' + escapeHtml(moveLabel) + '</span>' + annotationMarkup + '</button>' + kind + source + comments + deleteLineAction + deleteBranchAction + '</span>');
