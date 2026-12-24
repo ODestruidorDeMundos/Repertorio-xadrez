@@ -1006,6 +1006,7 @@ function renderExplorer() {
     button.disabled = true;
     try {
       const result = await deleteLineGroup(state.activeRepertoireId, selector);
+      if (!result?.matchedLines) throw new Error('Nenhuma linha correspondente foi encontrada; nada foi excluído.');
       await loadPositions();
       state.blindSpotReport = null;
       state.blindSpotStatus = '';
