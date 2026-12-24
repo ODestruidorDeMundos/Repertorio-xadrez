@@ -572,3 +572,10 @@ footer{background:#0d0f11;border-color:#292e33}
 .explorer-compare-table td.is-lower{color:#e6a17f}
 .explorer-compare-missing{color:#77817b}
 @media(max-width:560px){.explorer-compare-sources{grid-template-columns:1fr 1fr}.explorer-compare-source{padding:8px}.explorer-compare-source>b{font-size:17px}.explorer-compare-table th,.explorer-compare-table td{padding:7px 5px}}
+
+
+/* Inline deletion control for an imported branch in the explorer tree. */
+.tree-line-delete{border:1px solid #754b43;border-radius:4px;background:#302321;color:#f0a095;padding:4px 6px;font-size:9px;font-weight:700;white-space:nowrap}
+.tree-line-delete:hover:not(:disabled){border-color:#c87568;background:#492824;color:#ffd2cc}
+.tree-line-delete:disabled{opacity:.55;cursor:wait}
+@media(max-width:560px){.tree-line-delete{padding:5px 6px;font-size:9px}}
