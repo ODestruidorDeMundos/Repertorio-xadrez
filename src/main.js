@@ -996,7 +996,7 @@ function renderExplorer() {
     const sourceGroupId = button.dataset.lineDelete;
     const label = button.dataset.lineLabel || 'esta linha';
     if (!sourceGroupId) return;
-    const confirmed = confirm('Excluir ' + label + ' e todas as suas variantes deste repertório?\\n\\nPosições que também pertencem a outras linhas serão preservadas. Esta ação não pode ser desfeita. Recomendamos exportar um backup antes.');
+    const confirmed = confirm('Excluir ' + label + ' e todas as suas variantes deste repertório?\n\nPosições que também pertencem a outras linhas serão preservadas. Esta ação não pode ser desfeita. Recomendamos exportar um backup antes.');
     if (!confirmed) return;
     button.disabled = true;
     try {
