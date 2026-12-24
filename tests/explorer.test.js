@@ -115,6 +115,31 @@ describe('repertoire explorer graph', () => {
     expect(new Set(d4Edges.map(edge => edge.sourceGroupId))).toEqual(new Set(['import-a:1', 'import-b:1']));
   });
 
+  it('adds a structural deletion selector to accepted moves on legacy cards without line metadata', () => {
+    const chess = new Chess();
+    chess.move('e4');
+    const position = {
+      id: 'legacy-after-e4',
+      fen: chess.fen(),
+      positionKey: normalizeFen(chess.fen()),
+      replayStartFen: new Chess().fen(),
+      replayMoves: ['e2e4'],
+      expectedSan: 'e5',
+      expectedUci: 'e7e5',
+      acceptedMoves: [
+        { san: 'e5', uci: 'e7e5' },
+        { san: 'e6', uci: 'e7e6' }
+      ],
+      sourceGames: [1]
+    };
+    const graph = buildExplorerGraph([position]);
+    const afterE4 = graph.nodes.find(node => normalizeFen(node.fen) === normalizeFen(position.fen));
+    const e6 = afterE4.edges.find(edge => edge.uci === 'e7e6');
+
+    expect(e6.lineSelector.prefixUci).toEqual(['e2e4', 'e7e6']);
+    expect(e6.lineSelector.replayStartFen).toBe(position.replayStartFen);
+  });
+
   it('keeps positions with different castling or en-passant rights separate', () => {
     const one = 'r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1';
     const two = 'r3k2r/8/8/8/8/8/8/R3K2R w KQ - 0 1';
