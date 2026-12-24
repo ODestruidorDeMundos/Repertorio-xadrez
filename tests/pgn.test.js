@@ -139,4 +139,25 @@ describe('repertoire position identity', () => {
   it('requires a repertoire identity', () => {
     expect(() => repertoirePositionKey('', '8/8/8/8/8/8/8/K6k w - - 0 1')).toThrow();
   });
+  it('tags every mainline and variation with a deletable import group', () => {
+    const result = parsePgnCollection('[Event "Group"]\\n[Result "*"]\\n\\n1. e4 (1. d4 d5) e5 2. Nf3 *', { importId: 'batch-a' });
+    expect(result.errors).toHaveLength(0);
+    const groups = new Set(result.positions.flatMap(position => position.lines.map(line => line.sourceGroupId)));
+    expect(groups).toEqual(new Set(['batch-a:1']));
+    const roots = result.positions.flatMap(position => position.lines).filter(line => line.sourceGroupId === 'batch-a:1');
+    expect(roots.every(line => line.rootUci === 'e2e4' && line.rootSan === 'e4')).toBe(true);
+  });
+
+  it('keeps separate import groups when the same PGN line is imported twice', () => {
+    const source = '[Event "Repeated"]\\n[Result "*"]\\n\\n1. e4 e5 2. Nf3 *';
+    const first = parsePgnCollection(source, { importId: 'batch-a' });
+    const second = parsePgnCollection(source, { importId: 'batch-b' });
+    const merged = first.positions.map(position => {
+      const incoming = second.positions.find(item => item.positionKey === position.positionKey);
+      return mergePosition(position, incoming);
+    });
+    const groups = new Set(merged.flatMap(position => position.lines.map(line => line.sourceGroupId)));
+    expect(groups).toEqual(new Set(['batch-a:1', 'batch-b:1']));
+  });
+
 });
