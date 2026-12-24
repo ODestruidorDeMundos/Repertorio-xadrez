@@ -19,7 +19,8 @@ describe('repertoire explorer graph', () => {
   });
 
   it('gives accepted alternative moves a structural branch deletion selector', () => {
-    const parsed = parsePgnCollection('[Event "Accepted alternative"]\\n[Result "*"]\\n\\n1. e4 c5 *');
+    const pgn = ['[Event "Accepted alternative"]', '[Result "*"]', '', '1. e4 c5 *'].join('\n');
+    const parsed = parsePgnCollection(pgn);
     const firstGraph = buildExplorerGraph(parsed.positions);
     const e4 = firstGraph.roots[0].edges.find(edge => edge.san === 'e4');
     const afterE4 = parsed.positions.find(position => normalizeFen(position.fen ?? position.positionKey) === normalizeFen(e4.fen));
