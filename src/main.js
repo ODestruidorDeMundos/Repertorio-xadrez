@@ -622,8 +622,9 @@ function renderExplorerBranch(firstEdge, depth, rendered, branchIndex, siblingCo
     const transposition = edge.transposition
       ? '<button type="button" class="tree-transposition" data-tree-edge="' + edgeId + '" title="Ir para a posição equivalente na linha principal">↗ Transpõe para a linha principal</button>'
       : '';
-    const deleteLineAction = first && edge.sourceGroupId
-      ? '<button type="button" class="tree-line-delete" data-line-delete="' + escapeHtml(edge.sourceGroupId) + '" data-line-label="' + escapeHtml(edge.rootSan || moveLabel) + '" title="Excluir esta linha e todas as suas variantes">Excluir linha</button>'
+    const lineSelector = edge.lineSelector ?? (edge.sourceGroupId ? { sourceGroupId: edge.sourceGroupId } : null);
+    const deleteLineAction = first && lineSelector
+      ? '<button type="button" class="tree-line-delete" data-line-delete="' + escapeHtml(JSON.stringify(lineSelector)) + '" data-line-label="' + escapeHtml(edge.rootSan || moveLabel) + '" title="Excluir esta linha e todas as suas variantes">Excluir linha</button>'
       : '';
     parts.push('<span class="tree-ply"><button type="button" class="tree-move' + active + autoMatch + '" data-tree-edge="' + edgeId + '"><span>' + escapeHtml(moveLabel) + '</span>' + annotationMarkup + '</button>' + kind + source + comments + deleteLineAction + '</span>');
     if (edge.transposition) {
@@ -993,14 +994,15 @@ function renderExplorer() {
   $('#view-root').querySelectorAll('[data-line-delete]').forEach(button => button.addEventListener('click', async event => {
     event.preventDefault();
     event.stopPropagation();
-    const sourceGroupId = button.dataset.lineDelete;
+    let lineSelector;
+    try { lineSelector = JSON.parse(button.dataset.lineDelete || 'null'); } catch { lineSelector = null; }
     const label = button.dataset.lineLabel || 'esta linha';
-    if (!sourceGroupId) return;
+    if (!lineSelector) return;
     const confirmed = confirm('Excluir ' + label + ' e todas as suas variantes deste repertório?\n\nPosições que também pertencem a outras linhas serão preservadas. Esta ação não pode ser desfeita. Recomendamos exportar um backup antes.');
     if (!confirmed) return;
     button.disabled = true;
     try {
-      const result = await deleteLineGroup(state.activeRepertoireId, sourceGroupId);
+      const result = await deleteLineGroup(state.activeRepertoireId, lineSelector);
       await loadPositions();
       state.blindSpotReport = null;
       state.blindSpotStatus = '';
