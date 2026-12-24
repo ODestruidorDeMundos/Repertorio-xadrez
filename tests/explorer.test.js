@@ -52,7 +52,7 @@ describe('repertoire explorer graph', () => {
   });
 
   it('keeps separately imported PGN roots identifiable for tree deletion', () => {
-    const pgn = '[Event "Imported line"]\\n[Result "*"]\\n\\n1. d4 d5 2. c4 e6 *';
+    const pgn = '[Event "Imported line"]\n[Result "*"]\n\n1. d4 d5 2. c4 e6 *';
     const first = parsePgnCollection(pgn, { importId: 'import-a' });
     const second = parsePgnCollection(pgn, { importId: 'import-b' });
     const mergedPositions = new Map();
