@@ -66,6 +66,17 @@ describe('repertoire explorer graph', () => {
     expect(firstMove.lineSelector.replayStartFen).toBeTruthy();
   });
 
+  it('attaches an exact prefix selector to an individual alternative branch', () => {
+    const parsed = parsePgnCollection('[Event "Branch deletion"]\\n[Result "*"]\\n\\n1. e4 c5 (1... e6 2. d4 d5) 2. Nf3 *');
+    const graph = buildExplorerGraph(parsed.positions);
+    const afterE4 = graph.roots[0].edges.find(edge => edge.san === 'e4').target;
+    const e6 = afterE4.edges.find(edge => edge.san === 'e6');
+
+    expect(e6.lineSelector.prefixUci).toEqual(['e2e4', 'e7e6']);
+    expect(e6.lineSelector.game).toBe(1);
+    expect(e6.lineSelector.replayStartFen).toBeTruthy();
+  });
+
   it('keeps separately imported PGN roots identifiable for tree deletion', () => {
     const pgn = '[Event "Imported line"]\n[Result "*"]\n\n1. d4 d5 2. c4 e6 *';
     const first = parsePgnCollection(pgn, { importId: 'import-a' });
