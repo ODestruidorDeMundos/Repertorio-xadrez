@@ -1005,7 +1005,7 @@ function renderExplorer() {
       state.blindSpotReport = null;
       state.blindSpotStatus = '';
       render();
-      toast('Linha excluída. ' + (result?.deletedPositions ?? 0) + ' posição(ões) exclusiva(s) removida(s); posições compartilhadas preservadas.');
+      toast('Linha excluída. ' + (result?.positions ?? 0) + ' posição(ões) exclusiva(s) removida(s); posições compartilhadas preservadas.');
     } catch (error) {
       button.disabled = false;
       toast('Não foi possível excluir a linha: ' + error.message);
