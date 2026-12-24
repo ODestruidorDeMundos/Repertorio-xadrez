@@ -623,10 +623,13 @@ function renderExplorerBranch(firstEdge, depth, rendered, branchIndex, siblingCo
       ? '<button type="button" class="tree-transposition" data-tree-edge="' + edgeId + '" title="Ir para a posição equivalente na linha principal">↗ Transpõe para a linha principal</button>'
       : '';
     const lineSelector = edge.lineSelector ?? (edge.sourceGroupId ? { sourceGroupId: edge.sourceGroupId } : null);
-    const deleteLineAction = first && lineSelector
-      ? '<button type="button" class="tree-line-delete" data-line-delete="' + escapeHtml(JSON.stringify(lineSelector)) + '" data-line-label="' + escapeHtml(edge.rootSan || moveLabel) + '" title="Excluir esta linha e todas as suas variantes">Excluir linha</button>'
+    const deleteLineAction = first && edge.sourceGroupId && lineSelector?.prefixUci?.length === 1
+      ? '<button type="button" class="tree-line-delete" data-line-delete="' + escapeHtml(edge.sourceGroupId) + '" data-line-label="' + escapeHtml(edge.rootSan || moveLabel) + '" title="Excluir a importação inteira desta linha">Excluir linha</button>'
       : '';
-    parts.push('<span class="tree-ply"><button type="button" class="tree-move' + active + autoMatch + '" data-tree-edge="' + edgeId + '"><span>' + escapeHtml(moveLabel) + '</span>' + annotationMarkup + '</button>' + kind + source + comments + deleteLineAction + '</span>');
+    const deleteBranchAction = first && lineSelector?.prefixUci?.length
+      ? '<button type="button" class="tree-line-delete" data-line-branch="' + escapeHtml(JSON.stringify(lineSelector)) + '" data-line-label="' + escapeHtml(moveLabel) + '" title="Excluir somente este lance e suas continuações">Excluir ramo</button>'
+      : '';
+    parts.push('<span class="tree-ply"><button type="button" class="tree-move' + active + autoMatch + '" data-tree-edge="' + edgeId + '"><span>' + escapeHtml(moveLabel) + '</span>' + annotationMarkup + '</button>' + kind + source + comments + deleteLineAction + deleteBranchAction + '</span>');
     if (edge.transposition) {
       nested = transposition;
       break;
@@ -991,6 +994,28 @@ function renderExplorer() {
   });
 
   $('#explorer-forward').disabled = state.explorerHistoryIndex >= state.explorerHistory.length - 1;
+  $('#view-root').querySelectorAll('[data-line-branch]').forEach(button => button.addEventListener('click', async event => {
+    event.preventDefault();
+    event.stopPropagation();
+    let selector;
+    try { selector = JSON.parse(button.dataset.lineBranch || 'null'); } catch { selector = null; }
+    const label = button.dataset.lineLabel || 'este ramo';
+    if (!selector?.prefixUci?.length) return;
+    const confirmed = confirm('Excluir ' + label + ' e todas as continuações deste ramo?\\n\\nOutras alternativas e posições compartilhadas serão preservadas. Os cards e históricos exclusivos deste ramo serão removidos. Esta ação não pode ser desfeita. Recomendamos exportar um backup antes.');
+    if (!confirmed) return;
+    button.disabled = true;
+    try {
+      const result = await deleteLineGroup(state.activeRepertoireId, selector);
+      await loadPositions();
+      state.blindSpotReport = null;
+      state.blindSpotStatus = '';
+      render();
+      toast('Ramo excluído. ' + (result?.positions ?? 0) + ' posição(ões) exclusiva(s) removida(s); posições compartilhadas preservadas.');
+    } catch (error) {
+      button.disabled = false;
+      toast('Não foi possível excluir o ramo: ' + error.message);
+    }
+  }));
   $('#view-root').querySelectorAll('[data-line-delete]').forEach(button => button.addEventListener('click', async event => {
     event.preventDefault();
     event.stopPropagation();
