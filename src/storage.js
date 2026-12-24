@@ -300,12 +300,18 @@ export async function deleteLineGroup(repertoireId, selector) {
         const lines = position.lines ?? [];
         if (!lines.some(line => matchesLine(line, position))) continue;
         const remainingLines = lines.filter(line => !matchesLine(line, position));
+        const removedLines = lines.filter(line => matchesLine(line, position));
         const remainingContinuations = (position.continuations ?? []).filter(item => {
-          if (criteria.sourceGroupId) return item.sourceGroupId !== criteria.sourceGroupId || !Array.isArray(criteria.prefixUci);
-          if (item.sourceGroupId || Number(item.game || 1) !== Number(criteria.game || 1)) return true;
-          return Array.isArray(criteria.prefixUci) || (item.path ?? 'mainline') !== (criteria.path ?? 'mainline');
+          if (!Array.isArray(criteria.prefixUci)) {
+            return criteria.sourceGroupId
+              ? item.sourceGroupId !== criteria.sourceGroupId
+              : item.sourceGroupId || Number(item.game || 1) !== Number(criteria.game || 1) || (item.path ?? 'mainline') !== (criteria.path ?? 'mainline');
+          }
+          return !removedLines.some(line => line.uci === item.afterUci && line.game === item.game && line.path === item.path && line.sourceGroupId === (item.sourceGroupId ?? null));
         });
-        const acceptedMoves = [];
+        const remainingLineUcis = new Set(remainingLines.map(line => line.uci).filter(Boolean));
+        const removedLineUcis = new Set(removedLines.map(line => line.uci).filter(Boolean));
+        const acceptedMoves = (position.acceptedMoves ?? []).filter(move => !removedLineUcis.has(move.uci) || remainingLineUcis.has(move.uci));
         for (const line of remainingLines) {
           if (line.uci && !acceptedMoves.some(move => move.uci === line.uci)) acceptedMoves.push({ uci: line.uci, san: line.san });
         }
