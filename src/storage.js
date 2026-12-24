@@ -265,8 +265,13 @@ export async function deleteRepertoireData(repertoireId) {
 }
 
 /** Remove one imported PGN game tree while preserving positions/cards still referenced by other lines. */
-export async function deleteLineGroup(repertoireId, sourceGroupId) {
-  if (!repertoireId || !sourceGroupId) throw new Error('Linha inválida.');
+export async function deleteLineGroup(repertoireId, selector) {
+  if (!repertoireId || !selector) throw new Error('Linha inválida.');
+  const criteria = typeof selector === 'string' ? { sourceGroupId: selector } : selector;
+  const samePosition = (left, right) => String(left ?? '').trim().split(/\\s+/).slice(0, 4).join(' ') === String(right ?? '').trim().split(/\\s+/).slice(0, 4).join(' ');
+  const matchesLine = line => criteria.sourceGroupId
+    ? line.sourceGroupId === criteria.sourceGroupId
+    : !line.sourceGroupId && Number(line.game || 1) === Number(criteria.game || 1) && (line.path ?? 'mainline') === (criteria.path ?? 'mainline') && samePosition(line.replayStartFen, criteria.replayStartFen);
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(['positions', 'reviews', 'syncTombstones'], 'readwrite');
@@ -285,9 +290,11 @@ export async function deleteLineGroup(repertoireId, sourceGroupId) {
       for (const position of allPositions.result) {
         if (position.repertoireId !== repertoireId) continue;
         const lines = position.lines ?? [];
-        if (!lines.some(line => line.sourceGroupId === sourceGroupId)) continue;
-        const remainingLines = lines.filter(line => line.sourceGroupId !== sourceGroupId);
-        const remainingContinuations = (position.continuations ?? []).filter(item => item.sourceGroupId !== sourceGroupId);
+        if (!lines.some(matchesLine)) continue;
+        const remainingLines = lines.filter(line => !matchesLine(line));
+        const remainingContinuations = (position.continuations ?? []).filter(item => criteria.sourceGroupId
+          ? item.sourceGroupId !== criteria.sourceGroupId
+          : item.sourceGroupId || Number(item.game || 1) !== Number(criteria.game || 1) || (item.path ?? 'mainline') !== (criteria.path ?? 'mainline'));
         const acceptedMoves = [];
         for (const line of remainingLines) {
           if (line.uci && !acceptedMoves.some(move => move.uci === line.uci)) acceptedMoves.push({ uci: line.uci, san: line.san });
