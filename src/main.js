@@ -622,7 +622,10 @@ function renderExplorerBranch(firstEdge, depth, rendered, branchIndex, siblingCo
     const transposition = edge.transposition
       ? '<button type="button" class="tree-transposition" data-tree-edge="' + edgeId + '" title="Ir para a posição equivalente na linha principal">↗ Transpõe para a linha principal</button>'
       : '';
-    parts.push('<span class="tree-ply"><button type="button" class="tree-move' + active + autoMatch + '" data-tree-edge="' + edgeId + '"><span>' + escapeHtml(moveLabel) + '</span>' + annotationMarkup + '</button>' + kind + source + comments + '</span>');
+    const deleteLineAction = first && edge.sourceGroupId
+      ? '<button type="button" class="tree-line-delete" data-line-delete="' + escapeHtml(edge.sourceGroupId) + '" data-line-label="' + escapeHtml(edge.rootSan || moveLabel) + '" title="Excluir esta linha e todas as suas variantes">Excluir linha</button>'
+      : '';
+    parts.push('<span class="tree-ply"><button type="button" class="tree-move' + active + autoMatch + '" data-tree-edge="' + edgeId + '"><span>' + escapeHtml(moveLabel) + '</span>' + annotationMarkup + '</button>' + kind + source + comments + deleteLineAction + '</span>');
     if (edge.transposition) {
       nested = transposition;
       break;
@@ -987,6 +990,27 @@ function renderExplorer() {
   });
 
   $('#explorer-forward').disabled = state.explorerHistoryIndex >= state.explorerHistory.length - 1;
+  $('#view-root').querySelectorAll('[data-line-delete]').forEach(button => button.addEventListener('click', async event => {
+    event.preventDefault();
+    event.stopPropagation();
+    const sourceGroupId = button.dataset.lineDelete;
+    const label = button.dataset.lineLabel || 'esta linha';
+    if (!sourceGroupId) return;
+    const confirmed = confirm('Excluir ' + label + ' e todas as suas variantes deste repertório?\\n\\nPosições que também pertencem a outras linhas serão preservadas. Esta ação não pode ser desfeita. Recomendamos exportar um backup antes.');
+    if (!confirmed) return;
+    button.disabled = true;
+    try {
+      const result = await deleteLineGroup(state.activeRepertoireId, sourceGroupId);
+      await loadPositions();
+      state.blindSpotReport = null;
+      state.blindSpotStatus = '';
+      render();
+      toast('Linha excluída. ' + (result?.deletedPositions ?? 0) + ' posição(ões) exclusiva(s) removida(s); posições compartilhadas preservadas.');
+    } catch (error) {
+      button.disabled = false;
+      toast('Não foi possível excluir a linha: ' + error.message);
+    }
+  }));
   $('#view-root').querySelectorAll('[data-tree-edge]').forEach(button => button.addEventListener('click', () => {
     const edge = state.explorerEdges[Number(button.dataset.treeEdge)];
     if (!edge) return;
