@@ -108,7 +108,7 @@ export function buildExplorerGraph(positions = []) {
       const sourceCard = cardsByFen.get(normalizeFen(sourceFen));
       const targetPrincipal = principalByFen.get(targetFenKey);
       const edge = {
-        uci, san: move.san, from: move.from, to: move.to, fen: targetFen, sourceGroupId: group.sourceGroupId, lineSelector: group.lineSelector ?? null, rootSan: group.rootSan,
+        uci, san: move.san, from: move.from, to: move.to, fen: targetFen, sourceGroupId: group.sourceGroupId, lineSelector: group.lineSelector ? { ...group.lineSelector, prefixUci: [...prefix] } : null, rootSan: group.rootSan,
         source: node, annotations: [...(sourceCard?.annotations ?? [])],
         comments: [...(sourceCard?.comments ?? [])],
         sourceGames: [...(sourceCard?.sourceGames ?? [group.game])],
