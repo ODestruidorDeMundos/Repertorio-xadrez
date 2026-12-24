@@ -270,15 +270,18 @@ export async function deleteLineGroup(repertoireId, selector) {
   const criteria = typeof selector === 'string' ? { sourceGroupId: selector } : selector;
   const samePosition = (left, right) => String(left ?? '').trim().split(/\s+/).slice(0, 4).join(' ') === String(right ?? '').trim().split(/\s+/).slice(0, 4).join(' ');
   const matchesLine = (line, position) => {
-    const inScope = criteria.sourceGroupId
-      ? line.sourceGroupId === criteria.sourceGroupId
-      : !line.sourceGroupId && Number(line.game || 1) === Number(criteria.game || 1) && samePosition(line.replayStartFen ?? position.replayStartFen, criteria.replayStartFen);
-    if (!inScope) return false;
     if (Array.isArray(criteria.prefixUci)) {
+      // A structural branch belongs to the move sequence, not to one PGN
+      // game's index, variation path, or import batch. The explorer can merge
+      // the same branch from several PGNs, so remove every matching occurrence.
+      if (!samePosition(line.replayStartFen ?? position.replayStartFen, criteria.replayStartFen)) return false;
       const sequence = [...(line.replayMoves ?? []), line.uci].filter(Boolean);
       return criteria.prefixUci.length > 0 && criteria.prefixUci.every((uci, index) => sequence[index] === uci);
     }
-    return (line.path ?? 'mainline') === (criteria.path ?? 'mainline');
+    const inScope = criteria.sourceGroupId
+      ? line.sourceGroupId === criteria.sourceGroupId
+      : !line.sourceGroupId && Number(line.game || 1) === Number(criteria.game || 1) && samePosition(line.replayStartFen ?? position.replayStartFen, criteria.replayStartFen);
+    return inScope && (line.path ?? 'mainline') === (criteria.path ?? 'mainline');
   };
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
