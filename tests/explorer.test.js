@@ -51,6 +51,21 @@ describe('repertoire explorer graph', () => {
     expect(transpositionEdges[0].target.edges.map(edge => edge.san)).toContain('d4');
   });
 
+  it('provides structural deletion selectors for legacy PGN lines without import IDs', () => {
+    const parsed = parsePgnCollection('[Event "Legacy line"]\\n[Result "*"]\\n\\n1. d4 d5 2. c4 e6 *');
+    const graph = buildExplorerGraph(parsed.positions);
+    const root = graph.roots[0];
+    const firstMove = root.edges.find(edge => edge.uci === 'd2d4');
+
+    expect(firstMove.sourceGroupId).toBeNull();
+    expect(firstMove.lineSelector).toMatchObject({
+      sourceGroupId: null,
+      game: 1,
+      path: 'mainline'
+    });
+    expect(firstMove.lineSelector.replayStartFen).toBeTruthy();
+  });
+
   it('keeps separately imported PGN roots identifiable for tree deletion', () => {
     const pgn = '[Event "Imported line"]\n[Result "*"]\n\n1. d4 d5 2. c4 e6 *';
     const first = parsePgnCollection(pgn, { importId: 'import-a' });
