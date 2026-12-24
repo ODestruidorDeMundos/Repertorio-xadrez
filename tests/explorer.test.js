@@ -67,7 +67,7 @@ describe('repertoire explorer graph', () => {
   });
 
   it('attaches an exact prefix selector to an individual alternative branch', () => {
-    const parsed = parsePgnCollection('[Event "Branch deletion"]\\n[Result "*"]\\n\\n1. e4 c5 (1... e6 2. d4 d5) 2. Nf3 *');
+    const parsed = parsePgnCollection('[Event "Branch deletion"]\n[Result "*"]\n\n1. e4 c5 (1... e6 2. d4 d5) 2. Nf3 *');
     const graph = buildExplorerGraph(parsed.positions);
     const afterE4 = graph.roots[0].edges.find(edge => edge.san === 'e4').target;
     const e6 = afterE4.edges.find(edge => edge.san === 'e6');
