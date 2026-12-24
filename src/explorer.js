@@ -118,7 +118,7 @@ export function buildExplorerGraph(positions = []) {
       if (!isPrincipal && targetPrincipal && targetPrincipal !== node) {
         edge.target = targetPrincipal;
         edge.transposition = true;
-        if (!node.edges.some(item => item.uci === uci && item.target?.key === targetPrincipal.key)) node.edges.push(edge);
+        if (!node.edges.some(item => item.uci === uci && item.target?.key === targetPrincipal.key && item.sourceGroupId === group.sourceGroupId)) node.edges.push(edge);
         node = targetPrincipal;
         continue;
       }
