@@ -269,9 +269,9 @@ export async function deleteLineGroup(repertoireId, selector) {
   if (!repertoireId || !selector) throw new Error('Linha inválida.');
   const criteria = typeof selector === 'string' ? { sourceGroupId: selector } : selector;
   const samePosition = (left, right) => String(left ?? '').trim().split(/\\s+/).slice(0, 4).join(' ') === String(right ?? '').trim().split(/\\s+/).slice(0, 4).join(' ');
-  const matchesLine = line => criteria.sourceGroupId
+  const matchesLine = (line, position) => criteria.sourceGroupId
     ? line.sourceGroupId === criteria.sourceGroupId
-    : !line.sourceGroupId && Number(line.game || 1) === Number(criteria.game || 1) && (line.path ?? 'mainline') === (criteria.path ?? 'mainline') && samePosition(line.replayStartFen, criteria.replayStartFen);
+    : !line.sourceGroupId && Number(line.game || 1) === Number(criteria.game || 1) && (line.path ?? 'mainline') === (criteria.path ?? 'mainline') && samePosition(line.replayStartFen ?? position.replayStartFen, criteria.replayStartFen);
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(['positions', 'reviews', 'syncTombstones'], 'readwrite');
@@ -290,8 +290,8 @@ export async function deleteLineGroup(repertoireId, selector) {
       for (const position of allPositions.result) {
         if (position.repertoireId !== repertoireId) continue;
         const lines = position.lines ?? [];
-        if (!lines.some(matchesLine)) continue;
-        const remainingLines = lines.filter(line => !matchesLine(line));
+        if (!lines.some(line => matchesLine(line, position))) continue;
+        const remainingLines = lines.filter(line => !matchesLine(line, position));
         const remainingContinuations = (position.continuations ?? []).filter(item => criteria.sourceGroupId
           ? item.sourceGroupId !== criteria.sourceGroupId
           : item.sourceGroupId || Number(item.game || 1) !== Number(criteria.game || 1) || (item.path ?? 'mainline') !== (criteria.path ?? 'mainline'));
