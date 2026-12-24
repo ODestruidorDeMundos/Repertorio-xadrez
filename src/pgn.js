@@ -84,7 +84,7 @@ function addPosition(index, fen, move, metadata, branchPath, notation) {
     rootUci: metadata.rootUci ?? null,
     rootSan: metadata.rootSan ?? null
   };
-  if (!position.lines.some(item => item.game === line.game && item.path === line.path)) position.lines.push(line);
+  if (!position.lines.some(item => item.sourceGroupId === line.sourceGroupId && item.game === line.game && item.path === line.path)) position.lines.push(line);
   // Compatibility with earlier V3 cards: first accepted move remains the display default.
   position.expectedSan = position.acceptedMoves[0].san;
   position.expectedUci = position.acceptedMoves[0].uci;
@@ -123,7 +123,7 @@ function walkNotationList(chess, notationList, metadata, branchPath, index, plyS
           path: branchPath,
           sourceGroupId: metadata.sourceGroupId ?? null
         };
-        if (!previousMove.position.continuations.some(item => item.afterUci === continuation.afterUci && item.replyUci === continuation.replyUci && item.resultingFen === continuation.resultingFen)) {
+        if (!previousMove.position.continuations.some(item => item.afterUci === continuation.afterUci && item.replyUci === continuation.replyUci && item.resultingFen === continuation.resultingFen && item.sourceGroupId === continuation.sourceGroupId)) {
           previousMove.position.continuations.push(continuation);
         }
       }
@@ -223,7 +223,7 @@ export function mergePosition(existing, incoming) {
     replayMoves: existing.replayMoves?.length ? existing.replayMoves : (incoming.replayMoves ?? []),
     sourceGames: [...new Set([...(existing.sourceGames ?? []), ...(incoming.sourceGames ?? [])])],
     continuations: [...(existing.continuations ?? []), ...(incoming.continuations ?? []).filter(item => !(existing.continuations ?? []).some(old => old.afterUci === item.afterUci && old.replyUci === item.replyUci && old.resultingFen === item.resultingFen && old.sourceGroupId === item.sourceGroupId))],
-    lines: [...(existing.lines ?? []).filter(old => !(incoming.lines ?? []).some(line => line.game === old.game && line.path === old.path)), ...(incoming.lines ?? [])],
+    lines: [...(existing.lines ?? []).filter(old => !(incoming.lines ?? []).some(line => line.sourceGroupId === old.sourceGroupId && line.game === old.game && line.path === old.path)), ...(incoming.lines ?? [])],
     comments: [...new Set([...(existing.comments ?? []), ...(incoming.comments ?? [])])],
     annotations: [...new Set([...(existing.annotations ?? []), ...(incoming.annotations ?? [])])]
   };
