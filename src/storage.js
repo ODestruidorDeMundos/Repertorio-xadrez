@@ -264,6 +264,82 @@ export async function deleteRepertoireData(repertoireId) {
   });
 }
 
+/** Remove one imported PGN game tree while preserving positions/cards still referenced by other lines. */
+export async function deleteLineGroup(repertoireId, sourceGroupId) {
+  if (!repertoireId || !sourceGroupId) throw new Error('Linha inválida.');
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['positions', 'reviews', 'syncTombstones'], 'readwrite');
+    const positions = tx.objectStore('positions');
+    const reviews = tx.objectStore('reviews');
+    const tombstones = tx.objectStore('syncTombstones');
+    const allPositions = positions.getAll();
+    const allReviews = reviews.getAll();
+    let removedPositions = 0, updatedPositions = 0, removedReviews = 0;
+    let ready = 0;
+    const apply = () => {
+      if (++ready !== 2) return;
+      const deletedAt = new Date().toISOString();
+      const removedIds = new Set();
+      const orphanCardIds = new Set();
+      for (const position of allPositions.result) {
+        if (position.repertoireId !== repertoireId) continue;
+        const lines = position.lines ?? [];
+        if (!lines.some(line => line.sourceGroupId === sourceGroupId)) continue;
+        const remainingLines = lines.filter(line => line.sourceGroupId !== sourceGroupId);
+        const remainingContinuations = (position.continuations ?? []).filter(item => item.sourceGroupId !== sourceGroupId);
+        const acceptedMoves = [];
+        for (const line of remainingLines) {
+          if (line.uci && !acceptedMoves.some(move => move.uci === line.uci)) acceptedMoves.push({ uci: line.uci, san: line.san });
+        }
+        if (!remainingLines.length || !acceptedMoves.length) {
+          removedIds.add(position.id);
+          for (const card of position.moveCards ?? []) orphanCardIds.add(String(card.cardId ?? (String(position.id) + '::' + card.uci)));
+          positions.delete(position.id);
+          tombstones.put({ id: 'sync_positions:' + position.id, table: 'sync_positions', recordId: String(position.id), deletedAt });
+          removedPositions += 1;
+          continue;
+        }
+        const validUcis = new Set(acceptedMoves.map(move => move.uci));
+        const moveCards = (position.moveCards ?? []).filter(card => validUcis.has(card.uci));
+        for (const card of position.moveCards ?? []) {
+          if (!validUcis.has(card.uci)) orphanCardIds.add(String(card.cardId ?? (String(position.id) + '::' + card.uci)));
+        }
+        const updated = {
+          ...position,
+          lines: remainingLines,
+          continuations: remainingContinuations,
+          acceptedMoves,
+          expectedSan: acceptedMoves[0].san,
+          expectedUci: acceptedMoves[0].uci,
+          sourceGames: [...new Set(remainingLines.map(line => line.game).filter(Number.isFinite))],
+          ...(Array.isArray(position.moveCards) ? { moveCards } : {}),
+          updatedAt: deletedAt,
+          ...(Array.isArray(position.moveCards) ? { moveCardsUpdatedAt: deletedAt } : {})
+        };
+        positions.put(updated);
+        updatedPositions += 1;
+      }
+      for (const review of allReviews.result) {
+        const positionId = String(review.positionId);
+        const cardId = String(review.cardId ?? (positionId + '::' + (review.moveUci ?? '')));
+        if (removedIds.has(review.positionId) || removedIds.has(positionId) || orphanCardIds.has(cardId)) {
+          reviews.delete(review.id);
+          tombstones.put({ id: 'sync_reviews:' + review.id, table: 'sync_reviews', recordId: String(review.id), deletedAt });
+          removedReviews += 1;
+        }
+      }
+    };
+    allPositions.onsuccess = apply;
+    allReviews.onsuccess = apply;
+    allPositions.onerror = () => tx.abort();
+    allReviews.onerror = () => tx.abort();
+    tx.oncomplete = () => resolve({ positions: removedPositions, updatedPositions, reviews: removedReviews });
+    tx.onerror = () => reject(tx.error ?? new Error('Falha ao excluir a linha.'));
+    tx.onabort = () => reject(tx.error ?? new Error('Exclusão cancelada.'));
+  });
+}
+
 /** Opening Explorer cache is isolated from cards, reviews, backups and cloud sync. */
 export async function getLichessCacheEntry(key) {
   return transaction('lichessCache', 'readonly', store => store.get(key));
