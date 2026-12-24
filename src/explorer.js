@@ -123,7 +123,7 @@ export function buildExplorerGraph(positions = []) {
         continue;
       }
 
-      const prefixKey = normalizeFen(group.startFen) + '|' + prefix.join(' ');
+      const prefixKey = normalizeFen(group.startFen) + '|' + (group.sourceGroupId ?? 'legacy') + '|' + prefix.join(' ');
       let target = prefixNodes.get(prefixKey);
       if (!target) {
         target = {
