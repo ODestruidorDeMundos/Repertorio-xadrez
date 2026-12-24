@@ -188,7 +188,17 @@ export function buildExplorerGraph(positions = []) {
         annotations: [...(source.position?.annotations ?? [])],
         comments: [...(source.position?.comments ?? [])],
         sourceGames: [...(source.position?.sourceGames ?? [])],
-        lineSelector: source.lineSelector ? { ...source.lineSelector, prefixUci: [...source.lineSelector.prefixUci, uci] } : null,
+        lineSelector: source.lineSelector
+          ? { ...source.lineSelector, prefixUci: [...source.lineSelector.prefixUci, uci] }
+          : source.position?.replayStartFen && Array.isArray(source.position?.replayMoves)
+            ? {
+                sourceGroupId: null,
+                game: Number(source.position.sourceGames?.[0]) || 1,
+                path: 'mainline',
+                replayStartFen: source.position.replayStartFen,
+                prefixUci: [...source.position.replayMoves, uci]
+              }
+            : null,
         target,
         transposition: isTransposition
       });
