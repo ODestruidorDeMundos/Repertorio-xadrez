@@ -18,6 +18,21 @@ describe('repertoire explorer graph', () => {
     expect(normalizeFen(e4.fen)).toBe(normalizeFen(expected.fen()));
   });
 
+  it('gives accepted alternative moves a structural branch deletion selector', () => {
+    const parsed = parsePgnCollection('[Event "Accepted alternative"]\\n[Result "*"]\\n\\n1. e4 c5 *');
+    const firstGraph = buildExplorerGraph(parsed.positions);
+    const e4 = firstGraph.roots[0].edges.find(edge => edge.san === 'e4');
+    const afterE4 = parsed.positions.find(position => normalizeFen(position.fen ?? position.positionKey) === normalizeFen(e4.fen));
+    afterE4.acceptedMoves = [...(afterE4.acceptedMoves ?? []), { san: 'e6', uci: 'e7e6' }];
+
+    const graph = buildExplorerGraph(parsed.positions);
+    const rootE4 = graph.roots[0].edges.find(edge => edge.san === 'e4');
+    const e6 = rootE4.target.edges.find(edge => edge.san === 'e6');
+
+    expect(e6.lineSelector.prefixUci).toEqual(['e2e4', 'e7e6']);
+    expect(e6.lineSelector.game).toBe(1);
+  });
+
   it('finds the recorded continuations for a move played on the board', () => {
     const parsed = parsePgnCollection('[Event "Board navigation"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 Nc6 *');
     const graph = buildExplorerGraph(parsed.positions);
