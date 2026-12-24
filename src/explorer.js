@@ -127,7 +127,7 @@ export function buildExplorerGraph(positions = []) {
       let target = prefixNodes.get(prefixKey);
       if (!target) {
         target = {
-          key: 'path:' + group.game + ':' + group.path + ':' + prefix.join('-'),
+          key: 'path:' + (group.sourceGroupId ?? 'legacy') + ':' + group.game + ':' + group.path + ':' + prefix.join('-'),
           fen: targetFen,
           position: cardsByFen.get(targetFenKey) ?? null,
           edges: [],
