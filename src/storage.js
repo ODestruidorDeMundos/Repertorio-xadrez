@@ -268,7 +268,7 @@ export async function deleteRepertoireData(repertoireId) {
 export async function deleteLineGroup(repertoireId, selector) {
   if (!repertoireId || !selector) throw new Error('Linha inválida.');
   const criteria = typeof selector === 'string' ? { sourceGroupId: selector } : selector;
-  const samePosition = (left, right) => String(left ?? '').trim().split(/\s+/).slice(0, 4).join(' ') === String(right ?? '').trim().split(/\\s+/).slice(0, 4).join(' ');
+  const samePosition = (left, right) => String(left ?? '').trim().split(/\s+/).slice(0, 4).join(' ') === String(right ?? '').trim().split(/\s+/).slice(0, 4).join(' ');
   const matchesLine = (line, position) => {
     const inScope = criteria.sourceGroupId
       ? line.sourceGroupId === criteria.sourceGroupId
@@ -288,7 +288,7 @@ export async function deleteLineGroup(repertoireId, selector) {
     const tombstones = tx.objectStore('syncTombstones');
     const allPositions = positions.getAll();
     const allReviews = reviews.getAll();
-    let removedPositions = 0, updatedPositions = 0, removedReviews = 0;
+    let removedPositions = 0, updatedPositions = 0, removedReviews = 0, matchedLines = 0;
     let ready = 0;
     const apply = () => {
       if (++ready !== 2) return;
@@ -301,6 +301,7 @@ export async function deleteLineGroup(repertoireId, selector) {
         if (!lines.some(line => matchesLine(line, position))) continue;
         const remainingLines = lines.filter(line => !matchesLine(line, position));
         const removedLines = lines.filter(line => matchesLine(line, position));
+        matchedLines += removedLines.length;
         const remainingContinuations = (position.continuations ?? []).filter(item => {
           if (!Array.isArray(criteria.prefixUci)) {
             return criteria.sourceGroupId
@@ -362,7 +363,7 @@ export async function deleteLineGroup(repertoireId, selector) {
     allReviews.onsuccess = apply;
     allPositions.onerror = () => tx.abort();
     allReviews.onerror = () => tx.abort();
-    tx.oncomplete = () => resolve({ positions: removedPositions, updatedPositions, reviews: removedReviews });
+    tx.oncomplete = () => resolve({ positions: removedPositions, updatedPositions, reviews: removedReviews, matchedLines });
     tx.onerror = () => reject(tx.error ?? new Error('Falha ao excluir a linha.'));
     tx.onabort = () => reject(tx.error ?? new Error('Exclusão cancelada.'));
   });
