@@ -51,6 +51,28 @@ describe('repertoire explorer graph', () => {
     expect(transpositionEdges[0].target.edges.map(edge => edge.san)).toContain('d4');
   });
 
+  it('keeps separately imported PGN roots identifiable for tree deletion', () => {
+    const pgn = '[Event "Imported line"]\\n[Result "*"]\\n\\n1. d4 d5 2. c4 e6 *';
+    const first = parsePgnCollection(pgn, { importId: 'import-a' });
+    const second = parsePgnCollection(pgn, { importId: 'import-b' });
+    const mergedPositions = new Map();
+    for (const position of [...first.positions, ...second.positions]) {
+      const key = normalizeFen(position.fen);
+      const existing = mergedPositions.get(key);
+      if (existing) {
+        existing.lines.push(...position.lines);
+      } else {
+        mergedPositions.set(key, { ...position, lines: [...(position.lines ?? [])] });
+      }
+    }
+    const graph = buildExplorerGraph([...mergedPositions.values()]);
+    const root = graph.roots[0];
+    const d4Edges = root.edges.filter(edge => edge.uci === 'd2d4');
+
+    expect(d4Edges).toHaveLength(2);
+    expect(new Set(d4Edges.map(edge => edge.sourceGroupId))).toEqual(new Set(['import-a:1', 'import-b:1']));
+  });
+
   it('keeps positions with different castling or en-passant rights separate', () => {
     const one = 'r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1';
     const two = 'r3k2r/8/8/8/8/8/8/R3K2R w KQ - 0 1';
