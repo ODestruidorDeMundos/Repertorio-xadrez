@@ -26,10 +26,13 @@ function moveFromUci(chess, uci) {
  * corresponding node on the principal line instead of merging into it.
  */
 export function findExplorerMoveEdges(graph, fen, uci, sourceKey = null) {
+  const positionKey = normalizeFen(fen);
   const exact = sourceKey ? graph.byKey.get(sourceKey) : null;
-  const sources = exact
-    ? [exact]
-    : graph.nodes.filter(node => normalizeFen(node.fen) === normalizeFen(fen));
+  // A transposed position can be represented by multiple path nodes. Search
+  // every node for the same board position so a move recorded on another
+  // repertoire path is not incorrectly reported as outside the repertoire.
+  const sources = graph.nodes.filter(node => normalizeFen(node.fen) === positionKey);
+  if (exact && !sources.some(node => node.key === exact.key)) sources.unshift(exact);
   return sources.flatMap(node => node.edges.filter(edge => edge.uci === uci));
 }
 
