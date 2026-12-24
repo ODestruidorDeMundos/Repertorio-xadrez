@@ -315,7 +315,7 @@ export async function deleteLineGroup(repertoireId, selector) {
         for (const line of remainingLines) {
           if (line.uci && !acceptedMoves.some(move => move.uci === line.uci)) acceptedMoves.push({ uci: line.uci, san: line.san });
         }
-        if (!remainingLines.length || !acceptedMoves.length) {
+        if (!acceptedMoves.length) {
           removedIds.add(position.id);
           for (const card of position.moveCards ?? []) orphanCardIds.add(String(card.cardId ?? (String(position.id) + '::' + card.uci)));
           positions.delete(position.id);
