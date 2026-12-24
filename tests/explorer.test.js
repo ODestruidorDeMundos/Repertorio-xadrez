@@ -52,7 +52,7 @@ describe('repertoire explorer graph', () => {
   });
 
   it('provides structural deletion selectors for legacy PGN lines without import IDs', () => {
-    const parsed = parsePgnCollection('[Event "Legacy line"]\\n[Result "*"]\\n\\n1. d4 d5 2. c4 e6 *');
+    const parsed = parsePgnCollection('[Event "Legacy line"]\n[Result "*"]\n\n1. d4 d5 2. c4 e6 *');
     const graph = buildExplorerGraph(parsed.positions);
     const root = graph.roots[0];
     const firstMove = root.edges.find(edge => edge.uci === 'd2d4');
