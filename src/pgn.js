@@ -79,7 +79,10 @@ function addPosition(index, fen, move, metadata, branchPath, notation) {
     replayMoves: [...(metadata.replayMoves ?? [])],
     uci,
     san: move.san,
-    fen
+    fen,
+    sourceGroupId: metadata.sourceGroupId ?? null,
+    rootUci: metadata.rootUci ?? null,
+    rootSan: metadata.rootSan ?? null
   };
   if (!position.lines.some(item => item.game === line.game && item.path === line.path)) position.lines.push(line);
   // Compatibility with earlier V3 cards: first accepted move remains the display default.
@@ -117,7 +120,8 @@ function walkNotationList(chess, notationList, metadata, branchPath, index, plyS
           replyUci: playedUci,
           resultingFen: chess.fen(),
           game: metadata.gameIndex + 1,
-          path: branchPath
+          path: branchPath,
+          sourceGroupId: metadata.sourceGroupId ?? null
         };
         if (!previousMove.position.continuations.some(item => item.afterUci === continuation.afterUci && item.replyUci === continuation.replyUci && item.resultingFen === continuation.resultingFen)) {
           previousMove.position.continuations.push(continuation);
@@ -141,7 +145,7 @@ function walkNotationList(chess, notationList, metadata, branchPath, index, plyS
  * Every move is replayed against chess.js legal moves before a card is emitted.
  * Transpositions are merged by canonical FEN while preserving all accepted UCI moves.
  */
-export function parsePgnCollection(source) {
+export function parsePgnCollection(source, { importId = null } = {}) {
   if (typeof source !== 'string' || !source.trim()) throw new Error('O arquivo PGN está vazio.');
   const errors = [];
   const warnings = [];
@@ -159,8 +163,14 @@ export function parsePgnCollection(source) {
       const headers = game.meta ?? {};
       const initialFen = headers.FEN && headers.SetUp === '1' ? headers.FEN : undefined;
       const chess = initialFen ? new Chess(initialFen) : new Chess();
+      const firstNotation = (game.moves ?? []).flatMap(tuple => [tuple[1], tuple[2]]).find(Boolean);
+      const firstLegal = firstNotation ? resolveLegalMove(chess, firstNotation) : null;
+      const sourceGroupId = importId ? `${importId}:${gameIndex + 1}` : null;
       walkNotationList(chess, game.moves, {
         gameIndex,
+        sourceGroupId,
+        rootUci: firstLegal ? firstLegal.from + firstLegal.to + (firstLegal.promotion ?? '') : null,
+        rootSan: firstLegal?.san ?? null,
         opening: headers.Opening ?? headers.ECO ?? 'Sem classificação',
         replayStartFen: initialFen ?? new Chess().fen()
       }, 'mainline', gameIndexMap, { value: 0 });
@@ -177,8 +187,8 @@ export function parsePgnCollection(source) {
             existing.replayStartFen = incoming.replayStartFen;
             existing.replayMoves = incoming.replayMoves;
           }
-          existing.continuations = [...(existing.continuations ?? []), ...(incoming.continuations ?? []).filter(item => !(existing.continuations ?? []).some(old => old.afterUci === item.afterUci && old.replyUci === item.replyUci && old.resultingFen === item.resultingFen))];
-          existing.lines.push(...incoming.lines.filter(line => !existing.lines.some(old => old.game === line.game && old.path === line.path)));
+          existing.continuations = [...(existing.continuations ?? []), ...(incoming.continuations ?? []).filter(item => !(existing.continuations ?? []).some(old => old.afterUci === item.afterUci && old.replyUci === item.replyUci && old.resultingFen === item.resultingFen && old.sourceGroupId === item.sourceGroupId))];
+          existing.lines.push(...incoming.lines.filter(line => !existing.lines.some(old => old.sourceGroupId === line.sourceGroupId && old.game === line.game && old.path === line.path)));
           existing.comments = [...new Set([...existing.comments, ...incoming.comments])];
           existing.annotations = [...new Set([...existing.annotations, ...incoming.annotations])];
         }
@@ -212,7 +222,7 @@ export function mergePosition(existing, incoming) {
     replayStartFen: existing.replayMoves?.length ? existing.replayStartFen : incoming.replayStartFen,
     replayMoves: existing.replayMoves?.length ? existing.replayMoves : (incoming.replayMoves ?? []),
     sourceGames: [...new Set([...(existing.sourceGames ?? []), ...(incoming.sourceGames ?? [])])],
-    continuations: [...(existing.continuations ?? []), ...(incoming.continuations ?? []).filter(item => !(existing.continuations ?? []).some(old => old.afterUci === item.afterUci && old.replyUci === item.replyUci && old.resultingFen === item.resultingFen))],
+    continuations: [...(existing.continuations ?? []), ...(incoming.continuations ?? []).filter(item => !(existing.continuations ?? []).some(old => old.afterUci === item.afterUci && old.replyUci === item.replyUci && old.resultingFen === item.resultingFen && old.sourceGroupId === item.sourceGroupId))],
     lines: [...(existing.lines ?? []).filter(old => !(incoming.lines ?? []).some(line => line.game === old.game && line.path === old.path)), ...(incoming.lines ?? [])],
     comments: [...new Set([...(existing.comments ?? []), ...(incoming.comments ?? [])])],
     annotations: [...new Set([...(existing.annotations ?? []), ...(incoming.annotations ?? [])])]
