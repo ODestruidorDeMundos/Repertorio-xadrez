@@ -313,7 +313,12 @@ export async function deleteLineGroup(repertoireId, sourceGroupId) {
           expectedSan: acceptedMoves[0].san,
           expectedUci: acceptedMoves[0].uci,
           sourceGames: [...new Set(remainingLines.map(line => line.game).filter(Number.isFinite))],
-          ...(Array.isArray(position.moveCards) ? { moveCards } : {}),
+          ...(Array.isArray(position.moveCards) ? {
+            moveCards,
+            schedule: moveCards[0]?.schedule ?? position.schedule,
+            reps: moveCards.reduce((sum, card) => sum + (Number(card.reps) || 0), 0),
+            lapses: moveCards.reduce((sum, card) => sum + (Number(card.lapses) || 0), 0)
+          } : {}),
           updatedAt: deletedAt,
           ...(Array.isArray(position.moveCards) ? { moveCardsUpdatedAt: deletedAt } : {})
         };
