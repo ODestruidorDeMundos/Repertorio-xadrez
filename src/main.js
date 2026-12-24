@@ -2,7 +2,7 @@ import './styles.css';
 import { formatCardMoveNumbers } from './move-number.js';
 import { cloudConfigured, supabase, sendMagicLink, signOutCloud, syncAll } from './cloud.js';
 import { Chess } from 'chess.js';
-import { saveReview, undoReview, deleteRepertoireData, exportData, getAllPositions, getAllRepertoires, getAllReviews, importData, putPosition, putRepertoire, getSetting, setSetting, LEGACY_REPERTOIRE_ID } from './storage.js';
+import { saveReview, undoReview, deleteRepertoireData, deleteLineGroup, exportData, getAllPositions, getAllRepertoires, getAllReviews, importData, putPosition, putRepertoire, getSetting, setSetting, LEGACY_REPERTOIRE_ID } from './storage.js';
 import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } from './scheduler.js';
 import { ensureMoveCards, flattenStudyCards, reviewedMoveCardSnapshot, restoreMoveCardSnapshot, classifyMoveAttempt } from './study-cards.js';
 import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
@@ -414,7 +414,8 @@ async function undoLastReview() {
 }
 async function importPgnFile(file) {
   const source = await file.text();
-  const parsed = parsePgnCollection(source);
+  const importId = globalThis.crypto?.randomUUID?.() ?? `import-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const parsed = parsePgnCollection(source, { importId });
   if (!parsed.positions.length) throw new Error(parsed.errors[0]?.message ?? 'Nenhuma posição válida encontrada.');
   const existingPositions = (await getAllPositions()).filter(position => position.repertoireId === state.activeRepertoireId);
   const existingByKey = new Map(existingPositions.map(position => [repertoirePositionKey(state.activeRepertoireId, position.positionKey ?? position.fen), position]));
@@ -1077,8 +1078,30 @@ function renderExplorer() {
 function renderRepertoire() {
   const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
   const repertoireControls = `<div class="card" style="margin-bottom:16px"><div class="eyebrow">REPERTÓRIOS</div><div style="display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:10px"><select id="repertoire-select" class="repertoire-select">${state.repertoires.filter(item=>!item.archived).map(item=>`<option value="${item.id}" ${item.id===state.activeRepertoireId?'selected':''}>${item.name} · ${item.color==='w'?'Brancas':item.color==='b'?'Pretas':'Ambas'}</option>`).join('')}</select><button class="button button-quiet" id="create-repertoire">＋ Novo repertório</button><button class="button button-quiet" id="rename-repertoire">Renomear</button><button class="button button-quiet" id="archive-repertoire">Arquivar</button><button class="button button-danger" id="delete-repertoire">Excluir</button></div><p class="hint" style="margin-bottom:0">${active?.opening ?? ''} · Cada repertório mantém seus próprios cartões e histórico FSRS.</p></div>`;
-  $('#view-root').innerHTML = repertoireControls + (state.positions.length ? `<div class="stat-grid"><div class="stat-card"><span>POSIÇÕES</span><strong>${state.positions.length}</strong></div><div class="stat-card"><span>ABERTURAS</span><strong>${new Set(state.positions.map(p=>p.opening)).size}</strong></div><div class="stat-card"><span>LAPSOS</span><strong>${state.positions.reduce((n,p)=>n+p.lapses,0)}</strong></div></div><div style="height:16px"></div><div class="list">${state.positions.slice(0,100).map(p=>`<div class="list-row"><span>${p.opening} · ply ${p.ply}</span><small>${(p.acceptedMoves?.length ?? 1)} resposta(s) · ${(p.acceptedMoves ?? [{san:p.expectedSan}]).map(a=>a.san).join(' / ')} · ${p.color==='w'?'Brancas':'Pretas'}</small></div>`).join('')}</div>` : `<div class="empty-state"><div class="empty-icon">♜</div><h2>Nenhuma posição cadastrada</h2><p>Importe um PGN para começar a montar seu repertório.</p><button class="button" id="empty-import">Importar PGN</button></div>`);
+  const lineGroups = new Map();
+  for (const position of state.positions) {
+    for (const line of position.lines ?? []) {
+      if (!line.sourceGroupId) continue;
+      if (!lineGroups.has(line.sourceGroupId)) lineGroups.set(line.sourceGroupId, { id: line.sourceGroupId, san: line.rootSan ?? line.san, uci: line.rootUci ?? line.uci, positions: new Set() });
+      lineGroups.get(line.sourceGroupId).positions.add(position.id);
+    }
+  }
+  const lineManager = `<section class="card line-manager" style="margin-bottom:16px"><div class="eyebrow">LINHAS IMPORTADAS</div><p class="hint">Exclua uma linha principal e todas as suas variantes. Posições compartilhadas com outras linhas serão mantidas.</p>${lineGroups.size ? '<div class="list">' + [...lineGroups.values()].map(line => `<div class="list-row"><span><strong>1. ${escapeHtml(line.san)}</strong><small> · ${line.positions.size} posições</small></span><button type="button" class="button button-danger button-quiet" data-delete-line="${escapeHtml(line.id)}">Excluir linha</button></div>`).join('') + '</div>' : '<p class="hint">Não há linhas importadas individualmente nesta versão. Linhas antigas sem identificação de origem são preservadas.</p>'}</section>`;
+  $('#view-root').innerHTML = repertoireControls + lineManager + (state.positions.length ? `<div class="stat-grid"><div class="stat-card"><span>POSIÇÕES</span><strong>${state.positions.length}</strong></div><div class="stat-card"><span>ABERTURAS</span><strong>${new Set(state.positions.map(p=>p.opening)).size}</strong></div><div class="stat-card"><span>LAPSOS</span><strong>${state.positions.reduce((n,p)=>n+p.lapses,0)}</strong></div></div><div style="height:16px"></div><div class="list">${state.positions.slice(0,100).map(p=>`<div class="list-row"><span>${p.opening} · ply ${p.ply}</span><small>${(p.acceptedMoves?.length ?? 1)} resposta(s) · ${(p.acceptedMoves ?? [{san:p.expectedSan}]).map(a=>a.san).join(' / ')} · ${p.color==='w'?'Brancas':'Pretas'}</small></div>`).join('')}</div>` : `<div class="empty-state"><div class="empty-icon">♜</div><h2>Nenhuma posição cadastrada</h2><p>Importe um PGN para começar a montar seu repertório.</p><button class="button" id="empty-import">Importar PGN</button></div>`);
   $('#empty-import')?.addEventListener('click',()=>$('#pgn-file').click());
+  $('#view-root').querySelectorAll('[data-delete-line]').forEach(button => button.addEventListener('click', async () => {
+    const groupId = button.dataset.deleteLine;
+    const line = lineGroups.get(groupId);
+    if (!line) return;
+    const label = '1. ' + line.san;
+    if (!confirm('Excluir a linha ' + label + ' e todas as suas variantes? Posições compartilhadas com outras linhas serão preservadas. O histórico FSRS das posições exclusivas também será excluído. Esta ação não pode ser desfeita. Recomendamos exportar um backup antes.')) return;
+    try {
+      const result = await deleteLineGroup(state.activeRepertoireId, groupId);
+      await loadPositions();
+      render();
+      toast('Linha excluída: ' + result.positions + ' posições removidas; ' + result.updatedPositions + ' compartilhadas preservadas.');
+    } catch (error) { toast('Não foi possível excluir a linha: ' + error.message); }
+  }));
   $('#repertoire-select')?.addEventListener('change', async e => { state.activeRepertoireId=e.target.value; await setSetting('activeRepertoireId', state.activeRepertoireId); await loadPositions(); render(); });
   $('#create-repertoire')?.addEventListener('click', async () => {
     const name = prompt('Nome do repertório (ex.: Defesa Siciliana)'); if (!name?.trim()) return;
