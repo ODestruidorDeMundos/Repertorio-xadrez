@@ -181,6 +181,14 @@ export function buildExplorerGraph(positions = []) {
     }
   }
 
+  // Keep standalone cards with replay origins visible even when no legal
+  // replay sequence could be assembled for them. Connected origins were
+  // already attached to an existing node by ensureRoot above.
+  for (const position of positions) {
+    if (position.replayStartFen) ensureRoot(position.replayStartFen);
+    else if (Number(position.ply) === 1 && position.fen) ensureRoot(position.fen);
+  }
+
   // Include explicitly accepted alternatives (for example, a move selected
   // from expansion suggestions) even when they were not present in imported PGNs.
   const nodesToAugment = [...nodes];
