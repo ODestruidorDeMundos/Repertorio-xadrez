@@ -315,9 +315,17 @@ export async function deleteLineGroup(repertoireId, selector) {
         });
         const remainingLineUcis = new Set(remainingLines.map(line => line.uci).filter(Boolean));
         const removedLineUcis = new Set(removedLines.map(line => line.uci).filter(Boolean));
-        const acceptedMoves = (position.acceptedMoves ?? []).filter(move => !removedLineUcis.has(move.uci) || remainingLineUcis.has(move.uci));
+        // Persist move-level deletion markers so a stale offline/cloud copy cannot
+        // reintroduce an alternative during the next position merge.
+        const deletedMoveUcis = new Set(position.deletedMoveUcis ?? []);
+        for (const uci of removedLineUcis) {
+          if (!remainingLineUcis.has(uci)) deletedMoveUcis.add(uci);
+        }
+        const acceptedMoves = (position.acceptedMoves ?? [])
+          .filter(move => !deletedMoveUcis.has(move.uci))
+          .filter(move => !removedLineUcis.has(move.uci) || remainingLineUcis.has(move.uci));
         for (const line of remainingLines) {
-          if (line.uci && !acceptedMoves.some(move => move.uci === line.uci)) acceptedMoves.push({ uci: line.uci, san: line.san });
+          if (line.uci && !deletedMoveUcis.has(line.uci) && !acceptedMoves.some(move => move.uci === line.uci)) acceptedMoves.push({ uci: line.uci, san: line.san });
         }
         if (!acceptedMoves.length) {
           removedIds.add(position.id);
@@ -336,6 +344,7 @@ export async function deleteLineGroup(repertoireId, selector) {
           ...position,
           lines: remainingLines,
           continuations: remainingContinuations,
+          deletedMoveUcis: [...deletedMoveUcis],
           acceptedMoves,
           expectedSan: acceptedMoves[0].san,
           expectedUci: acceptedMoves[0].uci,
