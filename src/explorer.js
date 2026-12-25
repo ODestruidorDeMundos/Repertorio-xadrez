@@ -118,19 +118,28 @@ export function buildExplorerGraph(positions = []) {
         target: null, transposition: false
       };
 
-      if (!isPrincipal && targetPrincipal && targetPrincipal !== node) {
+      const prefixKey = normalizeFen(group.startFen) + '|' + prefix.join(' ');
+      const existingPathTarget = prefixNodes.get(prefixKey);
+      if (!isPrincipal && targetPrincipal && targetPrincipal !== node && !existingPathTarget) {
         edge.target = targetPrincipal;
         edge.transposition = true;
-        if (!node.edges.some(item => item.uci === uci && item.target?.key === targetPrincipal.key && item.sourceGroupId === group.sourceGroupId)) node.edges.push(edge);
+        const existingEdge = node.edges.find(item => item.uci === uci && item.target?.key === targetPrincipal.key);
+        if (!existingEdge) node.edges.push(edge);
+        else if (group.lineSelector) {
+          existingEdge.lineSources ??= [];
+          const selector = { ...group.lineSelector, prefixUci: [...prefix] };
+          if (!existingEdge.lineSources.some(item => item.sourceGroupId === selector.sourceGroupId && item.game === selector.game && item.path === selector.path)) {
+            existingEdge.lineSources.push(selector);
+          }
+        }
         node = targetPrincipal;
         continue;
       }
 
-      const prefixKey = normalizeFen(group.startFen) + '|' + (group.sourceGroupId ?? 'legacy') + '|' + prefix.join(' ');
-      let target = prefixNodes.get(prefixKey);
+      let target = existingPathTarget;
       if (!target) {
         target = {
-          key: 'path:' + (group.sourceGroupId ?? 'legacy') + ':' + group.game + ':' + group.path + ':' + prefix.join('-'),
+          key: 'path:' + normalizeFen(group.startFen) + ':' + prefix.join('-'),
           fen: targetFen,
           position: cardsByFen.get(targetFenKey) ?? null,
           lineSelector: group.lineSelector ? { ...group.lineSelector, prefixUci: [...prefix] } : null,
@@ -141,7 +150,17 @@ export function buildExplorerGraph(positions = []) {
         nodes.push(target); byKey.set(target.key, target);
       }
       edge.target = target;
-      if (!node.edges.some(item => item.uci === uci && item.target?.key === target.key)) node.edges.push(edge);
+      edge.lineSources = group.lineSelector ? [{ ...group.lineSelector, prefixUci: [...prefix] }] : [];
+      const existingEdge = node.edges.find(item => item.uci === uci && item.target?.key === target.key);
+      if (!existingEdge) node.edges.push(edge);
+      else if (group.lineSelector) {
+        existingEdge.lineSources ??= existingEdge.lineSelector ? [existingEdge.lineSelector] : [];
+        const selector = { ...group.lineSelector, prefixUci: [...prefix] };
+        if (!existingEdge.lineSources.some(item => item.sourceGroupId === selector.sourceGroupId && item.game === selector.game && item.path === selector.path)) {
+          existingEdge.lineSources.push(selector);
+        }
+        existingEdge.sourceGames = [...new Set([...(existingEdge.sourceGames ?? []), ...(edge.sourceGames ?? [])])];
+      }
       node = target;
       if (isPrincipal && !principalByFen.has(targetFenKey)) principalByFen.set(targetFenKey, target);
     }
