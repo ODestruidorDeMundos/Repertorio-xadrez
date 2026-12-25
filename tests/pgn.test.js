@@ -150,6 +150,24 @@ describe('PGN import with variations', () => {
     expect(merged.comments).toContain('New PGN note');
   });
 
+  it('restores an explicitly reimported move after a prior deletion', () => {
+    const deletedAt = '2026-05-03T10:00:00.000Z';
+    const existing = {
+      id: 'restore-import',
+      acceptedMoves: [{ uci: 'e2e4', san: 'e4' }],
+      deletedMoveUcis: ['d2d4'],
+      moveTombstones: { 'd2d4': { deletedAt, restoredAt: null } },
+      updatedAt: deletedAt
+    };
+    const incoming = parsePgnCollection('[Event "Restore"]\\n[Result "*"]\\n\\n1. d4 d5 *').positions[0];
+    const merged = mergePosition(existing, incoming);
+
+    expect(merged.acceptedMoves.map(move => move.uci)).toContain('d2d4');
+    expect(merged.moveTombstones['d2d4'].restoredAt).toBeTruthy();
+    expect(Date.parse(merged.moveTombstones['d2d4'].restoredAt)).toBeGreaterThan(Date.parse(deletedAt));
+    expect(merged.deletedMoveUcis).not.toContain('d2d4');
+  });
+
   it('does not advance the sync version when a PGN merge adds no content', () => {
     const existing = {
       id: 'unchanged-import',
