@@ -70,7 +70,13 @@ export function buildExplorerGraph(positions = []) {
     group.sequence = group.records.reduce((best, item) => item.sequence.length > best.length ? item.sequence : best, []);
     return group;
   }).filter(group => group.sequence.length)
-    .sort((a, b) => Number(b.path === 'mainline') - Number(a.path === 'mainline') || a.game - b.game || a.sequence.length - b.sequence.length);
+    .sort((a, b) => {
+      const aFields = String(a.startFen ?? '').trim().split(/\\s+/);
+      const bFields = String(b.startFen ?? '').trim().split(/\\s+/);
+      const aPly = Math.max(1, Number(aFields[5]) || 1) * 2 - (aFields[1] === 'w' ? 1 : 0);
+      const bPly = Math.max(1, Number(bFields[5]) || 1) * 2 - (bFields[1] === 'w' ? 1 : 0);
+      return aPly - bPly || Number(b.path === 'mainline') - Number(a.path === 'mainline') || a.game - b.game || a.sequence.length - b.sequence.length;
+    });
 
   const rootsByFen = new Map();
   const nodes = [];
@@ -78,20 +84,28 @@ export function buildExplorerGraph(positions = []) {
   const prefixNodes = new Map();
   const principalByFen = new Map();
   const principalRoots = new Set();
+  const nodesByFen = new Map();
+  const registerNode = node => {
+    const key = normalizeFen(node.fen);
+    if (!nodesByFen.has(key)) nodesByFen.set(key, []);
+    nodesByFen.get(key).push(node);
+  };
+  const findNodeForFen = fen => {
+    const matches = nodesByFen.get(normalizeFen(fen)) ?? [];
+    return matches.find(node => node.primary) ?? matches[0] ?? null;
+  };
   const ensureRoot = fen => {
     const fenKey = normalizeFen(fen);
+    const existing = findNodeForFen(fen);
+    if (existing) return existing;
     if (!rootsByFen.has(fenKey)) {
       const node = { key: 'root:' + fenKey, fen, position: cardsByFen.get(fenKey) ?? null, edges: [], primary: true };
       rootsByFen.set(fenKey, node); nodes.push(node); byKey.set(node.key, node);
       prefixNodes.set('root:' + fenKey, node);
+      registerNode(node);
     }
     return rootsByFen.get(fenKey);
   };
-
-  for (const position of positions) {
-    if (position.replayStartFen) ensureRoot(position.replayStartFen);
-    else if (Number(position.ply) === 1 && position.fen) ensureRoot(position.fen);
-  }
 
   for (const group of orderedGroups) {
     const root = ensureRoot(group.startFen);
@@ -148,6 +162,7 @@ export function buildExplorerGraph(positions = []) {
         };
         prefixNodes.set(prefixKey, target);
         nodes.push(target); byKey.set(target.key, target);
+        registerNode(target);
       }
       edge.target = target;
       edge.lineSources = group.lineSelector ? [{ ...group.lineSelector, prefixUci: [...prefix] }] : [];
@@ -199,6 +214,7 @@ export function buildExplorerGraph(positions = []) {
         nodes.push(target);
         byKey.set(target.key, target);
         firstNodeByFen.set(targetFenKey, target);
+        registerNode(target);
       }
       source.edges.push({
         uci,
