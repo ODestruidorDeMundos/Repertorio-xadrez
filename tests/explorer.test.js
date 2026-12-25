@@ -130,7 +130,7 @@ describe('repertoire explorer graph', () => {
     const d4Edges = root.edges.filter(edge => edge.uci === 'd2d4');
 
     expect(d4Edges).toHaveLength(1);
-    expect(d4Edges[0].target.edges.map(edge => edge.san)).toContain('c4');
+    expect(d4Edges[0].target.edges[0].target.edges.map(edge => edge.san)).toContain('c4');
     expect(d4Edges[0].lineSources.map(selector => selector.sourceGroupId).sort()).toEqual(['import-a:1', 'import-b:1']);
   });
 
