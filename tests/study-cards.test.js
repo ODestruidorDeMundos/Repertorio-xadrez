@@ -148,4 +148,52 @@ describe('independent study cards for alternative moves', () => {
     expect(restored.moveCards[0]).toEqual(position.moveCards[0]);
     expect(restored.moveCards[1]).toMatchObject({ schedule: beforeOther.schedule, reps: 0, lapses: 0 });
   });
+
+  it('keeps a deleted alternative removed when merging with a stale offline copy', async () => {
+    const shared = {
+      id: 'position-deleted-move-sync',
+      updatedAt: '2026-05-02T10:00:00.000Z',
+      moveCardsUpdatedAt: '2026-05-02T10:00:00.000Z',
+      replayStartFen: 'start',
+      acceptedMoves: [
+        { uci: 'e2e4', san: 'e4' },
+        { uci: 'd2d4', san: 'd4' }
+      ],
+      lines: [
+        { sourceGroupId: 'game-a', game: 1, path: 'mainline', uci: 'e2e4' },
+        { sourceGroupId: 'game-b', game: 1, path: 'mainline', uci: 'd2d4' }
+      ],
+      continuations: [
+        { afterUci: 'e2e4', replyUci: 'e7e5' },
+        { afterUci: 'd2d4', replyUci: 'd7d5' }
+      ],
+      moveCards: [
+        { id: 'position-deleted-move-sync::e2e4', uci: 'e2e4', san: 'e4', reps: 2, lapses: 0, updatedAt: '2026-05-02T10:00:00.000Z' },
+        { id: 'position-deleted-move-sync::d2d4', uci: 'd2d4', san: 'd4', reps: 1, lapses: 0, updatedAt: '2026-05-02T10:00:00.000Z' }
+      ]
+    };
+    const localAfterDeletion = {
+      ...shared,
+      updatedAt: '2026-05-03T10:00:00.000Z',
+      moveCardsUpdatedAt: '2026-05-03T10:00:00.000Z',
+      acceptedMoves: [{ uci: 'e2e4', san: 'e4' }],
+      deletedMoveUcis: ['d2d4'],
+      lines: [shared.lines[0]],
+      continuations: [shared.continuations[0]],
+      moveCards: [shared.moveCards[0]]
+    };
+
+    const merged = await mergePositionMoveCards(
+      localAfterDeletion,
+      shared,
+      new Date('2026-05-04T10:00:00.000Z')
+    );
+
+    expect(merged.deletedMoveUcis).toContain('d2d4');
+    expect(merged.acceptedMoves.map(move => move.uci)).toEqual(['e2e4']);
+    expect(merged.moveCards.map(card => card.uci)).toEqual(['e2e4']);
+    expect(merged.lines.map(line => line.uci)).toEqual(['e2e4']);
+    expect(merged.continuations.map(item => item.afterUci)).toEqual(['e2e4']);
+  });
+
 });
