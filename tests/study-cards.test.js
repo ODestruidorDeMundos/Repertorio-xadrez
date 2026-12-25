@@ -196,4 +196,67 @@ describe('independent study cards for alternative moves', () => {
     expect(merged.continuations.map(item => item.afterUci)).toEqual(['e2e4']);
   });
 
+  it('keeps an explicit PGN restoration against a stale offline deletion', async () => {
+    const deletedAt = '2026-05-03T10:00:00.000Z';
+    const restoredAt = '2026-05-04T10:00:00.000Z';
+    const restored = {
+      id: 'position-restored-move',
+      updatedAt: restoredAt,
+      moveCardsUpdatedAt: restoredAt,
+      acceptedMoves: [{ uci: 'e2e4', san: 'e4' }, { uci: 'd2d4', san: 'd4' }],
+      deletedMoveUcis: [],
+      moveTombstones: { 'd2d4': { deletedAt, restoredAt } },
+      lines: [{ sourceGroupId: 'new-import', game: 1, path: 'mainline', uci: 'd2d4' }],
+      moveCards: [
+        { id: 'position-restored-move::e2e4', uci: 'e2e4', san: 'e4', reps: 2, lapses: 0, updatedAt: restoredAt },
+        { id: 'position-restored-move::d2d4', uci: 'd2d4', san: 'd4', reps: 0, lapses: 0, updatedAt: restoredAt }
+      ]
+    };
+    const staleOffline = {
+      ...restored,
+      updatedAt: deletedAt,
+      moveCardsUpdatedAt: deletedAt,
+      acceptedMoves: [{ uci: 'e2e4', san: 'e4' }],
+      deletedMoveUcis: ['d2d4'],
+      moveTombstones: { 'd2d4': { deletedAt, restoredAt: null } },
+      lines: [],
+      moveCards: [restored.moveCards[0]]
+    };
+
+    const merged = await mergePositionMoveCards(restored, staleOffline, new Date('2026-05-05T10:00:00.000Z'));
+    expect(merged.acceptedMoves.map(move => move.uci)).toContain('d2d4');
+    expect(merged.moveCards.map(card => card.uci)).toContain('d2d4');
+    expect(merged.lines.map(line => line.uci)).toContain('d2d4');
+    expect(merged.deletedMoveUcis).not.toContain('d2d4');
+    expect(merged.moveTombstones['d2d4'].restoredAt).toBe(restoredAt);
+  });
+
+  it('honors a new deletion that happens after a PGN restoration', async () => {
+    const restoredAt = '2026-05-04T10:00:00.000Z';
+    const deletedAgainAt = '2026-05-06T10:00:00.000Z';
+    const restored = {
+      id: 'position-redeleted-move',
+      updatedAt: restoredAt,
+      acceptedMoves: [{ uci: 'e2e4', san: 'e4' }, { uci: 'd2d4', san: 'd4' }],
+      moveTombstones: { 'd2d4': { deletedAt: '2026-05-03T10:00:00.000Z', restoredAt } },
+      moveCards: [
+        { id: 'position-redeleted-move::e2e4', uci: 'e2e4', san: 'e4', reps: 1, lapses: 0, updatedAt: restoredAt },
+        { id: 'position-redeleted-move::d2d4', uci: 'd2d4', san: 'd4', reps: 0, lapses: 0, updatedAt: restoredAt }
+      ]
+    };
+    const deletedAgain = {
+      ...restored,
+      updatedAt: deletedAgainAt,
+      deletedMoveUcis: ['d2d4'],
+      moveTombstones: { 'd2d4': { deletedAt: deletedAgainAt, restoredAt } },
+      acceptedMoves: [{ uci: 'e2e4', san: 'e4' }],
+      moveCards: [restored.moveCards[0]]
+    };
+
+    const merged = await mergePositionMoveCards(restored, deletedAgain, new Date('2026-05-07T10:00:00.000Z'));
+    expect(merged.acceptedMoves.map(move => move.uci)).toEqual(['e2e4']);
+    expect(merged.moveCards.map(card => card.uci)).toEqual(['e2e4']);
+    expect(merged.deletedMoveUcis).toContain('d2d4');
+  });
+
 });
