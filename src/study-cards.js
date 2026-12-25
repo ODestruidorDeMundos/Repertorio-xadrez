@@ -72,6 +72,8 @@ export async function ensureMoveCards(position, now = new Date()) {
   return {
     ...position,
     acceptedMoves: accepted,
+    lines: (position.lines ?? []).filter(line => !isMoveDeleted(moveTombstones, line.uci)),
+    continuations: (position.continuations ?? []).filter(item => !isMoveDeleted(moveTombstones, item.afterUci)),
     moveCards,
     moveCardsUpdatedAt: stamp,
     updatedAt: addedAlternative ? stamp : (position.updatedAt || position.createdAt || stamp),
