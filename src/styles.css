@@ -136,6 +136,7 @@
 .explorer-tree-card .card-top strong{display:block;margin-top:5px;font-size:13px}
 .explorer-tree-scroll{min-height:0;overflow:auto;padding:2px 5px 12px 0;overscroll-behavior:contain}
 .explorer-root-label{margin:13px 0 7px;color:#91a095;font:9px 'DM Mono',monospace;letter-spacing:1px}
+.tree-root-aggregate{margin:8px 0 10px;padding-left:8px;border-left:2px solid #d39a48;min-width:0}.tree-root-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 6px;color:#e6ebef;font:700 10px 'DM Mono',monospace;letter-spacing:.5px}.tree-root-heading span{color:#8e9aa3;font-size:8px;font-weight:500;letter-spacing:0}.tree-root-aggregate>.tree-branches{margin-top:3px}
 .tree-node{margin-left:calc(min(var(--tree-depth),12) * 9px);padding-left:9px;border-left:1px solid #405142;min-width:0}
 .tree-node-selected>.tree-node-heading{background:#26382a}
 .tree-node-heading{display:flex;align-items:center;gap:7px;min-height:31px;padding:3px 5px;border-radius:6px}
