@@ -166,6 +166,7 @@ describe('PGN import with variations', () => {
     expect(merged.moveTombstones['d2d4'].restoredAt).toBeTruthy();
     expect(Date.parse(merged.moveTombstones['d2d4'].restoredAt)).toBeGreaterThan(Date.parse(deletedAt));
     expect(merged.deletedMoveUcis).not.toContain('d2d4');
+    expect(merged.lines.map(line => line.uci)).toContain('d2d4');
   });
 
   it('does not advance the sync version when a PGN merge adds no content', () => {
