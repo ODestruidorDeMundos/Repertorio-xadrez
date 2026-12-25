@@ -159,7 +159,7 @@ describe('PGN import with variations', () => {
       moveTombstones: { 'd2d4': { deletedAt, restoredAt: null } },
       updatedAt: deletedAt
     };
-    const incoming = parsePgnCollection('[Event "Restore"]\\n[Result "*"]\\n\\n1. d4 d5 *').positions[0];
+    const incoming = parsePgnCollection('[Event "Restore"]\n[Result "*"]\n\n1. d4 d5 *').positions[0];
     const merged = mergePosition(existing, incoming);
 
     expect(merged.acceptedMoves.map(move => move.uci)).toContain('d2d4');
