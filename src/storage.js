@@ -1,3 +1,5 @@
+import { activeDeletedMoveUcis, mergeMoveTombstones } from './move-tombstones.js';
+
 const DB_NAME = 'repertorio-xadrez-v3';
 const DB_VERSION = 5;
 export const LEGACY_REPERTOIRE_ID = 'legacy-default';
@@ -317,15 +319,18 @@ export async function deleteLineGroup(repertoireId, selector) {
         const removedLineUcis = new Set(removedLines.map(line => line.uci).filter(Boolean));
         // Persist move-level deletion markers so a stale offline/cloud copy cannot
         // reintroduce an alternative during the next position merge.
-        const deletedMoveUcis = new Set(position.deletedMoveUcis ?? []);
+        const moveTombstones = mergeMoveTombstones(position);
         for (const uci of removedLineUcis) {
-          if (!remainingLineUcis.has(uci)) deletedMoveUcis.add(uci);
+          if (!remainingLineUcis.has(uci)) {
+            moveTombstones[uci] = { ...moveTombstones[uci], deletedAt, restoredAt: moveTombstones[uci]?.restoredAt ?? null };
+          }
         }
+        const deletedMoveUcis = new Set(activeDeletedMoveUcis(moveTombstones));
         const acceptedMoves = (position.acceptedMoves ?? [])
-          .filter(move => !deletedMoveUcis.has(move.uci))
+          .filter(move => !deletedMoveUcis.has(String(move.uci)))
           .filter(move => !removedLineUcis.has(move.uci) || remainingLineUcis.has(move.uci));
         for (const line of remainingLines) {
-          if (line.uci && !deletedMoveUcis.has(line.uci) && !acceptedMoves.some(move => move.uci === line.uci)) acceptedMoves.push({ uci: line.uci, san: line.san });
+          if (line.uci && !deletedMoveUcis.has(String(line.uci)) && !acceptedMoves.some(move => move.uci === line.uci)) acceptedMoves.push({ uci: line.uci, san: line.san });
         }
         if (!acceptedMoves.length) {
           removedIds.add(position.id);
@@ -344,6 +349,7 @@ export async function deleteLineGroup(repertoireId, selector) {
           ...position,
           lines: remainingLines,
           continuations: remainingContinuations,
+          moveTombstones,
           deletedMoveUcis: [...deletedMoveUcis],
           acceptedMoves,
           expectedSan: acceptedMoves[0].san,
