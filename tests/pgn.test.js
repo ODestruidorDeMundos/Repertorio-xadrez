@@ -119,6 +119,78 @@ describe('PGN import with variations', () => {
     expect(normalizeFen('8/8/8/8/8/8/8/K6k w - - 0 1')).toBe('8/8/8/8/8/8/8/K6k w - -');
   });
 
+  it('advances the sync version when PGN metadata changes without changing FSRS history', () => {
+    const oldUpdatedAt = '2026-05-01T10:00:00.000Z';
+    const schedule = { stability: 12, due: '2026-06-01T10:00:00.000Z' };
+    const existing = {
+      id: 'metadata-sync',
+      expectedSan: 'e4',
+      expectedUci: 'e2e4',
+      acceptedMoves: [{ san: 'e4', uci: 'e2e4' }],
+      lines: [{ sourceGroupId: 'old', game: 1, path: 'mainline', uci: 'e2e4' }],
+      comments: [],
+      annotations: [],
+      moveCards: [{ id: 'metadata-sync::e2e4', uci: 'e2e4', san: 'e4', schedule, reps: 7, lapses: 1, updatedAt: oldUpdatedAt }],
+      updatedAt: oldUpdatedAt,
+      moveCardsUpdatedAt: oldUpdatedAt
+    };
+    const incoming = {
+      acceptedMoves: [{ san: 'e4', uci: 'e2e4' }],
+      lines: [{ sourceGroupId: 'new-import', game: 1, path: 'mainline', uci: 'e2e4' }],
+      comments: ['New PGN note'],
+      annotations: []
+    };
+
+    const merged = mergePosition(existing, incoming);
+    expect(Date.parse(merged.updatedAt)).toBeGreaterThan(Date.parse(oldUpdatedAt));
+    expect(merged.moveCardsUpdatedAt).toBe(merged.updatedAt);
+    expect(merged.moveCards).toEqual(existing.moveCards);
+    expect(merged.moveCards[0].schedule).toEqual(schedule);
+    expect(merged.moveCards[0].reps).toBe(7);
+    expect(merged.comments).toContain('New PGN note');
+  });
+
+  it('restores an explicitly reimported move after a prior deletion', () => {
+    const deletedAt = '2026-05-03T10:00:00.000Z';
+    const existing = {
+      id: 'restore-import',
+      acceptedMoves: [{ uci: 'e2e4', san: 'e4' }],
+      deletedMoveUcis: ['d2d4'],
+      moveTombstones: { 'd2d4': { deletedAt, restoredAt: null } },
+      updatedAt: deletedAt
+    };
+    const incoming = parsePgnCollection('[Event "Restore"]\n[Result "*"]\n\n1. d4 d5 *').positions[0];
+    const merged = mergePosition(existing, incoming);
+
+    expect(merged.acceptedMoves.map(move => move.uci)).toContain('d2d4');
+    expect(merged.moveTombstones['d2d4'].restoredAt).toBeTruthy();
+    expect(Date.parse(merged.moveTombstones['d2d4'].restoredAt)).toBeGreaterThan(Date.parse(deletedAt));
+    expect(merged.deletedMoveUcis).not.toContain('d2d4');
+    expect(merged.lines.map(line => line.uci)).toContain('d2d4');
+  });
+
+  it('does not advance the sync version when a PGN merge adds no content', () => {
+    const existing = {
+      id: 'unchanged-import',
+      expectedSan: 'e4',
+      expectedUci: 'e2e4',
+      acceptedMoves: [{ san: 'e4', uci: 'e2e4' }],
+      lines: [{ sourceGroupId: 'same', game: 1, path: 'mainline', uci: 'e2e4' }],
+      comments: ['Existing note'],
+      annotations: ['!'],
+      updatedAt: '2026-05-01T10:00:00.000Z'
+    };
+    const incoming = {
+      acceptedMoves: [{ san: 'e4', uci: 'e2e4' }],
+      lines: [{ sourceGroupId: 'same', game: 1, path: 'mainline', uci: 'e2e4' }],
+      comments: ['Existing note'],
+      annotations: ['!']
+    };
+
+    const merged = mergePosition(existing, incoming);
+    expect(merged.updatedAt).toBe(existing.updatedAt);
+  });
+
   it('merges answers without resetting an existing schedule or review count', () => {
     const old = { id: 'old', expectedSan: 'Nf3', expectedUci: 'g1f3', reps: 4, schedule: { stability: 10 } };
     const incoming = { acceptedMoves: [{ san: 'g3', uci: 'g2g3' }] };
@@ -139,4 +211,25 @@ describe('repertoire position identity', () => {
   it('requires a repertoire identity', () => {
     expect(() => repertoirePositionKey('', '8/8/8/8/8/8/8/K6k w - - 0 1')).toThrow();
   });
+  it('tags every mainline and variation with a deletable import group', () => {
+    const result = parsePgnCollection('[Event "Group"]\n[Result "*"]\n\n1. e4 (1. d4 d5) e5 2. Nf3 *', { importId: 'batch-a' });
+    expect(result.errors).toHaveLength(0);
+    const groups = new Set(result.positions.flatMap(position => position.lines.map(line => line.sourceGroupId)));
+    expect(groups).toEqual(new Set(['batch-a:1']));
+    const roots = result.positions.flatMap(position => position.lines).filter(line => line.sourceGroupId === 'batch-a:1');
+    expect(roots.every(line => line.rootUci === 'e2e4' && line.rootSan === 'e4')).toBe(true);
+  });
+
+  it('keeps separate import groups when the same PGN line is imported twice', () => {
+    const source = '[Event "Repeated"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 *';
+    const first = parsePgnCollection(source, { importId: 'batch-a' });
+    const second = parsePgnCollection(source, { importId: 'batch-b' });
+    const merged = first.positions.map(position => {
+      const incoming = second.positions.find(item => item.positionKey === position.positionKey);
+      return mergePosition(position, incoming);
+    });
+    const groups = new Set(merged.flatMap(position => position.lines.map(line => line.sourceGroupId)));
+    expect(groups).toEqual(new Set(['batch-a:1', 'batch-b:1']));
+  });
+
 });

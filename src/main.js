@@ -2,13 +2,14 @@ import './styles.css';
 import { formatCardMoveNumbers } from './move-number.js';
 import { cloudConfigured, supabase, sendMagicLink, signOutCloud, syncAll } from './cloud.js';
 import { Chess } from 'chess.js';
-import { addReview, undoReview, deleteRepertoireData, exportData, getAllPositions, getAllRepertoires, getAllReviews, importData, putPosition, putRepertoire, getSetting, setSetting, LEGACY_REPERTOIRE_ID } from './storage.js';
+import { saveReview, undoReview, deleteRepertoireData, deleteLineGroup, exportData, getAllPositions, getAllRepertoires, getAllReviews, importData, putPosition, putRepertoire, getSetting, setSetting, LEGACY_REPERTOIRE_ID } from './storage.js';
 import { newScheduleCard, reviewCard, ReviewRating, isDue, hydrateSchedule } from './scheduler.js';
+import { ensureMoveCards, flattenStudyCards, reviewedMoveCardSnapshot, restoreMoveCardSnapshot, classifyMoveAttempt } from './study-cards.js';
 import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
 import { buildExplorerGraph, countUniqueExplorerPositions, findExplorerMoveEdges, formatExplorerMoveLabel } from './explorer.js';
 import { buildPerformanceStats } from './performance.js';
 import { beginLichessLogin, completeLichessLogin, signOutLichess, isLichessConnected } from './lichess.js';
-import { getLichessStatsCached } from './lichess-cache.js';
+import { getLichessStatsCached, ratingsForMinimum } from './lichess-cache.js';
 import { scanBlindSpots, formatProbability } from './blind-spots.js';
 import { calculateRepertoireCoverage, findLargestCoverageDrops } from './repertoire-coverage.js';
 import { scopeExplorerGraph } from './analysis-scope.js';
@@ -16,7 +17,7 @@ import { findSharedTranspositions, mergeSharedMove, classifySharedBlindSpots } f
 import { findExpansionSuggestions, mergeExpansionSuggestion } from './expansion-suggestions.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', lastRatedReview: null };
+const state = { view: 'study', positions: [], studyCards: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, lastRatedReview: null };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 
 function toast(message) {
@@ -25,16 +26,17 @@ function toast(message) {
 }
 function refreshCounts() {
   const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
-  const due = state.positions.filter(p => (active?.color === 'both' || !active?.color || p.color === active.color) && isDue(p.schedule)).length;
+  const cards = state.studyCards ?? [];
+  const due = cards.filter(card => (active?.color === 'both' || !active?.color || card.color === active.color) && isDue(card.schedule)).length;
   $('#due-count').textContent = due;
-  const eligible = state.positions.filter(p => active?.color === 'both' || !active?.color || p.color === active.color);
-  const done = eligible.filter(p => p.reps > 0).length;
+  const eligible = cards.filter(card => active?.color === 'both' || !active?.color || card.color === active.color);
+  const done = eligible.filter(card => card.reps > 0).length;
   $('#daily-progress').style.width = eligible.length ? `${Math.min(100, done / eligible.length * 100)}%` : '0%';
 }
 function chooseCard() {
   const activeRepertoire = state.repertoires.find(item => item.id === state.activeRepertoireId);
-  const queue = state.positions.filter(p => (activeRepertoire?.color === 'both' || !activeRepertoire?.color || p.color === activeRepertoire.color) && isDue(p.schedule)).sort((a,b) => new Date(a.schedule?.dueAt ?? 0) - new Date(b.schedule?.dueAt ?? 0));
-  if (!state.current || !queue.some(p => p.id === state.current.id)) {
+  const queue = (state.studyCards ?? []).filter(card => (activeRepertoire?.color === 'both' || !activeRepertoire?.color || card.color === activeRepertoire.color) && isDue(card.schedule)).sort((a,b) => new Date(a.schedule?.dueAt ?? 0) - new Date(b.schedule?.dueAt ?? 0));
+  if (!state.current || !queue.some(card => card.cardId === state.current.cardId)) {
     if (state.playbackTimer) clearTimeout(state.playbackTimer);
     state.playbackTimer = null; state.isPlayingLine = false;
     state.current = queue[0] ?? null;
@@ -48,15 +50,15 @@ function chooseCard() {
   }
 }
 function expectedMoveUci(card) {
-  return (card?.acceptedMoves ?? []).find(answer => answer.uci)?.uci ?? card?.expectedUci ?? null;
+  return card?.moveUci ?? (card?.acceptedMoves ?? []).find(answer => answer.uci)?.uci ?? card?.expectedUci ?? null;
 }
 function nextReviewLabel() {
   const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
-  const eligible = state.positions.filter(p => active?.color === 'both' || !active?.color || p.color === active.color);
-  if (!eligible.length) return 'Nenhuma posição cadastrada neste repertório';
-  const dueCount = eligible.filter(p => isDue(p.schedule)).length;
-  if (dueCount) return dueCount === 1 ? '1 posição disponível para revisar agora' : dueCount + ' posições disponíveis para revisar agora';
-  const next = eligible.map(p => p.schedule?.dueAt ? new Date(p.schedule.dueAt) : null)
+  const eligible = (state.studyCards ?? []).filter(card => active?.color === 'both' || !active?.color || card.color === active.color);
+  if (!eligible.length) return 'Nenhum card cadastrado neste repertório';
+  const dueCount = eligible.filter(card => isDue(card.schedule)).length;
+  if (dueCount) return dueCount === 1 ? '1 card disponível para revisar agora' : dueCount + ' cards disponíveis para revisar agora';
+  const next = eligible.map(card => card.schedule?.dueAt ? new Date(card.schedule.dueAt) : null)
     .filter(date => date && Number.isFinite(date.getTime())).sort((a,b) => a-b)[0];
   if (!next) return 'Ainda não há revisão futura agendada';
   const ms = next.getTime() - Date.now();
@@ -279,16 +281,25 @@ function submitMove(move) {
   const card = state.current; if (!card || state.revealed || !move) return;
   const uci = move.from + move.to + (move.promotion ?? '');
   const accepted = card.acceptedMoves ?? [{ san: card.expectedSan, uci: card.expectedUci }];
-  if (!accepted.some(answer => answer.uci === uci)) {
+  const attempt = classifyMoveAttempt(card, uci);
+  if (attempt === 'outside') {
     state.selectedSquare=null;state.legalTargets=[];
     state.hintArrow = expectedMoveUci(card);
     renderStudy();
-    $('#feedback').textContent='Esse lance é legal, mas não faz parte do repertório nesta posição. A seta mostra um lance aceito pelo repertório.';
+    $('#feedback').textContent='Esse lance é legal, mas não faz parte do repertório nesta posição. A seta mostra o lance esperado neste card.';
     $('#feedback').style.color='var(--red)';
     return;
   }
+  if (attempt === 'alternative') {
+    state.selectedSquare=null;state.legalTargets=[];state.hintArrow=null;
+    const answer = $('#move-answer');
+    if (answer) answer.value = '';
+    renderStudy();
+    $('#feedback').textContent='Esse lance também pertence ao repertório, mas não é o esperado neste card. Há outra alternativa cadastrada para esta posição.';
+    $('#feedback').style.color='var(--blue, #2563eb)';
+    return;
+  }
   state.hintArrow = null;
-  const acceptedText = accepted.map(answer => answer.san).join(' / ');
   const playedGame = new Chess(card.fen);
   playedGame.move({ from: move.from, to: move.to, promotion: move.promotion });
   state.lastPlayedMoves = [move.san];
@@ -303,29 +314,64 @@ function submitMove(move) {
   state.boardFen=playedGame.fen();
   state.selectedSquare=null;state.legalTargets=[];
   state.revealed=true;renderStudy();
-  $('#feedback').textContent='Correto! '+replyMessage+' Respostas aceitas: '+acceptedText+'. Avalie sua recuperação.';
+  $('#feedback').textContent='Correto! '+replyMessage+' Avalie sua recuperação.';
 }
 async function rateCard(value) {
   const card = state.current;
   if (!card || !state.revealed || state.isRating || ![1,2,3,4].includes(value)) return;
+  const position = state.positions.find(item => String(item.id) === String(card.id));
+  if (!position) { toast('Não foi possível localizar a posição deste card.'); return; }
+
+  // Lock synchronously before the first await: clicks and keyboard shortcuts share this guard.
   state.isRating = true;
+  document.querySelectorAll('[data-rating]').forEach(button => { button.disabled = true; });
   const previousSchedule = card.schedule ? JSON.parse(JSON.stringify(card.schedule)) : null;
   const previousReps = Number(card.reps) || 0;
   const previousLapses = Number(card.lapses) || 0;
-  document.querySelectorAll('[data-rating]').forEach(button => { button.disabled = true; });
+
   try {
     const mapping = {1:ReviewRating.AGAIN,2:ReviewRating.HARD,3:ReviewRating.GOOD,4:ReviewRating.EASY};
     const now = new Date();
     const result = await reviewCard(card.schedule ?? await newScheduleCard(now), mapping[value], now);
-    card.schedule = result.card; card.reps += 1;
-    if (value === 1) card.lapses += 1;
-    await putPosition(card);
     const reviewId = globalThis.crypto.randomUUID();
-    await addReview({ id: reviewId, positionId: card.id, rating: value, reviewedAt: now.toISOString(), due: result.card.dueAt.toISOString(), log: result.log, previousSchedule, previousReps, previousLapses, afterSchedule: result.card });
-    state.lastRatedReview = { id: reviewId, positionId: card.id, previousSchedule, previousReps, previousLapses, afterSchedule: result.card };
-    refreshCounts(); renderStudy();
+    const updatedPosition = reviewedMoveCardSnapshot(position, card.moveUci, result.card, mapping[value], now);
+    const review = {
+      id: reviewId, positionId: position.id, cardId: card.cardId, moveUci: card.moveUci, rating: value,
+      reviewedAt: now.toISOString(), due: result.card.dueAt.toISOString(),
+      log: result.log, previousSchedule, previousReps, previousLapses,
+      afterSchedule: result.card
+    };
+
+    // Both records commit or neither does. Do not mutate in-memory state before success.
+    await saveReview(updatedPosition, review);
+
+    const positionIndex = state.positions.findIndex(item => String(item.id) === String(position.id));
+    if (positionIndex !== -1) state.positions[positionIndex] = updatedPosition;
+    const allPositionIndex = state.allPositions.findIndex(item => String(item.id) === String(position.id));
+    if (allPositionIndex !== -1) state.allPositions[allPositionIndex] = updatedPosition;
+    state.studyCards = flattenStudyCards(state.positions);
+    state.current = state.studyCards.find(item => item.cardId === card.cardId) ?? null;
+    state.lastRatedReview = {
+      id: reviewId, positionId: position.id, cardId: card.cardId, moveUci: card.moveUci,
+      previousSchedule, previousReps, previousLapses, afterSchedule: result.card
+    };
+
+    // A completed rating ends any stale playback and advances from the committed queue.
+    if (state.playbackTimer) clearTimeout(state.playbackTimer);
+    state.playbackTimer = null;
+    state.isPlayingLine = false;
+    state.revealed = false;
+    state.boardFen = updatedPosition.fen;
+    state.lastPlayedMoves = [];
+    state.lastMoveSquares = [];
+    state.hintArrow = null;
+    state.selectedSquare = null;
+    state.legalTargets = [];
+    refreshCounts();
+    renderStudy();
   } catch (error) {
-    toast('Não foi possível salvar a avaliação: ' + error.message);
+    toast('Não foi possível salvar a avaliação. Nenhuma alteração parcial foi aplicada: ' + error.message);
+    // Keep the revealed position available for a safe retry.
     document.querySelectorAll('[data-rating]').forEach(button => { button.disabled = false; });
   } finally {
     state.isRating = false;
@@ -334,25 +380,25 @@ async function rateCard(value) {
 async function undoLastReview() {
   const review = state.lastRatedReview;
   if (!review || state.isRating) return;
-  const card = state.positions.find(item => String(item.id) === String(review.positionId));
-  if (!card) { toast('O card desta avaliação não está neste repertório.'); return; }
+  const position = state.positions.find(item => String(item.id) === String(review.positionId));
+  if (!position) { toast('O card desta avaliação não está neste repertório.'); return; }
+  const moveUci = review.moveUci ?? position.acceptedMoves?.[0]?.uci;
+  const moveCard = position.moveCards?.find(item => item.uci === moveUci);
+  if (!moveCard) { toast('Não foi possível localizar a alternativa desta avaliação.'); return; }
   const time = value => value ? new Date(value).getTime() : null;
-  if (time(card.schedule?.dueAt) !== time(review.afterSchedule?.dueAt) ||
-      time(card.schedule?.lastReviewAt) !== time(review.afterSchedule?.lastReviewAt)) {
-    toast('Esta posição mudou depois da avaliação. Para proteger seus dados, não foi possível desfazer.');
+  if (time(moveCard.schedule?.dueAt) !== time(review.afterSchedule?.dueAt) ||
+      time(moveCard.schedule?.lastReviewAt) !== time(review.afterSchedule?.lastReviewAt)) {
+    toast('Este card mudou depois da avaliação. Para proteger seus dados, não foi possível desfazer.');
     return;
   }
   try {
-    const restored = {
-      ...card,
-      schedule: hydrateSchedule(review.previousSchedule),
-      reps: review.previousReps,
-      lapses: review.previousLapses,
-      updatedAt: new Date().toISOString()
-    };
+    const restored = restoreMoveCardSnapshot(
+      position, moveUci, hydrateSchedule(review.previousSchedule),
+      review.previousReps, review.previousLapses, new Date()
+    );
     await undoReview(review.id, restored);
     await loadPositions();
-    state.current = state.positions.find(item => String(item.id) === String(review.positionId)) ?? null;
+    state.current = state.studyCards.find(item => item.cardId === (review.cardId ?? (String(position.id) + '::' + moveUci))) ?? null;
     state.revealed = false;
     state.boardFen = state.current?.fen ?? null;
     state.lastPlayedMoves = [];
@@ -361,14 +407,15 @@ async function undoLastReview() {
     state.selectedSquare = null;
     state.legalTargets = [];
     renderStudy();
-    toast('Última avaliação desfeita. A posição voltou para o treino.');
+    toast('Última avaliação desfeita. O card voltou para o treino.');
   } catch (error) {
     toast('Não foi possível desfazer a avaliação: ' + error.message);
   }
 }
 async function importPgnFile(file) {
   const source = await file.text();
-  const parsed = parsePgnCollection(source);
+  const importId = globalThis.crypto?.randomUUID?.() ?? `import-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const parsed = parsePgnCollection(source, { importId });
   if (!parsed.positions.length) throw new Error(parsed.errors[0]?.message ?? 'Nenhuma posição válida encontrada.');
   const existingPositions = (await getAllPositions()).filter(position => position.repertoireId === state.activeRepertoireId);
   const existingByKey = new Map(existingPositions.map(position => [repertoirePositionKey(state.activeRepertoireId, position.positionKey ?? position.fen), position]));
@@ -380,21 +427,23 @@ async function importPgnFile(file) {
     const existing = existingByKey.get(key);
     if (existing) {
       const before = (existing.acceptedMoves ?? [{ uci: existing.expectedUci }]).length;
-      const merged = mergePosition(existing, imported);
+      const merged = await ensureMoveCards(mergePosition(existing, imported));
       addedAnswers += Math.max(0, merged.acceptedMoves.length - before);
       await putPosition(merged);
       existingByKey.set(key, merged);
     } else {
       imported.schedule = await newScheduleCard();
-      await putPosition(imported);
-      existingByKey.set(key, imported);
+      const withMoveCards = await ensureMoveCards(imported);
+      await putPosition(withMoveCards);
+      existingByKey.set(key, withMoveCards);
       newCards += 1;
     }
   }
   await loadPositions();
   const failures = parsed.errors.length ? ` ${parsed.errors.length} partida(s) não foram importadas.` : '';
   const variants = parsed.positions.reduce((sum, position) => sum + (position.lines?.filter(line => line.path !== 'mainline').length ?? 0), 0);
-  toast(`${newCards} novas posições, ${addedAnswers} respostas adicionais e ${variants} linhas alternativas.${failures}`);
+  const alternativeCards = parsed.positions.reduce((sum, position) => sum + Math.max(0, (position.acceptedMoves?.length ?? 1) - 1), 0);
+  toast(`${newCards} novas posições, ${addedAnswers} respostas adicionais (${alternativeCards} cards alternativos) e ${variants} linhas alternativas.${failures}`);
   renderStudy();
 }
 
@@ -402,6 +451,9 @@ async function importPgnFile(file) {
 async function runBlindSpotAnalysis(graph, moveSequence = '') {
   if (state.blindSpotBusy) return;
   const analyzedRepertoireId = state.activeRepertoireId;
+  const analysisFilters = state.explorerSource === 'masters'
+    ? { source: 'masters' }
+    : { source: 'lichess', ratings: ratingsForMinimum(state.explorerMinRating), speeds: state.explorerSpeeds };
   if (!isLichessConnected()) {
     toast('Conecte sua conta Lichess antes de analisar os pontos cegos.');
     return;
@@ -442,26 +494,20 @@ async function runBlindSpotAnalysis(graph, moveSequence = '') {
       state.blindSpotStatus = 'Consultando posição ' + (index + 1) + ' de ' + positions.length + '…';
       const status = $('#blind-spot-status');
       if (status) status.textContent = state.blindSpotStatus;
-      let result = await getLichessStatsCached(fen);
+      const result = await getLichessStatsCached(fen, analysisFilters);
       if (state.activeRepertoireId !== analyzedRepertoireId) return;
       if (result.cached) cachedCount += 1; else queriedCount += 1;
-      let snapshot = result.stats;
-      if (!Array.isArray(snapshot?.moves) || !snapshot.moves.length) {
-        result = await getLichessStatsCached(fen, { source: 'masters' });
-        if (state.activeRepertoireId !== analyzedRepertoireId) return;
-        if (result.cached) cachedCount += 1; else queriedCount += 1;
-        if (Array.isArray(result.stats?.moves) && result.stats.moves.length) snapshot = result.stats;
-      }
+      const snapshot = result.stats;
       if (Array.isArray(snapshot?.moves) && snapshot.moves.length) statsByFen.set(normalizeFen(fen), snapshot);
     }
-    const report = scanBlindSpots(analysisGraph, { statsByFen, repertoireColor });
+    const report = scanBlindSpots(analysisGraph, { statsByFen, repertoirePositions: state.positions, repertoireColor });
     const coverage = {
       10: calculateRepertoireCoverage(analysisGraph, statsByFen, { repertoireColor, maxPlies: 20 }),
       12: calculateRepertoireCoverage(analysisGraph, statsByFen, { repertoireColor, maxPlies: 24 })
     };
     const classification = classifySharedBlindSpots(report.blindSpots, analyzedRepertoireId, state.allPositions, state.repertoires);
     const expansionSuggestions = findExpansionSuggestions(analysisGraph, statsByFen, { repertoireColor });
-    state.blindSpotReport = { ...report, ...classification, expansionSuggestions, coverage, queried: queriedCount, cached: cachedCount, positionsChecked: positions.length };
+    state.blindSpotReport = { ...report, ...classification, expansionSuggestions, coverage, queried: queriedCount, cached: cachedCount, positionsChecked: positions.length, source: analysisFilters.source, ratings: analysisFilters.ratings ?? null, speeds: analysisFilters.speeds ?? null };
     state.blindSpotStatus = classification.blindSpots.length
       ? classification.blindSpots.length + ' ponto(s) cego(s) restante(s) em ' + scoped.label + '. '
       : 'Análise concluída em ' + scoped.label + '. ';
@@ -524,7 +570,11 @@ function blindSpotPanelMarkup() {
   const coverageMarkup = report?.coverage
     ? '<div class="coverage-metrics"><div class="coverage-metric"><span>COBERTURA ATÉ O LANCE 10</span><strong>' + (report.coverage[10].coverage === null ? '—' : formatProbability(report.coverage[10].coverage)) + '</strong><small>Caminhos avaliáveis: ' + formatProbability(report.coverage[10].dataCompleteness) + '</small></div><div class="coverage-metric"><span>COBERTURA ATÉ O LANCE 12</span><strong>' + (report.coverage[12].coverage === null ? '—' : formatProbability(report.coverage[12].coverage)) + '</strong><small>Caminhos avaliáveis: ' + formatProbability(report.coverage[12].dataCompleteness) + '</small></div></div>' + coverageChart + '<p class="blind-spot-meta">Estimativa ponderada pelas partidas do Lichess. No seu turno, só entram as alternativas salvas; transposições são contadas uma única vez.</p>'
     : '';
-  return '<section class="card blind-spot-panel"><div class="blind-spot-heading"><div><div class="eyebrow">ANÁLISE DE PONTOS CEGOS</div><strong>O que o adversário pode jogar?</strong><p>Banco Lichess: ratings 2000, 2200 e 2500 · rapid e classical. O banco de mestres é usado como alternativa quando não há dados gerais.</p></div><button type="button" class="button" id="blind-spot-scan" ' + (state.blindSpotBusy ? 'disabled' : '') + '>' + (state.blindSpotBusy ? 'Analisando…' : 'Analisar repertório') + '</button></div><label class="blind-spot-scope-label" for="blind-spot-start">Analisar a partir de uma sequência (opcional)</label><input class="blind-spot-scope-input" id="blind-spot-start" type="text" value="' + escapeHtml(state.blindSpotStartMoves) + '" placeholder="Ex.: 1. e4 e5 2. f4" ' + (state.blindSpotBusy ? 'disabled' : '') + ' /><small class="blind-spot-scope-help">Deixe vazio para analisar o repertório inteiro. A sequência precisa existir na sua árvore.</small>' + coverageMarkup + '<p class="blind-spot-status" id="blind-spot-status">' + escapeHtml(state.blindSpotStatus || 'A análise consulta as posições necessárias da árvore e guarda os resultados no cache local.') + '</p>' + reportMeta + resultMarkup + sharedMarkup + suggestionsMarkup + '</section>';
+  const sourceOptions = '<option value="lichess" ' + (state.explorerSource === 'lichess' ? 'selected' : '') + '>Base geral do Lichess</option><option value="masters" ' + (state.explorerSource === 'masters' ? 'selected' : '') + '>Base Masters (mestres)</option>';
+  const ratingOptions = [1600, 1800, 2000, 2200, 2500].map(value => '<option value="' + value + '" ' + (Number(state.explorerMinRating) === value ? 'selected' : '') + '>' + value + '+</option>').join('');
+  const filterMarkup = '<div class="blind-spot-filters"><label for="explorer-source">FONTE DAS PARTIDAS</label><select id="explorer-source" ' + (state.blindSpotBusy ? 'disabled' : '') + '>' + sourceOptions + '</select>' +
+    (state.explorerSource === 'lichess' ? '<label for="explorer-min-rating">RATING MÍNIMO</label><select id="explorer-min-rating" ' + (state.blindSpotBusy ? 'disabled' : '') + '>' + ratingOptions + '</select><small>Inclui os grupos de rating a partir do selecionado. Ex.: 2000+ = 2000, 2200 e 2500. Partidas rapid e classical.</small>' : '<small>Base independente de partidas de mestres; não possui filtro por faixa de rating.</small>') + '</div>';
+  return '<section class="card blind-spot-panel"><div class="blind-spot-heading"><div><div class="eyebrow">ANÁLISE DE PONTOS CEGOS</div><strong>O que o adversário pode jogar?</strong><p>As estatísticas, a cobertura e os pontos cegos usam a mesma fonte e os mesmos filtros. A base Masters é independente e nunca substitui automaticamente a base geral.</p></div><button type="button" class="button" id="blind-spot-scan" ' + (state.blindSpotBusy ? 'disabled' : '') + '>' + (state.blindSpotBusy ? 'Analisando…' : 'Analisar repertório') + '</button></div>' + filterMarkup + '<label class="blind-spot-scope-label" for="blind-spot-start">Analisar a partir de uma sequência (opcional)</label><input class="blind-spot-scope-input" id="blind-spot-start" type="text" value="' + escapeHtml(state.blindSpotStartMoves) + '" placeholder="Ex.: 1. e4 e5 2. f4" ' + (state.blindSpotBusy ? 'disabled' : '') + ' /><small class="blind-spot-scope-help">Deixe vazio para analisar o repertório inteiro. A sequência precisa existir na sua árvore.</small>' + coverageMarkup + '<p class="blind-spot-status" id="blind-spot-status">' + escapeHtml(state.blindSpotStatus || 'A análise consulta as posições necessárias da árvore e guarda os resultados no cache local.') + '</p>' + reportMeta + resultMarkup + sharedMarkup + suggestionsMarkup + '</section>';
 }
 
 function renderExplorerNode(node, depth, rendered, arrivedBy = '') {
@@ -572,7 +622,17 @@ function renderExplorerBranch(firstEdge, depth, rendered, branchIndex, siblingCo
     const transposition = edge.transposition
       ? '<button type="button" class="tree-transposition" data-tree-edge="' + edgeId + '" title="Ir para a posição equivalente na linha principal">↗ Transpõe para a linha principal</button>'
       : '';
-    parts.push('<span class="tree-ply"><button type="button" class="tree-move' + active + autoMatch + '" data-tree-edge="' + edgeId + '"><span>' + escapeHtml(moveLabel) + '</span>' + annotationMarkup + '</button>' + kind + source + comments + '</span>');
+    const lineSelector = edge.lineSelector ?? (edge.sourceGroupId ? { sourceGroupId: edge.sourceGroupId } : null);
+    const lineSources = edge.lineSources?.length ? edge.lineSources : lineSelector ? [lineSelector] : [];
+    const deleteLineAction = first
+      ? lineSources.filter(selector => selector.sourceGroupId && selector.prefixUci?.length === 1).map(selector =>
+          '<button type="button" class="tree-line-delete" data-line-delete="' + escapeHtml(JSON.stringify({ sourceGroupId: selector.sourceGroupId, path: selector.path ?? 'mainline' })) + '" data-line-label="' + escapeHtml(edge.rootSan || moveLabel) + '" title="Excluir esta importação sem remover as outras linhas compartilhadas">Excluir linha</button>'
+        ).join('')
+      : '';
+    const deleteBranchAction = lineSelector?.prefixUci?.length
+      ? '<button type="button" class="tree-line-delete" data-line-branch="' + escapeHtml(JSON.stringify(lineSelector)) + '" data-line-label="' + escapeHtml(moveLabel) + '" title="Excluir somente este lance e suas continuações">Excluir ramo</button>'
+      : '';
+    parts.push('<span class="tree-ply"><button type="button" class="tree-move' + active + autoMatch + '" data-tree-edge="' + edgeId + '"><span>' + escapeHtml(moveLabel) + '</span>' + annotationMarkup + '</button>' + kind + source + comments + deleteLineAction + deleteBranchAction + '</span>');
     if (edge.transposition) {
       nested = transposition;
       break;
@@ -617,6 +677,89 @@ function sharedTranspositionPanelMarkup() {
     groupMarkup + (activeCard ? '<small class="shared-transposition-note">Os lances adicionados serão aceitos neste cartão, sem reiniciar o FSRS nem alterar o histórico.</small>' : '<small class="shared-transposition-note">Esta posição ainda não tem um cartão neste repertório. Importe uma linha que a contenha para poder aproveitar as respostas.</small>') + '</section>';
 }
 
+async function loadExplorerPositionComparison() {
+  const panel = $('#explorer-position-stats');
+  if (!panel) return;
+  const requestId = ++state.explorerStatsRequestId;
+  const fen = state.explorerFen;
+  const minimum = state.explorerMinRating;
+  const generalFilters = {
+    source: 'lichess',
+    ratings: ratingsForMinimum(minimum),
+    speeds: state.explorerSpeeds
+  };
+  panel.innerHTML = '<p class="explorer-stats-status">Comparando Lichess ' + minimum + '+ com a base Masters…</p>';
+  if (!isLichessConnected()) {
+    panel.innerHTML = '<p class="explorer-stats-status">Conecte sua conta Lichess para consultar as duas bases.</p>';
+    return;
+  }
+
+  const [generalResult, mastersResult] = await Promise.allSettled([
+    getLichessStatsCached(fen, generalFilters),
+    getLichessStatsCached(fen, { source: 'masters' })
+  ]);
+  if (requestId !== state.explorerStatsRequestId || fen !== state.explorerFen
+    || minimum !== state.explorerMinRating || !$('#explorer-position-stats')) return;
+
+  const summarize = result => {
+    if (result.status !== 'fulfilled') return { error: result.reason?.message || 'Falha na consulta.' };
+    const stats = result.value.stats;
+    const total = Number(stats?.white ?? 0) + Number(stats?.draws ?? 0) + Number(stats?.black ?? 0);
+    const moves = Array.isArray(stats?.moves) ? stats.moves : [];
+    const byMove = new Map();
+    for (const move of moves) {
+      const key = move.uci || move.san;
+      if (!key) continue;
+      const games = Number(move.white ?? 0) + Number(move.draws ?? 0) + Number(move.black ?? 0);
+      byMove.set(key, {
+        san: move.san || key,
+        games,
+        probability: total > 0 ? games / total : 0,
+        averageRating: Number(move.averageRating ?? 0)
+      });
+    }
+    return { total, byMove, cached: result.value.cached };
+  };
+
+  const general = summarize(generalResult);
+  const masters = summarize(mastersResult);
+  const sourceCard = (label, summary) => {
+    if (summary.error) return '<div class="explorer-compare-source"><strong>' + label + '</strong><p class="explorer-stats-status">Não foi possível consultar: ' + escapeHtml(summary.error) + '</p></div>';
+    return '<div class="explorer-compare-source"><strong>' + label + '</strong><b>' + summary.total.toLocaleString('pt-BR') + '</b><small>partidas nesta posição · ' + (summary.cached ? 'cache local' : 'consulta atualizada') + '</small></div>';
+  };
+  if (general.error && masters.error) {
+    panel.innerHTML = '<div class="explorer-stats-heading"><strong>Comparativo de popularidade</strong></div>' + sourceCard('Lichess ' + minimum + '+', general) + sourceCard('Masters', masters);
+    return;
+  }
+
+  const union = new Set([
+    ...(!general.error ? general.byMove.keys() : []),
+    ...(!masters.error ? masters.byMove.keys() : [])
+  ]);
+  const rows = [...union].map(key => {
+    const g = general.error ? null : general.byMove.get(key);
+    const m = masters.error ? null : masters.byMove.get(key);
+    return { key, san: g?.san || m?.san || key, general: g, masters: m,
+      delta: (m?.probability ?? 0) - (g?.probability ?? 0) };
+  }).sort((a, b) => Math.max(b.general?.probability ?? 0, b.masters?.probability ?? 0)
+    - Math.max(a.general?.probability ?? 0, a.masters?.probability ?? 0)).slice(0, 12);
+
+  const percent = value => (value * 100).toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + '%';
+  const probabilityCell = item => item
+    ? '<strong>' + percent(item.probability) + '</strong><small>' + item.games.toLocaleString('pt-BR') + ' partidas</small>'
+    : '<span class="explorer-compare-missing">—</span>';
+  const tableRows = rows.map(row => {
+    const delta = row.delta * 100;
+    const deltaLabel = (delta > 0 ? '+' : '') + delta.toLocaleString('pt-BR', { maximumFractionDigits: 2 }) + ' p.p.';
+    const deltaClass = delta > 0.005 ? 'is-higher' : delta < -0.005 ? 'is-lower' : '';
+    return '<tr><th scope="row"><strong>' + escapeHtml(row.san) + '</strong></th><td>' + probabilityCell(row.general) + '</td><td>' + probabilityCell(row.masters) + '</td><td class="' + deltaClass + '">' + deltaLabel + '</td></tr>';
+  }).join('');
+  panel.innerHTML = '<div class="explorer-stats-heading"><strong>Comparativo de popularidade dos lances</strong><small>Mesma posição · duas bases independentes</small></div>' +
+    '<div class="explorer-compare-sources">' + sourceCard('Lichess ' + minimum + '+', general) + sourceCard('Masters', masters) + '</div>' +
+    '<p class="explorer-stats-status">Frequência = partidas que escolheram o lance ÷ total de partidas na posição. A diferença é Masters menos Lichess, em pontos percentuais.</p>' +
+    (rows.length ? '<div class="explorer-compare-table-wrap"><table class="explorer-compare-table"><thead><tr><th>Lance</th><th>Lichess ' + minimum + '+</th><th>Masters</th><th>Diferença</th></tr></thead><tbody>' + tableRows + '</tbody></table></div>' : '<p class="explorer-stats-status">Ainda não há lances com estatísticas para comparar nesta posição.</p>');
+}
+
 function renderExplorer() {
   const graph = buildExplorerGraph(state.positions);
   if (!state.positions.length || !graph.roots.length) {
@@ -647,13 +790,12 @@ function renderExplorer() {
   state.explorerNodes = [];
   state.explorerEdges = [];
   const rendered = new Set();
-  const treeMarkup = graph.roots.map((root, index) =>
-    '<div class="explorer-root-label">' + (graph.roots.length > 1 ? 'LINHA INICIAL ' + (index + 1) : 'INÍCIO DO REPERTÓRIO') + '</div>' +
-    renderExplorerNode(root, 0, rendered)
-  ).join('');
+  const treeMarkup = '<section class="tree-root-aggregate"><div class="tree-root-heading"><strong>INÍCIO DO REPERTÓRIO</strong><span>' + graph.roots.length + (graph.roots.length === 1 ? ' posição inicial' : ' posições iniciais') + '</span></div><div class="tree-branches">' +
+    graph.roots.map(root => renderExplorerNode(root, 1, rendered)).join('') + '</div></section>';
   const transpositions = graph.nodes.reduce((count, node) => count + node.edges.filter(edge => edge.transposition).length, 0);
   const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
-  $('#view-root').innerHTML = '<div class="explorer-summary"><span>' + countUniqueExplorerPositions(graph) + ' posições cadastradas</span><span>' + transpositions + ' transposições reconhecidas</span><span>' + graph.roots.length + ' início(s) de partida</span></div>' + blindSpotPanelMarkup() + '<div class="explorer-layout"><section class="card explorer-tree-card"><div class="card-top"><div><div class="eyebrow">ÁRVORE DE VARIANTES</div><strong>' + escapeHtml(active?.name ?? 'Repertório') + '</strong></div><button type="button" class="icon-button" id="tree-expand-roots">Expandir uma camada</button></div><div class="explorer-tree-scroll">' + treeMarkup + '</div></section><section class="card board-card explorer-board-card"><div class="card-top"><span class="pill">' + (state.explorerOffBook ? 'FORA DO REPERTÓRIO' : 'POSIÇÃO SELECIONADA') + '</span><span class="muted">' + escapeHtml(active?.color === 'b' ? 'Pretas' : active?.color === 'w' ? 'Brancas' : 'Ambas') + '</span></div>' + boardMarkup(state.explorerFen, true) + '<div class="board-controls"><button class="icon-button" id="explorer-back" type="button">← Voltar</button><button class="icon-button" id="explorer-forward" type="button">Avançar →</button><button class="icon-button" id="explorer-flip" type="button">↻ Girar</button><button class="icon-button" id="explorer-start" type="button">⌂ Início</button></div><div class="explorer-move-feedback">' + (state.explorerBlindSpot ? 'Ponto cego: ' + escapeHtml(state.explorerBlindSpot.san) + ' é uma resposta popular que ainda não está cadastrada. A seta marca o lance no tabuleiro.' : (state.explorerOffBook ? 'Esse lance é legal, mas não encontrei uma continuação cadastrada a partir dele. Você pode continuar explorando livremente.' : state.explorerMatchedEdgeKeys.length ? 'Continuação encontrada: as linhas correspondentes estão destacadas na árvore.' : 'Faça um lance no tabuleiro para localizar automaticamente as linhas que continuam.')) + '</div><div class="explorer-fen"><span>FEN DA POSIÇÃO</span><code>' + escapeHtml(state.explorerFen) + '</code></div>' + sharedTranspositionPanelMarkup() + '</section></div>';
+  $('#view-root').innerHTML = '<div class="explorer-summary"><span>' + countUniqueExplorerPositions(graph) + ' posições cadastradas</span><span>' + transpositions + ' transposições reconhecidas</span><span>' + graph.roots.length + ' início(s) de partida</span></div>' + blindSpotPanelMarkup() + '<div class="explorer-layout"><section class="card explorer-tree-card"><div class="card-top"><div><div class="eyebrow">ÁRVORE DE VARIANTES</div><strong>' + escapeHtml(active?.name ?? 'Repertório') + '</strong></div><button type="button" class="icon-button" id="tree-expand-roots">Expandir uma camada</button></div><div class="explorer-tree-scroll">' + treeMarkup + '</div></section><section class="card board-card explorer-board-card"><div class="card-top"><span class="pill">' + (state.explorerOffBook ? 'FORA DO REPERTÓRIO' : 'POSIÇÃO SELECIONADA') + '</span><span class="muted">' + escapeHtml(active?.color === 'b' ? 'Pretas' : active?.color === 'w' ? 'Brancas' : 'Ambas') + '</span></div>' + boardMarkup(state.explorerFen, true) + '<div class="board-controls"><button class="icon-button" id="explorer-back" type="button">← Voltar</button><button class="icon-button" id="explorer-forward" type="button">Avançar →</button><button class="icon-button" id="explorer-flip" type="button">↻ Girar</button><button class="icon-button" id="explorer-start" type="button">⌂ Início</button></div><div class="explorer-move-feedback">' + (state.explorerBlindSpot ? 'Ponto cego: ' + escapeHtml(state.explorerBlindSpot.san) + ' é uma resposta popular que ainda não está cadastrada. A seta marca o lance no tabuleiro.' : (state.explorerOffBook ? 'Esse lance é legal, mas não encontrei uma continuação cadastrada a partir dele. Você pode continuar explorando livremente.' : state.explorerMatchedEdgeKeys.length ? 'Continuação encontrada: as linhas correspondentes estão destacadas na árvore.' : 'Faça um lance no tabuleiro para localizar automaticamente as linhas que continuam.')) + '</div><div id="explorer-position-stats" class="explorer-position-stats"></div><div class="explorer-fen"><span>FEN DA POSIÇÃO</span><code>' + escapeHtml(state.explorerFen) + '</code></div>' + sharedTranspositionPanelMarkup() + '</section></div>';
+  loadExplorerPositionComparison();
   $('#view-root').querySelectorAll('[data-shared-move]').forEach(button => button.addEventListener('click', async () => {
     const uci = button.dataset.sharedMove;
     const sourcePositionId = button.dataset.sharedSourceId;
@@ -671,10 +813,13 @@ function renderExplorer() {
     const merged = mergeSharedMove(target, move);
     if (merged === target) { toast('Esse lance já está cadastrado neste repertório.'); return; }
     try {
-      await putPosition(merged);
-      state.positions = state.positions.map(position => position.id === merged.id
-        ? { ...position, acceptedMoves: merged.acceptedMoves } : position);
-      state.allPositions = state.allPositions.map(position => position.id === merged.id ? merged : position);
+      const withMoveCards = await ensureMoveCards(merged);
+      await putPosition(withMoveCards);
+      state.positions = state.positions.map(position => position.id === withMoveCards.id
+        ? { ...withMoveCards, schedule: hydrateSchedule(withMoveCards.schedule), moveCards: withMoveCards.moveCards.map(card => ({ ...card, schedule: hydrateSchedule(card.schedule) })) } : position);
+      state.allPositions = state.allPositions.map(position => position.id === withMoveCards.id ? withMoveCards : position);
+      state.studyCards = flattenStudyCards(state.positions);
+      refreshCounts();
       renderExplorer();
       toast('Lance compartilhado adicionado. Histórico FSRS preservado!');
     } catch (error) {
@@ -714,17 +859,36 @@ function renderExplorer() {
     const merged = mergeExpansionSuggestion(position, item);
     if (merged === position) { toast('Esse lance já está cadastrado.'); return; }
     try {
-      await putPosition(merged);
-      state.allPositions = state.allPositions.map(candidate => candidate.id === merged.id ? merged : candidate);
-      state.positions = state.positions.map(candidate => candidate.id === merged.id
-        ? { ...candidate, acceptedMoves: merged.acceptedMoves, expectedSan: merged.expectedSan, expectedUci: merged.expectedUci, updatedAt: merged.updatedAt }
+      const withMoveCards = await ensureMoveCards(merged);
+      await putPosition(withMoveCards);
+      state.allPositions = state.allPositions.map(candidate => candidate.id === withMoveCards.id ? withMoveCards : candidate);
+      state.positions = state.positions.map(candidate => candidate.id === withMoveCards.id
+        ? { ...withMoveCards, schedule: hydrateSchedule(withMoveCards.schedule), moveCards: withMoveCards.moveCards.map(card => ({ ...card, schedule: hydrateSchedule(card.schedule) })) }
         : candidate);
+      state.studyCards = flattenStudyCards(state.positions);
+      refreshCounts();
       renderExplorer();
       toast('Alternativa adicionada ao repertório! O agendamento FSRS e o histórico foram preservados.');
     } catch (error) {
       toast('Não foi possível adicionar a sugestão: ' + error.message);
     }
   }));
+  $('#explorer-source')?.addEventListener('change', async event => {
+    state.explorerSource = event.target.value === 'masters' ? 'masters' : 'lichess';
+    state.blindSpotReport = null;
+    state.blindSpotStatus = 'Fonte alterada. Execute a análise para consultar as novas estatísticas.';
+    await setSetting('explorerSource', state.explorerSource);
+    renderExplorer();
+  });
+  $('#explorer-min-rating')?.addEventListener('change', async event => {
+    const value = Number(event.target.value);
+    if (![1600, 1800, 2000, 2200, 2500].includes(value)) return;
+    state.explorerMinRating = value;
+    state.blindSpotReport = null;
+    state.blindSpotStatus = 'Rating mínimo alterado. Execute a análise para atualizar as estatísticas.';
+    await setSetting('explorerMinRating', value);
+    renderExplorer();
+  });
   $('#blind-spot-start')?.addEventListener('input', event => { state.blindSpotStartMoves = event.target.value; });
   $('#blind-spot-scan')?.addEventListener('click', () => runBlindSpotAnalysis(graph, state.blindSpotStartMoves));
   $('#view-root').querySelectorAll('[data-shared-knowledge-index]').forEach(button => button.addEventListener('click', () => {
@@ -831,6 +995,51 @@ function renderExplorer() {
   });
 
   $('#explorer-forward').disabled = state.explorerHistoryIndex >= state.explorerHistory.length - 1;
+  $('#view-root').querySelectorAll('[data-line-branch]').forEach(button => button.addEventListener('click', async event => {
+    event.preventDefault();
+    event.stopPropagation();
+    let selector;
+    try { selector = JSON.parse(button.dataset.lineBranch || 'null'); } catch { selector = null; }
+    const label = button.dataset.lineLabel || 'este ramo';
+    if (!selector?.prefixUci?.length) return;
+    const confirmed = confirm('Excluir ' + label + ' e todas as continuações deste ramo?\\n\\nOutras alternativas e posições compartilhadas serão preservadas. Os cards e históricos exclusivos deste ramo serão removidos. Esta ação não pode ser desfeita. Recomendamos exportar um backup antes.');
+    if (!confirmed) return;
+    button.disabled = true;
+    try {
+      const result = await deleteLineGroup(state.activeRepertoireId, selector);
+      if (!result?.matchedLines) throw new Error('Nenhuma linha correspondente foi encontrada; nada foi excluído.');
+      await loadPositions();
+      state.blindSpotReport = null;
+      state.blindSpotStatus = '';
+      render();
+      toast('Ramo excluído. ' + (result?.positions ?? 0) + ' posição(ões) exclusiva(s) removida(s); posições compartilhadas preservadas.');
+    } catch (error) {
+      button.disabled = false;
+      toast('Não foi possível excluir o ramo: ' + error.message);
+    }
+  }));
+  $('#view-root').querySelectorAll('[data-line-delete]').forEach(button => button.addEventListener('click', async event => {
+    event.preventDefault();
+    event.stopPropagation();
+    let lineSelector;
+    try { lineSelector = JSON.parse(button.dataset.lineDelete || 'null'); } catch { lineSelector = null; }
+    const label = button.dataset.lineLabel || 'esta linha';
+    if (!lineSelector) return;
+    const confirmed = confirm('Excluir ' + label + ' e todas as suas variantes deste repertório?\n\nPosições que também pertencem a outras linhas serão preservadas. Esta ação não pode ser desfeita. Recomendamos exportar um backup antes.');
+    if (!confirmed) return;
+    button.disabled = true;
+    try {
+      const result = await deleteLineGroup(state.activeRepertoireId, lineSelector);
+      await loadPositions();
+      state.blindSpotReport = null;
+      state.blindSpotStatus = '';
+      render();
+      toast('Linha excluída. ' + (result?.positions ?? 0) + ' posição(ões) exclusiva(s) removida(s); posições compartilhadas preservadas.');
+    } catch (error) {
+      button.disabled = false;
+      toast('Não foi possível excluir a linha: ' + error.message);
+    }
+  }));
   $('#view-root').querySelectorAll('[data-tree-edge]').forEach(button => button.addEventListener('click', () => {
     const edge = state.explorerEdges[Number(button.dataset.treeEdge)];
     if (!edge) return;
@@ -922,8 +1131,30 @@ function renderExplorer() {
 function renderRepertoire() {
   const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
   const repertoireControls = `<div class="card" style="margin-bottom:16px"><div class="eyebrow">REPERTÓRIOS</div><div style="display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:10px"><select id="repertoire-select" class="repertoire-select">${state.repertoires.filter(item=>!item.archived).map(item=>`<option value="${item.id}" ${item.id===state.activeRepertoireId?'selected':''}>${item.name} · ${item.color==='w'?'Brancas':item.color==='b'?'Pretas':'Ambas'}</option>`).join('')}</select><button class="button button-quiet" id="create-repertoire">＋ Novo repertório</button><button class="button button-quiet" id="rename-repertoire">Renomear</button><button class="button button-quiet" id="archive-repertoire">Arquivar</button><button class="button button-danger" id="delete-repertoire">Excluir</button></div><p class="hint" style="margin-bottom:0">${active?.opening ?? ''} · Cada repertório mantém seus próprios cartões e histórico FSRS.</p></div>`;
-  $('#view-root').innerHTML = repertoireControls + (state.positions.length ? `<div class="stat-grid"><div class="stat-card"><span>POSIÇÕES</span><strong>${state.positions.length}</strong></div><div class="stat-card"><span>ABERTURAS</span><strong>${new Set(state.positions.map(p=>p.opening)).size}</strong></div><div class="stat-card"><span>LAPSOS</span><strong>${state.positions.reduce((n,p)=>n+p.lapses,0)}</strong></div></div><div style="height:16px"></div><div class="list">${state.positions.slice(0,100).map(p=>`<div class="list-row"><span>${p.opening} · ply ${p.ply}</span><small>${(p.acceptedMoves?.length ?? 1)} resposta(s) · ${(p.acceptedMoves ?? [{san:p.expectedSan}]).map(a=>a.san).join(' / ')} · ${p.color==='w'?'Brancas':'Pretas'}</small></div>`).join('')}</div>` : `<div class="empty-state"><div class="empty-icon">♜</div><h2>Nenhuma posição cadastrada</h2><p>Importe um PGN para começar a montar seu repertório.</p><button class="button" id="empty-import">Importar PGN</button></div>`);
+  const lineGroups = new Map();
+  for (const position of state.positions) {
+    for (const line of position.lines ?? []) {
+      if (!line.sourceGroupId) continue;
+      if (!lineGroups.has(line.sourceGroupId)) lineGroups.set(line.sourceGroupId, { id: line.sourceGroupId, san: line.rootSan ?? line.san, uci: line.rootUci ?? line.uci, positions: new Set() });
+      lineGroups.get(line.sourceGroupId).positions.add(position.id);
+    }
+  }
+  const lineManager = `<section class="card line-manager" style="margin-bottom:16px"><div class="eyebrow">LINHAS IMPORTADAS</div><p class="hint">Exclua uma linha principal e todas as suas variantes. Posições compartilhadas com outras linhas serão mantidas.</p>${lineGroups.size ? '<div class="list">' + [...lineGroups.values()].map(line => `<div class="list-row"><span><strong>1. ${escapeHtml(line.san)}</strong><small> · ${line.positions.size} posições</small></span><button type="button" class="button button-danger button-quiet" data-delete-line="${escapeHtml(line.id)}">Excluir linha</button></div>`).join('') + '</div>' : '<p class="hint">Não há linhas importadas individualmente nesta versão. Linhas antigas sem identificação de origem são preservadas.</p>'}</section>`;
+  $('#view-root').innerHTML = repertoireControls + lineManager + (state.positions.length ? `<div class="stat-grid"><div class="stat-card"><span>POSIÇÕES</span><strong>${state.positions.length}</strong></div><div class="stat-card"><span>ABERTURAS</span><strong>${new Set(state.positions.map(p=>p.opening)).size}</strong></div><div class="stat-card"><span>LAPSOS</span><strong>${state.positions.reduce((n,p)=>n+p.lapses,0)}</strong></div></div><div style="height:16px"></div><div class="list">${state.positions.slice(0,100).map(p=>`<div class="list-row"><span>${p.opening} · ply ${p.ply}</span><small>${(p.acceptedMoves?.length ?? 1)} resposta(s) · ${(p.acceptedMoves ?? [{san:p.expectedSan}]).map(a=>a.san).join(' / ')} · ${p.color==='w'?'Brancas':'Pretas'}</small></div>`).join('')}</div>` : `<div class="empty-state"><div class="empty-icon">♜</div><h2>Nenhuma posição cadastrada</h2><p>Importe um PGN para começar a montar seu repertório.</p><button class="button" id="empty-import">Importar PGN</button></div>`);
   $('#empty-import')?.addEventListener('click',()=>$('#pgn-file').click());
+  $('#view-root').querySelectorAll('[data-delete-line]').forEach(button => button.addEventListener('click', async () => {
+    const groupId = button.dataset.deleteLine;
+    const line = lineGroups.get(groupId);
+    if (!line) return;
+    const label = '1. ' + line.san;
+    if (!confirm('Excluir a linha ' + label + ' e todas as suas variantes? Posições compartilhadas com outras linhas serão preservadas. O histórico FSRS das posições exclusivas também será excluído. Esta ação não pode ser desfeita. Recomendamos exportar um backup antes.')) return;
+    try {
+      const result = await deleteLineGroup(state.activeRepertoireId, groupId);
+      await loadPositions();
+      render();
+      toast('Linha excluída: ' + result.positions + ' posições removidas; ' + result.updatedPositions + ' compartilhadas preservadas.');
+    } catch (error) { toast('Não foi possível excluir a linha: ' + error.message); }
+  }));
   $('#repertoire-select')?.addEventListener('change', async e => { state.activeRepertoireId=e.target.value; await setSetting('activeRepertoireId', state.activeRepertoireId); await loadPositions(); render(); });
   $('#create-repertoire')?.addEventListener('click', async () => {
     const name = prompt('Nome do repertório (ex.: Defesa Siciliana)'); if (!name?.trim()) return;
@@ -969,7 +1200,7 @@ function renderRepertoire() {
 }
 async function renderStats() {
   const repertoireId = state.activeRepertoireId;
-  const positions = [...state.positions];
+  const positions = [...(state.studyCards ?? [])];
   const period = [7, 30, 90].includes(state.statsPeriod) ? state.statsPeriod : 30;
   $('#view-root').innerHTML = '<div class="empty-state"><div class="empty-icon">▥</div><h2>Preparando seu painel…</h2><p>Reunindo seu histórico de revisões deste repertório.</p></div>';
   let allReviews;
@@ -993,7 +1224,7 @@ async function renderStats() {
     ? stats.byOpening.map(item => '<div class="performance-list-row"><div><strong>' + escapeHtml(item.name) + '</strong><small>' + item.positions + ' posições · ' + item.reviews + ' revisões</small></div><span class="performance-lapse">' + item.lapses + ' lapsos</span></div>').join('')
     : '<p class="hint">As aberturas aparecerão aqui conforme você importar e revisar posições.</p>';
   const hardestRows = stats.hardestPositions.length
-    ? stats.hardestPositions.map(item => '<div class="performance-list-row"><div><strong>' + escapeHtml(item.opening) + '</strong><small>Posição ' + escapeHtml(item.ply ?? '—') + ' · ' + item.reviews + ' revisões</small></div><span class="performance-lapse">' + item.lapses + ' ' + (item.lapses === 1 ? 'lapso' : 'lapsos') + '</span></div>').join('')
+    ? stats.hardestPositions.map(item => '<div class="performance-list-row"><div><strong>' + escapeHtml(item.opening) + '</strong><small>Posição ' + escapeHtml(item.ply ?? '—') + (item.moveSan ? ' · Lance ' + escapeHtml(item.moveSan) : '') + ' · ' + item.reviews + ' revisões</small></div><span class="performance-lapse">' + item.lapses + ' ' + (item.lapses === 1 ? 'lapso' : 'lapsos') + '</span></div>').join('')
     : '<p class="hint">Ainda não há lapsos registrados neste repertório. Continue treinando para identificar as posições mais difíceis.</p>';
   const upcomingRows = [
     ['Vencidas ou disponíveis agora', stats.upcoming.overdue],
@@ -1010,14 +1241,14 @@ async function renderStats() {
   const html = [
     '<div class="performance-intro"><div><div class="eyebrow">VISÃO GERAL DO REPERTÓRIO</div><p>Seu progresso é calculado a partir das revisões registradas, sem alterar os agendamentos FSRS.</p></div><div class="performance-period" role="group" aria-label="Período do gráfico">' + periodButtons + '</div></div>',
     '<div class="stat-grid performance-kpis">',
-    '<div class="stat-card"><span>POSIÇÕES CADASTRADAS</span><strong>' + stats.totalPositions + '</strong><small>' + stats.newPositions + ' novas · ' + stats.reviewedPositions + ' já revisadas</small></div>',
+    '<div class="stat-card"><span>CARDS DE LANCES</span><strong>' + stats.totalPositions + '</strong><small>' + stats.newPositions + ' novos · ' + stats.reviewedPositions + ' já revisados</small></div>',
     '<div class="stat-card"><span>REVISÕES REGISTRADAS</span><strong>' + stats.totalReviews + '</strong><small>Histórico deste repertório</small></div>',
     '<div class="stat-card"><span>RECUPERAÇÃO BEM-SUCEDIDA</span><strong>' + recall + '</strong><small>' + stats.successfulReviews + ' de ' + ratingTotal + ' avaliações sem “De novo”</small></div>',
-    '<div class="stat-card"><span>LAPSOS REGISTRADOS</span><strong>' + positions.reduce((sum, item) => sum + (Number(item.lapses) || 0), 0) + '</strong><small>Respostas avaliadas como “De novo”</small></div></div>',
+    '<div class="stat-card"><span>LAPSOS REGISTRADOS</span><strong>' + positions.reduce((sum, item) => sum + (Number(item.lapses) || 0), 0) + '</strong><small>Cards avaliados como “De novo”</small></div></div>',
     '<div class="performance-section card"><div class="performance-section-heading"><div><div class="eyebrow">RITMO DE ESTUDO</div><h2>Revisões por dia</h2></div><span class="muted">' + period + ' dias</span></div><div class="performance-chart" role="img" aria-label="Quantidade de revisões por dia nos últimos ' + period + ' dias">' + chart + '</div><p class="hint">Cada barra representa a quantidade de avaliações salvas naquele dia. Dias sem barra tiveram zero revisões.</p></div>',
     '<div class="performance-two-columns"><section class="card performance-section"><div class="eyebrow">COMO VOCÊ RECUPERA</div><h2>Distribuição das avaliações</h2><div class="rating-distribution">' + ratingRows + '</div><p class="hint">Difícil, Bom e Fácil contam como recuperação bem-sucedida; De novo conta como lapso. Isso descreve suas avaliações, não uma medição independente da memória.</p></section>',
     '<section class="card performance-section"><div class="eyebrow">CALENDÁRIO FSRS</div><h2>Próximas revisões</h2><div class="performance-list">' + upcomingRows + '</div><p class="hint">O calendário mostra os vencimentos atuais dos cartões, sem recalcular nem modificar os intervalos.</p></section></div>',
-    '<div class="performance-two-columns"><section class="card performance-section"><div class="eyebrow">PONTOS DE ATENÇÃO</div><h2>Posições com mais lapsos</h2><div class="performance-list">' + hardestRows + '</div></section>',
+    '<div class="performance-two-columns"><section class="card performance-section"><div class="eyebrow">PONTOS DE ATENÇÃO</div><h2>Cards com mais lapsos</h2><div class="performance-list">' + hardestRows + '</div></section>',
     '<section class="card performance-section"><div class="eyebrow">VISÃO POR ABERTURA</div><h2>Onde estão os lapsos</h2><div class="performance-list">' + openingRows + '</div></section></div>',
     '<div class="card performance-section performance-privacy"><div class="eyebrow">DADOS E PRIVACIDADE</div><p class="hint">O histórico fica no IndexedDB deste navegador. O painel apenas lê os dados existentes; exporte um backup para proteger ou transferir seu repertório.</p><div class="performance-actions"><button class="button" id="export-backup">Exportar backup JSON</button><button class="button button-quiet" id="import-backup">Restaurar backup</button><input type="file" id="backup-file" accept=".json,application/json" hidden></div></div>'
   ].join('');
@@ -1031,22 +1262,52 @@ async function renderStats() {
   $('#backup-file').addEventListener('change',async e=>{try{if(e.target.files[0]){await importData(JSON.parse(await e.target.files[0].text()));await loadPositions();renderStats();toast('Backup restaurado.');}}catch(err){toast(err.message);}finally{e.target.value='';}});
 }
 function downloadBlob(text, name, type) { const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();URL.revokeObjectURL(url); }
+function repertoireDueSummary(repertoire) {
+  const positions = (state.allPositions ?? state.positions)
+    .filter(position => (position.repertoireId ?? LEGACY_REPERTOIRE_ID) === repertoire.id);
+  const cards = flattenStudyCards(positions).filter(card =>
+    repertoire.color === 'both' || !repertoire.color || card.color === repertoire.color
+  );
+  const due = cards.filter(card => isDue(card.schedule));
+  if (due.length) return due.length + (due.length === 1 ? ' card para treinar' : ' cards para treinar');
+  const next = cards.map(card => card.schedule?.dueAt ? new Date(card.schedule.dueAt) : null)
+    .filter(date => date && Number.isFinite(date.getTime()))
+    .sort((a, b) => a - b)[0];
+  if (!cards.length) return 'Sem posições cadastradas';
+  if (!next) return 'Sem revisão agendada';
+  const minutes = Math.max(1, Math.ceil((next.getTime() - Date.now()) / 60000));
+  if (minutes < 60) return 'Próxima em ' + minutes + ' min';
+  const hours = Math.ceil(minutes / 60);
+  if (hours < 24) return 'Próxima em ' + hours + ' h';
+  const days = Math.ceil(hours / 24);
+  if (days === 1) return 'Próxima amanhã';
+  return 'Próxima em ' + days + ' dias';
+}
 function renderWorkspaceRails() {
   const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
   const list = $('#repertoire-list');
   if (list) {
-    list.innerHTML = state.repertoires.filter(item => !item.archived).map(item => {
-      const count = (state.allPositions ?? state.positions).filter(position => (position.repertoireId ?? LEGACY_REPERTOIRE_ID) === item.id).length;
-      return '<button type="button" class="repertoire-rail-item ' + (item.id === state.activeRepertoireId ? 'selected' : '') + '" data-repertoire-id="' + escapeHtml(item.id) + '"><span class="repertoire-rail-name">' + escapeHtml(item.name) + '</span><span class="repertoire-rail-meta">' + count + ' posições · ' + (item.color === 'w' ? 'Brancas' : item.color === 'b' ? 'Pretas' : 'Ambas') + '</span></button>';
-    }).join('') || '<p class="rail-empty">Importe um PGN para começar.</p>';
+    const available = state.repertoires.filter(item => !item.archived);
+    const renderGroup = (title, items) => items.length
+      ? '<div class="repertoire-rail-group"><div class="repertoire-rail-group-title">' + title + '</div>' + items.map(item =>
+          '<button type="button" class="repertoire-rail-item ' + (item.id === state.activeRepertoireId ? 'selected' : '') + '" data-repertoire-id="' + escapeHtml(item.id) + '"><span class="repertoire-rail-name">' + escapeHtml(item.name) + '</span><span class="repertoire-rail-meta">' + escapeHtml(repertoireDueSummary(item)) + '</span></button>'
+        ).join('') + '</div>'
+      : '';
+    const white = available.filter(item => item.color === 'w');
+    const black = available.filter(item => item.color === 'b');
+    const both = available.filter(item => item.color !== 'w' && item.color !== 'b');
+    list.innerHTML = renderGroup('REPERTÓRIOS DE BRANCAS', white)
+      + renderGroup('REPERTÓRIOS DE NEGRAS', black)
+      + renderGroup('AMBOS OS LADOS', both)
+      || '<p class="rail-empty">Importe um PGN para começar.</p>';
   }
-  const eligible = state.positions.filter(position => active?.color === 'both' || !active?.color || position.color === active.color);
-  const due = eligible.filter(position => isDue(position.schedule)).length;
-  const reviewed = eligible.filter(position => (position.reps ?? 0) > 0).length;
+  const eligible = (state.studyCards ?? []).filter(card => active?.color === 'both' || !active?.color || card.color === active.color);
+  const due = eligible.filter(card => isDue(card.schedule)).length;
+  const reviewed = eligible.filter(card => (card.reps ?? 0) > 0).length;
   const rail = $('#workspace-rail');
   if (!rail) return;
   const heading = '<div class="workspace-rail-heading"><span class="eyebrow">PAINEL DE CONTEXTO</span><strong>' + escapeHtml(active?.name ?? 'Seu repertório') + '</strong><span class="workspace-rail-subtitle">' + (active?.color === 'w' ? 'Repertório de brancas' : active?.color === 'b' ? 'Repertório de pretas' : 'Repertório para ambos os lados') + '</span></div>';
-  const summary = '<section class="rail-card"><span class="eyebrow">PARA REVISAR</span><strong class="rail-number">' + due + '</strong><span class="rail-caption">posições disponíveis agora</span></section><section class="rail-card"><span class="eyebrow">JÁ ESTUDADAS</span><strong class="rail-number">' + reviewed + '<small> / ' + eligible.length + '</small></strong><div class="rail-progress"><span style="width:' + (eligible.length ? Math.min(100, reviewed / eligible.length * 100) : 0) + '%"></span></div></section>';
+  const summary = '<section class="rail-card"><span class="eyebrow">PARA REVISAR</span><strong class="rail-number">' + due + '</strong><span class="rail-caption">cards disponíveis agora</span></section><section class="rail-card"><span class="eyebrow">JÁ ESTUDADOS</span><strong class="rail-number">' + reviewed + '<small> / ' + eligible.length + '</small></strong><div class="rail-progress"><span style="width:' + (eligible.length ? Math.min(100, reviewed / eligible.length * 100) : 0) + '%"></span></div></section>';
   if (state.view === 'study' && state.current) {
     const card = state.current;
     const annotations = annotationLabels(card);
@@ -1083,20 +1344,45 @@ async function loadPositions(){
   const previousActiveRepertoireId = state.activeRepertoireId;
   state.repertoires=await getAllRepertoires();
   if(!state.repertoires.length){const legacy={id:LEGACY_REPERTOIRE_ID,name:'Meu repertório anterior',opening:'Importações anteriores',color:'both',archived:false,legacy:true,createdAt:new Date().toISOString()};await putRepertoire(legacy);state.repertoires=[legacy];}
+  const savedSource = await getSetting('explorerSource');
+  state.explorerSource = savedSource === 'masters' ? 'masters' : 'lichess';
+  const savedMinimum = Number(await getSetting('explorerMinRating'));
+  state.explorerMinRating = [1600, 1800, 2000, 2200, 2500].includes(savedMinimum) ? savedMinimum : 2000;
   const saved=await getSetting('activeRepertoireId');
   if(saved && state.repertoires.some(item=>item.id===saved && !item.archived)) state.activeRepertoireId=saved;
   if(!state.repertoires.some(item=>item.id===state.activeRepertoireId && !item.archived)) state.activeRepertoireId=state.repertoires.find(item=>!item.archived)?.id ?? LEGACY_REPERTOIRE_ID;
   if (previousActiveRepertoireId !== state.activeRepertoireId) { state.blindSpotReport = null; state.blindSpotStatus = ''; }
-  state.allPositions = await getAllPositions();
-  state.positions=state.allPositions.filter(p=>(p.repertoireId??LEGACY_REPERTOIRE_ID)===state.activeRepertoireId).map(p=>({...p,schedule:hydrateSchedule(p.schedule)}));
+  const storedPositions = await getAllPositions();
+  state.allPositions = [];
+  for (const stored of storedPositions) {
+    const accepted = stored.acceptedMoves?.length ? stored.acceptedMoves : stored.expectedUci ? [{ uci: stored.expectedUci, san: stored.expectedSan }] : [];
+    const needsMoveCards = !Array.isArray(stored.moveCards)
+      || !stored.moveCardsUpdatedAt
+      || (Date.parse(stored.updatedAt) || 0) > (Date.parse(stored.moveCardsUpdatedAt) || 0)
+      || stored.moveCards.length !== accepted.length
+      || accepted.some((answer, index) => stored.moveCards?.[index]?.uci !== answer.uci);
+    const normalized = await ensureMoveCards(stored);
+    if (needsMoveCards) await putPosition(normalized);
+    state.allPositions.push(normalized);
+  }
+  state.positions = state.allPositions
+    .filter(p => (p.repertoireId ?? LEGACY_REPERTOIRE_ID) === state.activeRepertoireId)
+    .map(p => ({
+      ...p,
+      schedule: hydrateSchedule(p.schedule),
+      moveCards: (p.moveCards ?? []).map(card => ({ ...card, schedule: hydrateSchedule(card.schedule) }))
+    }));
+  state.studyCards = flattenStudyCards(state.positions);
   const activePositionIds = new Set(state.positions.map(position => String(position.id)));
   const repertoireReviews = (await getAllReviews()).filter(review => activePositionIds.has(String(review.positionId))).sort((a, b) => (Date.parse(a.reviewedAt) || 0) - (Date.parse(b.reviewedAt) || 0));
   const latestReview = repertoireReviews.at(-1);
+  const latestPosition = latestReview ? state.positions.find(position => String(position.id) === String(latestReview.positionId)) : null;
+  const latestMoveUci = latestReview?.moveUci ?? latestPosition?.acceptedMoves?.[0]?.uci;
   state.lastRatedReview = latestReview && Object.hasOwn(latestReview, 'previousSchedule') && latestReview.afterSchedule
-    ? { id: latestReview.id, positionId: latestReview.positionId, previousSchedule: latestReview.previousSchedule, previousReps: latestReview.previousReps, previousLapses: latestReview.previousLapses, afterSchedule: latestReview.afterSchedule }
+    ? { id: latestReview.id, positionId: latestReview.positionId, cardId: latestReview.cardId ?? (latestMoveUci ? String(latestReview.positionId) + '::' + latestMoveUci : null), moveUci: latestMoveUci, previousSchedule: latestReview.previousSchedule, previousReps: latestReview.previousReps, previousLapses: latestReview.previousLapses, afterSchedule: latestReview.afterSchedule }
     : null;
   state.explorerFen = null; state.explorerSelectedKey = null; state.explorerLastMove = []; state.explorerExpanded = new Set(); state.explorerInitialized = false; state.explorerHistory = []; state.explorerHistoryIndex = 0;
-  if(state.current && !state.positions.some(p=>p.id===state.current.id)) state.current=null;
+  if (state.current) state.current = state.studyCards.find(card => card.cardId === state.current.cardId) ?? null;
   refreshCounts();
 }
 document.querySelectorAll('.nav-item').forEach(btn=>btn.addEventListener('click',()=>{state.view=btn.dataset.view;render();}));
@@ -1202,7 +1488,17 @@ async function runCloudSync() {
   cloudStatus.textContent = 'Sincronizando…';
   try {
     const result = await syncAll();
-    cloudStatus.textContent = 'Sincronizado · ' + result.uploaded + ' enviados, ' + result.downloaded + ' recebidos';
+    const describeSync = (label, item) =>
+      label + ': local ' + item.localCount + ' / nuvem ' + item.remoteCount +
+      ' · env ' + item.uploaded + ' / rec ' + item.downloaded +
+      ' · sem data ' + item.missingUpdatedAt +
+      ' · bloqueados ' + item.blockedByTombstone;
+    const details = result.diagnostics;
+    cloudStatus.textContent =
+      'Sincronizado · ' + result.uploaded + ' enviados, ' + result.downloaded + ' recebidos. ' +
+      describeSync('Repertórios', details.repertoires) + ' | ' +
+      describeSync('Posições', details.positions) + ' | ' +
+      describeSync('Revisões', details.reviews);
     await loadPositions();
     render();
   } catch (error) {

@@ -84,6 +84,29 @@ describe('blind spot detector', () => {
     expect(result.blindSpots.map(item => item.uci)).toEqual(['d7d5']);
   });
 
+  it('combines accepted moves from multiple stored cards sharing the same FEN', () => {
+    const chess = new Chess(); chess.move('e4');
+    const positionFen = chess.fen();
+    const graphNode = node('after-e4', positionFen, []);
+    const repertoirePositions = [
+      { id: 'card-c5', fen: positionFen, acceptedMoves: [{ san: 'c5', uci: 'c7c5' }] },
+      { id: 'card-e5', fen: positionFen, acceptedMoves: [{ san: 'e5', uci: 'e7e5' }] }
+    ];
+    const stats = new Map([[
+      positionFen.split(' ').slice(0, 4).join(' '),
+      { total: 100, moves: [
+        { uci: 'c7c5', san: 'c5', games: 40 },
+        { uci: 'e7e5', san: 'e5', games: 35 },
+        { uci: 'd7d5', san: 'd5', games: 25 }
+      ] }
+    ]]);
+    const result = scanBlindSpots(
+      { roots: [graphNode], nodes: [graphNode] },
+      { statsByFen: stats, repertoirePositions, repertoireColor: 'white' }
+    );
+    expect(result.blindSpots.map(item => item.uci)).toEqual(['d7d5']);
+  });
+
   it('formats probabilities for Portuguese UI', () => {
     expect(formatProbability(0.125)).toContain('12,5');
   });
