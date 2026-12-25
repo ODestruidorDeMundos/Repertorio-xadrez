@@ -217,6 +217,7 @@ export function mergePosition(existing, incoming) {
   }
   const moveTombstones = restoreImportedMoves(existing, incoming);
   const deletedMoveUcis = activeDeletedMoveUcis(moveTombstones);
+  const deletedMoves = new Set(deletedMoveUcis);
   const merged = {
     ...existing,
     moveTombstones,
@@ -227,8 +228,8 @@ export function mergePosition(existing, incoming) {
     replayStartFen: existing.replayMoves?.length ? existing.replayStartFen : incoming.replayStartFen,
     replayMoves: existing.replayMoves?.length ? existing.replayMoves : (incoming.replayMoves ?? []),
     sourceGames: [...new Set([...(existing.sourceGames ?? []), ...(incoming.sourceGames ?? [])])],
-    continuations: [...(existing.continuations ?? []), ...(incoming.continuations ?? []).filter(item => !(existing.continuations ?? []).some(old => old.afterUci === item.afterUci && old.replyUci === item.replyUci && old.resultingFen === item.resultingFen && old.sourceGroupId === item.sourceGroupId))],
-    lines: [...(existing.lines ?? []).filter(old => !(incoming.lines ?? []).some(line => line.sourceGroupId === old.sourceGroupId && line.game === old.game && line.path === old.path)), ...(incoming.lines ?? [])],
+    continuations: [...(existing.continuations ?? []), ...(incoming.continuations ?? []).filter(item => !(existing.continuations ?? []).some(old => old.afterUci === item.afterUci && old.replyUci === item.replyUci && old.resultingFen === item.resultingFen && old.sourceGroupId === item.sourceGroupId))].filter(item => !deletedMoves.has(String(item.afterUci))),
+    lines: [...(existing.lines ?? []).filter(old => !(incoming.lines ?? []).some(line => line.sourceGroupId === old.sourceGroupId && line.game === old.game && line.path === old.path)), ...(incoming.lines ?? [])].filter(line => !deletedMoves.has(String(line.uci))),
     comments: [...new Set([...(existing.comments ?? []), ...(incoming.comments ?? [])])],
     annotations: [...new Set([...(existing.annotations ?? []), ...(incoming.annotations ?? [])])]
   };
