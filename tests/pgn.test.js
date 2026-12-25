@@ -119,6 +119,59 @@ describe('PGN import with variations', () => {
     expect(normalizeFen('8/8/8/8/8/8/8/K6k w - - 0 1')).toBe('8/8/8/8/8/8/8/K6k w - -');
   });
 
+  it('advances the sync version when PGN metadata changes without changing FSRS history', () => {
+    const oldUpdatedAt = '2026-05-01T10:00:00.000Z';
+    const schedule = { stability: 12, due: '2026-06-01T10:00:00.000Z' };
+    const existing = {
+      id: 'metadata-sync',
+      expectedSan: 'e4',
+      expectedUci: 'e2e4',
+      acceptedMoves: [{ san: 'e4', uci: 'e2e4' }],
+      lines: [{ sourceGroupId: 'old', game: 1, path: 'mainline', uci: 'e2e4' }],
+      comments: [],
+      annotations: [],
+      moveCards: [{ id: 'metadata-sync::e2e4', uci: 'e2e4', san: 'e4', schedule, reps: 7, lapses: 1, updatedAt: oldUpdatedAt }],
+      updatedAt: oldUpdatedAt,
+      moveCardsUpdatedAt: oldUpdatedAt
+    };
+    const incoming = {
+      acceptedMoves: [{ san: 'e4', uci: 'e2e4' }],
+      lines: [{ sourceGroupId: 'new-import', game: 1, path: 'mainline', uci: 'e2e4' }],
+      comments: ['New PGN note'],
+      annotations: []
+    };
+
+    const merged = mergePosition(existing, incoming);
+    expect(Date.parse(merged.updatedAt)).toBeGreaterThan(Date.parse(oldUpdatedAt));
+    expect(merged.moveCardsUpdatedAt).toBe(merged.updatedAt);
+    expect(merged.moveCards).toEqual(existing.moveCards);
+    expect(merged.moveCards[0].schedule).toEqual(schedule);
+    expect(merged.moveCards[0].reps).toBe(7);
+    expect(merged.comments).toContain('New PGN note');
+  });
+
+  it('does not advance the sync version when a PGN merge adds no content', () => {
+    const existing = {
+      id: 'unchanged-import',
+      expectedSan: 'e4',
+      expectedUci: 'e2e4',
+      acceptedMoves: [{ san: 'e4', uci: 'e2e4' }],
+      lines: [{ sourceGroupId: 'same', game: 1, path: 'mainline', uci: 'e2e4' }],
+      comments: ['Existing note'],
+      annotations: ['!'],
+      updatedAt: '2026-05-01T10:00:00.000Z'
+    };
+    const incoming = {
+      acceptedMoves: [{ san: 'e4', uci: 'e2e4' }],
+      lines: [{ sourceGroupId: 'same', game: 1, path: 'mainline', uci: 'e2e4' }],
+      comments: ['Existing note'],
+      annotations: ['!']
+    };
+
+    const merged = mergePosition(existing, incoming);
+    expect(merged.updatedAt).toBe(existing.updatedAt);
+  });
+
   it('merges answers without resetting an existing schedule or review count', () => {
     const old = { id: 'old', expectedSan: 'Nf3', expectedUci: 'g1f3', reps: 4, schedule: { stability: 10 } };
     const incoming = { acceptedMoves: [{ san: 'g3', uci: 'g2g3' }] };
