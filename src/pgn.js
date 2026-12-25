@@ -214,7 +214,7 @@ export function mergePosition(existing, incoming) {
   for (const answer of incoming.acceptedMoves ?? []) {
     if (!acceptedMoves.some(item => item.uci === answer.uci)) acceptedMoves.push(answer);
   }
-  return {
+  const merged = {
     ...existing,
     acceptedMoves,
     expectedSan: acceptedMoves[0].san,
@@ -227,6 +227,25 @@ export function mergePosition(existing, incoming) {
     comments: [...new Set([...(existing.comments ?? []), ...(incoming.comments ?? [])])],
     annotations: [...new Set([...(existing.annotations ?? []), ...(incoming.annotations ?? [])])]
   };
+  // PGN metadata is part of the synchronized position payload too. Advance
+  // its version when imported lines/comments/continuations change, but keep
+  // per-move FSRS timestamps and schedules untouched.
+  const syncedContent = record => JSON.stringify({
+    acceptedMoves: record.acceptedMoves ?? [],
+    replayStartFen: record.replayStartFen ?? null,
+    replayMoves: record.replayMoves ?? [],
+    sourceGames: record.sourceGames ?? [],
+    continuations: record.continuations ?? [],
+    lines: record.lines ?? [],
+    comments: record.comments ?? [],
+    annotations: record.annotations ?? []
+  });
+  if (syncedContent(merged) !== syncedContent(existing)) {
+    const stamp = new Date().toISOString();
+    merged.updatedAt = stamp;
+    if (Array.isArray(existing.moveCards)) merged.moveCardsUpdatedAt = stamp;
+  }
+  return merged;
 }
 
 /** A transposition is shared only inside the same repertoire. */
