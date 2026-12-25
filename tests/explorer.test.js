@@ -129,8 +129,9 @@ describe('repertoire explorer graph', () => {
     const root = graph.roots[0];
     const d4Edges = root.edges.filter(edge => edge.uci === 'd2d4');
 
-    expect(d4Edges).toHaveLength(2);
-    expect(new Set(d4Edges.map(edge => edge.sourceGroupId))).toEqual(new Set(['import-a:1', 'import-b:1']));
+    expect(d4Edges).toHaveLength(1);
+    expect(d4Edges[0].target.edges.map(edge => edge.san)).toContain('c4');
+    expect(d4Edges[0].lineSources.map(selector => selector.sourceGroupId).sort()).toEqual(['import-a:1', 'import-b:1']);
   });
 
   it('adds a structural deletion selector to accepted moves on legacy cards without line metadata', () => {
