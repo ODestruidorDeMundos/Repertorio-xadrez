@@ -71,8 +71,8 @@ export function buildExplorerGraph(positions = []) {
     return group;
   }).filter(group => group.sequence.length)
     .sort((a, b) => {
-      const aFields = String(a.startFen ?? '').trim().split(/\\s+/);
-      const bFields = String(b.startFen ?? '').trim().split(/\\s+/);
+      const aFields = String(a.startFen ?? '').trim().split(/\s+/);
+      const bFields = String(b.startFen ?? '').trim().split(/\s+/);
       const aPly = Math.max(1, Number(aFields[5]) || 1) * 2 - (aFields[1] === 'w' ? 1 : 0);
       const bPly = Math.max(1, Number(bFields[5]) || 1) * 2 - (bFields[1] === 'w' ? 1 : 0);
       return aPly - bPly || Number(b.path === 'mainline') - Number(a.path === 'mainline') || a.game - b.game || a.sequence.length - b.sequence.length;
