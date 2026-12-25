@@ -92,12 +92,21 @@ export async function mergePositionMoveCards(local, remote, now = new Date()) {
   const remotePrepared = Array.isArray(remote.moveCards)
     ? await ensureMoveCards(remote, new Date(timestamp(remote) || now.getTime()))
     : remote;
+  // Deletions are durable position metadata. Union tombstones before merging
+  // accepted moves so an older offline copy cannot resurrect a removed card.
+  const deletedMoveUcis = [...new Set([
+    ...(localPrepared.deletedMoveUcis ?? []),
+    ...(remotePrepared.deletedMoveUcis ?? [])
+  ].map(String))];
+  const deletedMoves = new Set(deletedMoveUcis);
   const answers = [];
   for (const answer of [
     ...(localPrepared.acceptedMoves ?? (localPrepared.expectedUci ? [{ uci: localPrepared.expectedUci, san: localPrepared.expectedSan }] : [])),
     ...(remotePrepared.acceptedMoves ?? (remotePrepared.expectedUci ? [{ uci: remotePrepared.expectedUci, san: remotePrepared.expectedSan }] : []))
   ]) {
-    if (answer?.uci && !answers.some(item => item.uci === answer.uci)) answers.push({ uci: String(answer.uci), san: String(answer.san ?? answer.uci) });
+    if (answer?.uci && !deletedMoves.has(String(answer.uci)) && !answers.some(item => item.uci === answer.uci)) {
+      answers.push({ uci: String(answer.uci), san: String(answer.san ?? answer.uci) });
+    }
   }
   const localCards = new Map((localPrepared.moveCards ?? []).map(card => [String(card.uci), card]));
   const remoteCards = new Map((remotePrepared.moveCards ?? []).map(card => [String(card.uci), card]));
@@ -123,9 +132,12 @@ export async function mergePositionMoveCards(local, remote, now = new Date()) {
     expectedSan: answers[0]?.san ?? base.expectedSan,
     expectedUci: answers[0]?.uci ?? base.expectedUci,
     moveCards,
+    deletedMoveUcis,
     sourceGames: mergeUnique(localPrepared.sourceGames, remotePrepared.sourceGames),
-    lines: mergeUnique(localPrepared.lines, remotePrepared.lines, item => [item.sourceGroupId ?? '', item.game, item.path, item.uci].join('|')),
-    continuations: mergeUnique(localPrepared.continuations, remotePrepared.continuations, item => [item.sourceGroupId ?? '', item.afterUci, item.replyUci, item.resultingFen].join('|')),
+    lines: mergeUnique(localPrepared.lines, remotePrepared.lines, item => [item.sourceGroupId ?? '', item.game, item.path, item.uci].join('|'))
+      .filter(line => !deletedMoves.has(String(line.uci))),
+    continuations: mergeUnique(localPrepared.continuations, remotePrepared.continuations, item => [item.sourceGroupId ?? '', item.afterUci, item.replyUci, item.resultingFen].join('|'))
+      .filter(item => !deletedMoves.has(String(item.afterUci))),
     comments: mergeUnique(localPrepared.comments, remotePrepared.comments),
     annotations: mergeUnique(localPrepared.annotations, remotePrepared.annotations),
     updatedAt: new Date(Math.max(timestamp(localPrepared), timestamp(remotePrepared)) || now.getTime()).toISOString(),
