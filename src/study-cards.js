@@ -132,6 +132,7 @@ export async function mergePositionMoveCards(local, remote, now = new Date()) {
     expectedSan: answers[0]?.san ?? base.expectedSan,
     expectedUci: answers[0]?.uci ?? base.expectedUci,
     moveCards,
+    moveTombstones,
     deletedMoveUcis,
     sourceGames: mergeUnique(localPrepared.sourceGames, remotePrepared.sourceGames),
     lines: mergeUnique(localPrepared.lines, remotePrepared.lines, item => [item.sourceGroupId ?? '', item.game, item.path, item.uci].join('|'))
