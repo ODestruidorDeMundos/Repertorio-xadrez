@@ -179,4 +179,45 @@ describe('cloud sync integration boundary', () => {
       name: 'Local preservado'
     })]);
   });
+
+  it('keeps a newer local edit and queues it for upload instead of overwriting it', async () => {
+    h.stores.repertoires = [{
+      id: 'rep-conflict',
+      name: 'Versão local mais nova',
+      updatedAt: '2026-06-05T10:00:00.000Z'
+    }];
+    h.remote.sync_repertoires = [{
+      record_id: 'rep-conflict',
+      payload: { id: 'rep-conflict', name: 'Versão remota antiga' },
+      updated_at: '2026-06-04T10:00:00.000Z',
+      deleted_at: null
+    }];
+
+    await syncAll();
+
+    expect(h.stores.repertoires[0].name).toBe('Versão local mais nova');
+    expect(h.uploads.find(item => item.table === 'sync_repertoires').rows[0].payload.name)
+      .toBe('Versão local mais nova');
+  });
+
+  it('downloads a newer remote edit over an older local copy', async () => {
+    h.stores.repertoires = [{
+      id: 'rep-remote-newer',
+      name: 'Versão local antiga',
+      updatedAt: '2026-06-04T10:00:00.000Z'
+    }];
+    h.remote.sync_repertoires = [{
+      record_id: 'rep-remote-newer',
+      payload: { id: 'rep-remote-newer', name: 'Versão remota mais nova' },
+      updated_at: '2026-06-05T10:00:00.000Z',
+      deleted_at: null
+    }];
+
+    const result = await syncAll();
+
+    expect(h.stores.repertoires[0].name).toBe('Versão remota mais nova');
+    expect(result.downloaded).toBe(1);
+    expect(h.uploads.flatMap(item => item.rows).some(row => row.record_id === 'rep-remote-newer')).toBe(false);
+  });
+
 });
