@@ -34,6 +34,50 @@ describe('repertoire explorer graph', () => {
     expect(e6.lineSelector.game).toBe(1);
   });
 
+  it('stitches a later PGN start position onto an already built shared path', () => {
+    const initial = new Chess();
+    const afterE4 = new Chess();
+    afterE4.move('e4');
+    const afterE4E5 = new Chess();
+    afterE4E5.move('e4');
+    afterE4E5.move('e5');
+    const positions = [
+      {
+        id: 'after-e4',
+        fen: afterE4.fen(),
+        lines: [{
+          sourceGroupId: 'shared-source',
+          game: 1,
+          path: 'mainline',
+          replayStartFen: initial.fen(),
+          replayMoves: [],
+          uci: 'e2e4',
+          san: 'e4'
+        }]
+      },
+      {
+        id: 'after-e5',
+        fen: afterE4E5.fen(),
+        lines: [{
+          sourceGroupId: 'shared-source',
+          game: 2,
+          path: 'mainline',
+          replayStartFen: afterE4.fen(),
+          replayMoves: [],
+          uci: 'e7e5',
+          san: 'e5'
+        }]
+      }
+    ];
+
+    const graph = buildExplorerGraph(positions);
+    const e4 = graph.roots[0].edges.find(edge => edge.uci === 'e2e4');
+
+    expect(graph.roots).toHaveLength(1);
+    expect(e4).toBeTruthy();
+    expect(e4.target.edges.map(edge => edge.uci)).toContain('e7e5');
+  });
+
   it('finds the recorded continuations for a move played on the board', () => {
     const parsed = parsePgnCollection('[Event "Board navigation"]\n[Result "*"]\n\n1. e4 e5 2. Nf3 Nc6 *');
     const graph = buildExplorerGraph(parsed.positions);
