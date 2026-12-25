@@ -214,8 +214,12 @@ export function mergePosition(existing, incoming) {
   for (const answer of incoming.acceptedMoves ?? []) {
     if (!acceptedMoves.some(item => item.uci === answer.uci)) acceptedMoves.push(answer);
   }
+  const moveTombstones = restoreImportedMoves(existing, incoming);
+  const deletedMoveUcis = activeDeletedMoveUcis(moveTombstones);
   const merged = {
     ...existing,
+    moveTombstones,
+    deletedMoveUcis,
     acceptedMoves,
     expectedSan: acceptedMoves[0].san,
     expectedUci: acceptedMoves[0].uci,
