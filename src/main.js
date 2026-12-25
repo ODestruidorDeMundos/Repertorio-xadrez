@@ -623,8 +623,11 @@ function renderExplorerBranch(firstEdge, depth, rendered, branchIndex, siblingCo
       ? '<button type="button" class="tree-transposition" data-tree-edge="' + edgeId + '" title="Ir para a posição equivalente na linha principal">↗ Transpõe para a linha principal</button>'
       : '';
     const lineSelector = edge.lineSelector ?? (edge.sourceGroupId ? { sourceGroupId: edge.sourceGroupId } : null);
-    const deleteLineAction = first && edge.sourceGroupId && lineSelector?.prefixUci?.length === 1
-      ? '<button type="button" class="tree-line-delete" data-line-delete="' + escapeHtml(JSON.stringify({ sourceGroupId: edge.sourceGroupId })) + '" data-line-label="' + escapeHtml(edge.rootSan || moveLabel) + '" title="Excluir a importação inteira desta linha">Excluir linha</button>'
+    const lineSources = edge.lineSources?.length ? edge.lineSources : lineSelector ? [lineSelector] : [];
+    const deleteLineAction = first
+      ? lineSources.filter(selector => selector.sourceGroupId && selector.prefixUci?.length === 1).map(selector =>
+          '<button type="button" class="tree-line-delete" data-line-delete="' + escapeHtml(JSON.stringify({ sourceGroupId: selector.sourceGroupId, path: selector.path ?? 'mainline' })) + '" data-line-label="' + escapeHtml(edge.rootSan || moveLabel) + '" title="Excluir esta importação sem remover as outras linhas compartilhadas">Excluir linha</button>'
+        ).join('')
       : '';
     const deleteBranchAction = lineSelector?.prefixUci?.length
       ? '<button type="button" class="tree-line-delete" data-line-branch="' + escapeHtml(JSON.stringify(lineSelector)) + '" data-line-label="' + escapeHtml(moveLabel) + '" title="Excluir somente este lance e suas continuações">Excluir ramo</button>'
