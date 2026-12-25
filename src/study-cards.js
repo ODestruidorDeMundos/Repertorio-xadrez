@@ -1,4 +1,5 @@
 import { newScheduleCard, hydrateSchedule, ReviewRating } from './scheduler.js';
+import { activeDeletedMoveUcis, isMoveDeleted, mergeMoveTombstones } from './move-tombstones.js';
 
 function acceptedMovesFor(position) {
   const moves = position?.acceptedMoves?.length
@@ -15,7 +16,8 @@ function acceptedMovesFor(position) {
  */
 export async function ensureMoveCards(position, now = new Date()) {
   if (!position?.id) throw new TypeError('Posição sem identificador.');
-  const accepted = acceptedMovesFor(position);
+  const moveTombstones = mergeMoveTombstones(position);
+  const accepted = acceptedMovesFor(position).filter(move => !isMoveDeleted(moveTombstones, move.uci));
   const previous = Array.isArray(position.moveCards) ? position.moveCards : [];
   const byUci = new Map(previous.map(card => [String(card.uci), card]));
   const positionUpdatedAt = Date.parse(position.updatedAt) || 0;
@@ -92,12 +94,10 @@ export async function mergePositionMoveCards(local, remote, now = new Date()) {
   const remotePrepared = Array.isArray(remote.moveCards)
     ? await ensureMoveCards(remote, new Date(timestamp(remote) || now.getTime()))
     : remote;
-  // Deletions are durable position metadata. Union tombstones before merging
-  // accepted moves so an older offline copy cannot resurrect a removed card.
-  const deletedMoveUcis = [...new Set([
-    ...(localPrepared.deletedMoveUcis ?? []),
-    ...(remotePrepared.deletedMoveUcis ?? [])
-  ].map(String))];
+  // Merge versioned delete/restore events. A later explicit PGN reimport
+  // restores a move, while an even later deletion wins over that restoration.
+  const moveTombstones = mergeMoveTombstones(localPrepared, remotePrepared);
+  const deletedMoveUcis = activeDeletedMoveUcis(moveTombstones);
   const deletedMoves = new Set(deletedMoveUcis);
   const answers = [];
   for (const answer of [
