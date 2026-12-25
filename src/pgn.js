@@ -1,5 +1,6 @@
 import { parse } from '@echecs/pgn';
 import { Chess } from 'chess.js';
+import { activeDeletedMoveUcis, restoreImportedMoves } from './move-tombstones.js';
 
 const PIECE = { pawn: 'p', knight: 'n', bishop: 'b', rook: 'r', queen: 'q', king: 'k' };
 
