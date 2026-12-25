@@ -624,7 +624,7 @@ function renderExplorerBranch(firstEdge, depth, rendered, branchIndex, siblingCo
       : '';
     const lineSelector = edge.lineSelector ?? (edge.sourceGroupId ? { sourceGroupId: edge.sourceGroupId } : null);
     const deleteLineAction = first && edge.sourceGroupId && lineSelector?.prefixUci?.length === 1
-      ? '<button type="button" class="tree-line-delete" data-line-delete="' + escapeHtml(edge.sourceGroupId) + '" data-line-label="' + escapeHtml(edge.rootSan || moveLabel) + '" title="Excluir a importação inteira desta linha">Excluir linha</button>'
+      ? '<button type="button" class="tree-line-delete" data-line-delete="' + escapeHtml(JSON.stringify({ sourceGroupId: edge.sourceGroupId })) + '" data-line-label="' + escapeHtml(edge.rootSan || moveLabel) + '" title="Excluir a importação inteira desta linha">Excluir linha</button>'
       : '';
     const deleteBranchAction = lineSelector?.prefixUci?.length
       ? '<button type="button" class="tree-line-delete" data-line-branch="' + escapeHtml(JSON.stringify(lineSelector)) + '" data-line-label="' + escapeHtml(moveLabel) + '" title="Excluir somente este lance e suas continuações">Excluir ramo</button>'
@@ -787,10 +787,8 @@ function renderExplorer() {
   state.explorerNodes = [];
   state.explorerEdges = [];
   const rendered = new Set();
-  const treeMarkup = graph.roots.map((root, index) =>
-    '<div class="explorer-root-label">' + (graph.roots.length > 1 ? 'LINHA INICIAL ' + (index + 1) : 'INÍCIO DO REPERTÓRIO') + '</div>' +
-    renderExplorerNode(root, 0, rendered)
-  ).join('');
+  const treeMarkup = '<div class="explorer-root-group"><div class="explorer-root-label">INÍCIO DO REPERTÓRIO</div>' +
+    graph.roots.map(root => renderExplorerNode(root, 0, rendered)).join('') + '</div>';
   const transpositions = graph.nodes.reduce((count, node) => count + node.edges.filter(edge => edge.transposition).length, 0);
   const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
   $('#view-root').innerHTML = '<div class="explorer-summary"><span>' + countUniqueExplorerPositions(graph) + ' posições cadastradas</span><span>' + transpositions + ' transposições reconhecidas</span><span>' + graph.roots.length + ' início(s) de partida</span></div>' + blindSpotPanelMarkup() + '<div class="explorer-layout"><section class="card explorer-tree-card"><div class="card-top"><div><div class="eyebrow">ÁRVORE DE VARIANTES</div><strong>' + escapeHtml(active?.name ?? 'Repertório') + '</strong></div><button type="button" class="icon-button" id="tree-expand-roots">Expandir uma camada</button></div><div class="explorer-tree-scroll">' + treeMarkup + '</div></section><section class="card board-card explorer-board-card"><div class="card-top"><span class="pill">' + (state.explorerOffBook ? 'FORA DO REPERTÓRIO' : 'POSIÇÃO SELECIONADA') + '</span><span class="muted">' + escapeHtml(active?.color === 'b' ? 'Pretas' : active?.color === 'w' ? 'Brancas' : 'Ambas') + '</span></div>' + boardMarkup(state.explorerFen, true) + '<div class="board-controls"><button class="icon-button" id="explorer-back" type="button">← Voltar</button><button class="icon-button" id="explorer-forward" type="button">Avançar →</button><button class="icon-button" id="explorer-flip" type="button">↻ Girar</button><button class="icon-button" id="explorer-start" type="button">⌂ Início</button></div><div class="explorer-move-feedback">' + (state.explorerBlindSpot ? 'Ponto cego: ' + escapeHtml(state.explorerBlindSpot.san) + ' é uma resposta popular que ainda não está cadastrada. A seta marca o lance no tabuleiro.' : (state.explorerOffBook ? 'Esse lance é legal, mas não encontrei uma continuação cadastrada a partir dele. Você pode continuar explorando livremente.' : state.explorerMatchedEdgeKeys.length ? 'Continuação encontrada: as linhas correspondentes estão destacadas na árvore.' : 'Faça um lance no tabuleiro para localizar automaticamente as linhas que continuam.')) + '</div><div id="explorer-position-stats" class="explorer-position-stats"></div><div class="explorer-fen"><span>FEN DA POSIÇÃO</span><code>' + escapeHtml(state.explorerFen) + '</code></div>' + sharedTranspositionPanelMarkup() + '</section></div>';
