@@ -195,6 +195,33 @@ describe('blind spot detector', () => {
     expect(result.blindSpots.map(item => item.uci)).toEqual(['e7e6']);
   });
 
+  it('recognizes white kingside and queenside castling when Lichess UCI targets the rook', () => {
+    const fen = 'r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1';
+    const root = node('white-to-move', fen, []);
+    const position = {
+      fen,
+      acceptedMoves: [
+        { san: 'O-O', uci: 'e1g1' },
+        { san: 'O-O-O', uci: 'e1c1' }
+      ]
+    };
+    root.position = position;
+    const stats = new Map([[
+      fen.split(' ').slice(0, 4).join(' '),
+      { total: 100, moves: [
+        { uci: 'e1h1', san: 'O-O', games: 55 },
+        { uci: 'e1a1', san: 'O-O-O', games: 35 },
+        { uci: 'e2e3', san: 'e3', games: 10 }
+      ] }
+    ]]);
+
+    const result = scanBlindSpots(
+      { roots: [root], nodes: [root] },
+      { statsByFen: stats, repertoirePositions: [position], repertoireColor: 'black' }
+    );
+    expect(result.blindSpots.map(item => item.uci)).toEqual(['e2e3']);
+  });
+
   it('formats probabilities for Portuguese UI', () => {
     expect(formatProbability(0.125)).toContain('12,5');
   });
