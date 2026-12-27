@@ -449,7 +449,7 @@ async function importPgnFile(file) {
 }
 
 
-async function runBlindSpotAnalysis(graph, moveSequence = '') {
+async function runBlindSpotAnalysis(graph, moveSequence = '', explorerPositions = state.positions) {
   if (state.blindSpotBusy) return;
   const analyzedRepertoireId = state.activeRepertoireId;
   const analysisFilters = state.explorerSource === 'masters'
@@ -460,8 +460,11 @@ async function runBlindSpotAnalysis(graph, moveSequence = '') {
     return;
   }
   const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
-  const repertoireColor = active?.color === 'w' || active?.color === 'white' ? 'white'
-    : active?.color === 'b' || active?.color === 'black' ? 'black' : 'both';
+  const collective = state.explorerScopeColor !== 'single';
+  const repertoireColor = collective
+    ? (state.explorerScopeColor === 'w' ? 'white' : 'black')
+    : active?.color === 'w' || active?.color === 'white' ? 'white'
+      : active?.color === 'b' || active?.color === 'black' ? 'black' : 'both';
   let scoped;
   try {
     scoped = scopeExplorerGraph(graph, moveSequence);
@@ -501,7 +504,7 @@ async function runBlindSpotAnalysis(graph, moveSequence = '') {
       const snapshot = result.stats;
       if (Array.isArray(snapshot?.moves) && snapshot.moves.length) statsByFen.set(normalizeFen(fen), snapshot);
     }
-    const report = scanBlindSpots(analysisGraph, { statsByFen, repertoirePositions: state.positions, repertoireColor });
+    const report = scanBlindSpots(analysisGraph, { statsByFen, repertoirePositions: explorerPositions, repertoireColor });
     const coverage = {
       10: calculateRepertoireCoverage(analysisGraph, statsByFen, { repertoireColor, maxPlies: 20 }),
       12: calculateRepertoireCoverage(analysisGraph, statsByFen, { repertoireColor, maxPlies: 24 })
@@ -931,7 +934,7 @@ function renderExplorer() {
     renderExplorer();
   });
   $('#blind-spot-start')?.addEventListener('input', event => { state.blindSpotStartMoves = event.target.value; });
-  $('#blind-spot-scan')?.addEventListener('click', () => runBlindSpotAnalysis(graph, state.blindSpotStartMoves));
+  $('#blind-spot-scan')?.addEventListener('click', () => runBlindSpotAnalysis(graph, state.blindSpotStartMoves, explorerPositions));
   $('#view-root').querySelectorAll('[data-shared-knowledge-index]').forEach(button => button.addEventListener('click', () => {
     const item = state.blindSpotReport?.sharedKnowledge?.[Number(button.dataset.sharedKnowledgeIndex)];
     if (!item?.fen) return;
