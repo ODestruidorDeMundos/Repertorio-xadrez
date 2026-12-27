@@ -1382,7 +1382,26 @@ function render() {
   $('#section-kicker').textContent=config[0];$('#page-title').textContent=config[1];$('#page-subtitle').textContent=config[2];config[3]();
   renderWorkspaceRails();
 }
-async function loadPositions(){
+async function loadPositions({ preserveExplorer = false } = {}) {
+  // A sincronização em segundo plano também recarrega os dados locais.
+  // Não deixe esse refresh apagar a navegação que o usuário já fez no tabuleiro.
+  const explorerSnapshot = preserveExplorer && state.view === 'explorer'
+    ? {
+        fen: state.explorerFen,
+        selectedKey: state.explorerSelectedKey,
+        lastMove: [...state.explorerLastMove],
+        expanded: new Set(state.explorerExpanded),
+        initialized: state.explorerInitialized,
+        flipped: state.explorerFlipped,
+        history: state.explorerHistory.map(entry => ({ ...entry, lastMove: [...(entry.lastMove ?? [])], matchedEdgeKeys: [...(entry.matchedEdgeKeys ?? [])] })),
+        historyIndex: state.explorerHistoryIndex,
+        selectedSquare: state.explorerSelectedSquare,
+        legalTargets: [...state.explorerLegalTargets],
+        matchedEdgeKeys: [...state.explorerMatchedEdgeKeys],
+        offBook: state.explorerOffBook,
+        blindSpot: state.explorerBlindSpot
+      }
+    : null;
   const previousActiveRepertoireId = state.activeRepertoireId;
   state.repertoires=await getAllRepertoires();
   if(!state.repertoires.length){const legacy={id:LEGACY_REPERTOIRE_ID,name:'Meu repertório anterior',opening:'Importações anteriores',color:'both',archived:false,legacy:true,createdAt:new Date().toISOString()};await putRepertoire(legacy);state.repertoires=[legacy];}
@@ -1423,7 +1442,23 @@ async function loadPositions(){
   state.lastRatedReview = latestReview && Object.hasOwn(latestReview, 'previousSchedule') && latestReview.afterSchedule
     ? { id: latestReview.id, positionId: latestReview.positionId, cardId: latestReview.cardId ?? (latestMoveUci ? String(latestReview.positionId) + '::' + latestMoveUci : null), moveUci: latestMoveUci, previousSchedule: latestReview.previousSchedule, previousReps: latestReview.previousReps, previousLapses: latestReview.previousLapses, afterSchedule: latestReview.afterSchedule }
     : null;
-  state.explorerFen = null; state.explorerSelectedKey = null; state.explorerLastMove = []; state.explorerExpanded = new Set(); state.explorerInitialized = false; state.explorerHistory = []; state.explorerHistoryIndex = 0;
+  if (explorerSnapshot) {
+    state.explorerFen = explorerSnapshot.fen;
+    state.explorerSelectedKey = explorerSnapshot.selectedKey;
+    state.explorerLastMove = explorerSnapshot.lastMove;
+    state.explorerExpanded = explorerSnapshot.expanded;
+    state.explorerInitialized = explorerSnapshot.initialized;
+    state.explorerFlipped = explorerSnapshot.flipped;
+    state.explorerHistory = explorerSnapshot.history;
+    state.explorerHistoryIndex = explorerSnapshot.historyIndex;
+    state.explorerSelectedSquare = explorerSnapshot.selectedSquare;
+    state.explorerLegalTargets = explorerSnapshot.legalTargets;
+    state.explorerMatchedEdgeKeys = explorerSnapshot.matchedEdgeKeys;
+    state.explorerOffBook = explorerSnapshot.offBook;
+    state.explorerBlindSpot = explorerSnapshot.blindSpot;
+  } else {
+    state.explorerFen = null; state.explorerSelectedKey = null; state.explorerLastMove = []; state.explorerExpanded = new Set(); state.explorerInitialized = false; state.explorerHistory = []; state.explorerHistoryIndex = 0;
+  }
   if (state.current) state.current = state.studyCards.find(card => card.cardId === state.current.cardId) ?? null;
   refreshCounts();
 }
@@ -1541,7 +1576,7 @@ async function runCloudSync() {
       describeSync('Repertórios', details.repertoires) + ' | ' +
       describeSync('Posições', details.positions) + ' | ' +
       describeSync('Revisões', details.reviews);
-    await loadPositions();
+    await loadPositions({ preserveExplorer: true });
     render();
   } catch (error) {
     cloudStatus.textContent = 'Falha na sincronização: ' + error.message;
