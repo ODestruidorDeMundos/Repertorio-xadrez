@@ -39,8 +39,7 @@ export function findExpansionSuggestions(graph, statsByFen, {
   repertoireColor = 'white',
   minFrequency = 0.01,
   minGames = 20,
-  maxResults = 30,
-  repertoirePositions = []
+  maxResults = 30
 } = {}) {
   const { nodes, paths } = collectNodes(graph);
   const savedMovesByFen = new Map();
@@ -53,20 +52,6 @@ export function findExpansionSuggestions(graph, statsByFen, {
     }
     if (node.position?.expectedUci) saved.add(String(node.position.expectedUci).trim().toLowerCase());
     for (const edge of node.edges ?? []) if (edge?.uci) saved.add(String(edge.uci).trim().toLowerCase());
-  }
-
-  // IndexedDB may hold more than one card/record for the same FEN.
-  // Include all accepted answers, not only the single node.position chosen by the graph.
-  for (const position of repertoirePositions) {
-    const fen = position?.fen ?? position?.positionKey;
-    if (!fen) continue;
-    const key = normalizeFen(fen);
-    if (!savedMovesByFen.has(key)) savedMovesByFen.set(key, new Set());
-    const saved = savedMovesByFen.get(key);
-    const answers = position.acceptedMoves?.length
-      ? position.acceptedMoves
-      : position.expectedUci ? [{ uci: position.expectedUci }] : [];
-    for (const answer of answers) if (answer?.uci) saved.add(String(answer.uci).trim().toLowerCase());
   }
 
   const bestByMove = new Map();
