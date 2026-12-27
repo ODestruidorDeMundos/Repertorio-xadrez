@@ -136,6 +136,7 @@
 .explorer-tree-card .card-top strong{display:block;margin-top:5px;font-size:13px}
 .explorer-tree-scroll{min-height:0;overflow:auto;padding:2px 5px 12px 0;overscroll-behavior:contain}
 .explorer-root-label{margin:13px 0 7px;color:#91a095;font:9px 'DM Mono',monospace;letter-spacing:1px}
+.tree-root-aggregate{margin:8px 0 10px;padding-left:8px;border-left:2px solid #d39a48;min-width:0}.tree-root-heading{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 6px;color:#e6ebef;font:700 10px 'DM Mono',monospace;letter-spacing:.5px}.tree-root-heading span{color:#8e9aa3;font-size:8px;font-weight:500;letter-spacing:0}.tree-root-aggregate>.tree-branches{margin-top:3px}
 .tree-node{margin-left:calc(min(var(--tree-depth),12) * 9px);padding-left:9px;border-left:1px solid #405142;min-width:0}
 .tree-node-selected>.tree-node-heading{background:#26382a}
 .tree-node-heading{display:flex;align-items:center;gap:7px;min-height:31px;padding:3px 5px;border-radius:6px}
@@ -232,12 +233,14 @@ body{background:#111315}
 .nav-item.active>span{color:#f2a83b}
 .repertoire-rail{margin-top:25px;padding-top:18px;border-top:1px solid #30353a}
 .repertoire-rail .side-label{padding:0 9px;margin-bottom:9px}
-.repertoire-list{display:grid;gap:5px}
+.repertoire-list{display:grid;gap:12px}
+.repertoire-rail-group{display:grid;gap:4px}
+.repertoire-rail-group-title{padding:3px 9px;color:#f2b65b;font:700 9px 'DM Mono',monospace;letter-spacing:.8px}
 .repertoire-rail-item{display:grid;gap:5px;width:100%;padding:10px;border:1px solid transparent;border-radius:8px;background:transparent;color:#e4e8eb;text-align:left}
 .repertoire-rail-item:hover{background:#24282c}
 .repertoire-rail-item.selected{background:#332b20;border-color:#74552c}
 .repertoire-rail-name{font-size:12px;font-weight:700;overflow-wrap:anywhere}
-.repertoire-rail-meta{font:10px 'DM Mono',monospace;color:#9aa3aa}
+.repertoire-rail-meta{font:10px 'DM Mono',monospace;color:#b5bdc3;line-height:1.4}
 .rail-import{width:100%;margin-top:10px;padding:9px;border:1px dashed #555d63;border-radius:8px;background:transparent;color:#f2b65b;font-size:11px}
 .rail-empty{padding:0 9px;color:#929ba1;font-size:11px;line-height:1.5}
 .sidebar-bottom{margin-top:22px;padding:15px 9px 0;border-top:1px solid #30353a}
@@ -532,3 +535,48 @@ footer{background:#0d0f11;border-color:#292e33}
   .nav{width:100%;min-width:0;gap:4px}
   .nav-item{min-width:0;flex:1 1 0;padding:10px 4px;white-space:nowrap}
 }
+
+.blind-spot-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:7px 10px;padding:11px 12px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
+.blind-spot-filters label{color:var(--muted);font:9px 'DM Mono',monospace;letter-spacing:.6px}
+.blind-spot-filters select{width:100%;min-height:38px;padding:8px 10px;border:1px solid #46515a;border-radius:7px;background:#171c20;color:#f1f3f4;font:12px Inter,ui-sans-serif,sans-serif}
+.blind-spot-filters small{grid-column:1/-1;color:#929ba1;font-size:9px;line-height:1.45}
+@media(max-width:560px){.blind-spot-filters{grid-template-columns:1fr}}
+
+.explorer-position-stats{display:grid;gap:8px;margin:14px auto 0;max-width:500px;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--panel2)}
+.explorer-stats-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.explorer-stats-heading strong{font-size:12px;color:#e8eee9}
+.explorer-stats-heading small,.explorer-stats-status{color:#929ba1;font-size:9px}
+.explorer-stats-status{margin:0;line-height:1.5}
+.explorer-stat-list{display:grid;gap:5px}
+.explorer-stat-row{display:grid;grid-template-columns:1fr auto;gap:3px 10px;padding:7px 8px;border:1px solid #39443d;border-radius:6px;background:#171e19}
+.explorer-stat-row strong{font:700 12px 'DM Mono',monospace;color:#f2bd70}
+.explorer-stat-row>span{font:700 12px 'DM Mono',monospace;color:#d5f6a9}
+.explorer-stat-row small{grid-column:1/-1;color:#929ba1;font-size:9px}
+
+
+/* Side-by-side opening explorer comparison: general pool vs Masters. */
+.explorer-compare-sources{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.explorer-compare-source{display:grid;gap:4px;min-width:0;padding:10px;border:1px solid var(--line);border-radius:7px;background:#171e19}
+.explorer-compare-source>strong{font-size:10px;color:#c9d8c7}
+.explorer-compare-source>b{font:700 19px Manrope,sans-serif;color:var(--green2)}
+.explorer-compare-source>small{font-size:9px;color:var(--muted);line-height:1.4}
+.explorer-compare-table-wrap{width:100%;overflow-x:auto}
+.explorer-compare-table{width:100%;border-collapse:collapse;font-size:10px;white-space:nowrap}
+.explorer-compare-table th,.explorer-compare-table td{padding:8px 7px;border-bottom:1px solid var(--line);text-align:right}
+.explorer-compare-table thead th{color:var(--muted);font:9px 'DM Mono',monospace}
+.explorer-compare-table thead th:first-child,.explorer-compare-table tbody th{text-align:left}
+.explorer-compare-table tbody th strong{font:700 12px 'DM Mono',monospace;color:#f2bd70}
+.explorer-compare-table td strong{display:block;color:#e7eee7;font:700 11px 'DM Mono',monospace}
+.explorer-compare-table td small{display:block;margin-top:2px;color:var(--muted);font-size:8px}
+.explorer-compare-table td:last-child{font:700 10px 'DM Mono',monospace;color:#c5cdd1}
+.explorer-compare-table td.is-higher{color:#b8ec78}
+.explorer-compare-table td.is-lower{color:#e6a17f}
+.explorer-compare-missing{color:#77817b}
+@media(max-width:560px){.explorer-compare-sources{grid-template-columns:1fr 1fr}.explorer-compare-source{padding:8px}.explorer-compare-source>b{font-size:17px}.explorer-compare-table th,.explorer-compare-table td{padding:7px 5px}}
+
+
+/* Inline deletion control for an imported branch in the explorer tree. */
+.tree-line-delete{border:1px solid #754b43;border-radius:4px;background:#302321;color:#f0a095;padding:4px 6px;font-size:9px;font-weight:700;white-space:nowrap}
+.tree-line-delete:hover:not(:disabled){border-color:#c87568;background:#492824;color:#ffd2cc}
+.tree-line-delete:disabled{opacity:.55;cursor:wait}
+@media(max-width:560px){.tree-line-delete{padding:5px 6px;font-size:9px}}

@@ -71,6 +71,7 @@ export function buildPerformanceStats(positions = [], reviews = [], { now = new 
       id: position.id,
       opening: position.opening || 'Abertura não identificada',
       ply: position.ply,
+      moveSan: position.moveSan ?? position.expectedSan ?? '',
       lapses: Number(position.lapses) || 0,
       reviews: Number(position.reps) || 0
     }));

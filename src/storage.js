@@ -1,3 +1,5 @@
+import { activeDeletedMoveUcis, mergeMoveTombstones } from './move-tombstones.js';
+
 const DB_NAME = 'repertorio-xadrez-v3';
 const DB_VERSION = 5;
 export const LEGACY_REPERTOIRE_ID = 'legacy-default';
@@ -88,7 +90,10 @@ export async function transaction(storeName, mode, operation) {
 }
 
 export async function putPosition(position) {
-  return transaction('positions', 'readwrite', store => store.put({ ...position, updatedAt: position.updatedAt ?? new Date().toISOString() }));
+  return transaction('positions', 'readwrite', store => store.put({
+    ...position,
+    updatedAt: position.updatedAt ?? position.moveCardsUpdatedAt ?? new Date().toISOString()
+  }));
 }
 export async function getAllPositions() { return transaction('positions', 'readonly', store => store.getAll()); }
 export async function deletePosition(id) {
@@ -108,9 +113,27 @@ export async function deletePosition(id) {
     tx.onabort = () => reject(tx.error ?? new Error('Exclusão cancelada.'));
   });
 }
-export async function addReview(review) {
-  const record = { ...review, id: review.id ?? globalThis.crypto.randomUUID(), updatedAt: new Date().toISOString() };
-  return transaction('reviews', 'readwrite', store => store.add(record));
+/** Persist the updated FSRS card and its review log as one atomic IndexedDB commit. */
+export async function saveReview(position, review) {
+  if (!position?.id || !review?.id || String(review.positionId) !== String(position.id)) {
+    throw new TypeError('Posição ou registro de revisão inválido.');
+  }
+  const db = await openDatabase();
+  const updatedAt = new Date().toISOString();
+  const savedPosition = {
+    ...position,
+    updatedAt,
+    ...(Array.isArray(position.moveCards) ? { moveCardsUpdatedAt: updatedAt } : {})
+  };
+  const savedReview = { ...review, id: String(review.id), updatedAt };
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['positions', 'reviews'], 'readwrite');
+    tx.objectStore('positions').put(savedPosition);
+    tx.objectStore('reviews').add(savedReview);
+    tx.oncomplete = () => resolve({ position: savedPosition, review: savedReview });
+    tx.onerror = () => reject(tx.error ?? new Error('Falha ao salvar a avaliação.'));
+    tx.onabort = () => reject(tx.error ?? new Error('A avaliação foi cancelada; nenhum dado foi alterado.'));
+  });
 }
 export async function getAllReviews() { return transaction('reviews', 'readonly', store => store.getAll()); }
 export async function undoReview(reviewId, restoredPosition) {
@@ -118,7 +141,11 @@ export async function undoReview(reviewId, restoredPosition) {
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
     const tx = db.transaction(['positions', 'reviews', 'syncTombstones'], 'readwrite');
-    tx.objectStore('positions').put({ ...restoredPosition, updatedAt: deletedAt });
+    tx.objectStore('positions').put({
+      ...restoredPosition,
+      updatedAt: deletedAt,
+      ...(Array.isArray(restoredPosition.moveCards) ? { moveCardsUpdatedAt: deletedAt } : {})
+    });
     tx.objectStore('reviews').delete(reviewId);
     tx.objectStore('syncTombstones').put({
       id: 'sync_reviews:' + reviewId,
@@ -235,6 +262,127 @@ export async function deleteRepertoireData(repertoireId) {
     reviewsRequest.onerror = () => tx.abort();
     tx.oncomplete = () => resolve({ positions: removedPositions, reviews: removedReviews });
     tx.onerror = () => reject(tx.error ?? new Error('Falha ao excluir o repertório.'));
+    tx.onabort = () => reject(tx.error ?? new Error('Exclusão cancelada.'));
+  });
+}
+
+/** Remove one imported PGN game tree while preserving positions/cards still referenced by other lines. */
+export async function deleteLineGroup(repertoireId, selector) {
+  if (!repertoireId || !selector) throw new Error('Linha inválida.');
+  const criteria = typeof selector === 'string' ? { sourceGroupId: selector } : selector;
+  const samePosition = (left, right) => String(left ?? '').trim().split(/\s+/).slice(0, 4).join(' ') === String(right ?? '').trim().split(/\s+/).slice(0, 4).join(' ');
+  const matchesLine = (line, position) => {
+    if (Array.isArray(criteria.prefixUci)) {
+      // A structural branch belongs to the move sequence, not to one PGN
+      // game's index, variation path, or import batch. The explorer can merge
+      // the same branch from several PGNs, so remove every matching occurrence.
+      if (!samePosition(line.replayStartFen ?? position.replayStartFen, criteria.replayStartFen)) return false;
+      const sequence = [...(line.replayMoves ?? []), line.uci].filter(Boolean);
+      return criteria.prefixUci.length > 0 && criteria.prefixUci.every((uci, index) => sequence[index] === uci);
+    }
+    const inScope = criteria.sourceGroupId
+      ? line.sourceGroupId === criteria.sourceGroupId
+      : !line.sourceGroupId && Number(line.game || 1) === Number(criteria.game || 1) && samePosition(line.replayStartFen ?? position.replayStartFen, criteria.replayStartFen);
+    return inScope && (line.path ?? 'mainline') === (criteria.path ?? 'mainline');
+  };
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(['positions', 'reviews', 'syncTombstones'], 'readwrite');
+    const positions = tx.objectStore('positions');
+    const reviews = tx.objectStore('reviews');
+    const tombstones = tx.objectStore('syncTombstones');
+    const allPositions = positions.getAll();
+    const allReviews = reviews.getAll();
+    let removedPositions = 0, updatedPositions = 0, removedReviews = 0, matchedLines = 0;
+    let ready = 0;
+    const apply = () => {
+      if (++ready !== 2) return;
+      const deletedAt = new Date().toISOString();
+      const removedIds = new Set();
+      const orphanCardIds = new Set();
+      for (const position of allPositions.result) {
+        if (position.repertoireId !== repertoireId) continue;
+        const lines = position.lines ?? [];
+        if (!lines.some(line => matchesLine(line, position))) continue;
+        const remainingLines = lines.filter(line => !matchesLine(line, position));
+        const removedLines = lines.filter(line => matchesLine(line, position));
+        matchedLines += removedLines.length;
+        const remainingContinuations = (position.continuations ?? []).filter(item => {
+          if (!Array.isArray(criteria.prefixUci)) {
+            return criteria.sourceGroupId
+              ? item.sourceGroupId !== criteria.sourceGroupId
+              : item.sourceGroupId || Number(item.game || 1) !== Number(criteria.game || 1) || (item.path ?? 'mainline') !== (criteria.path ?? 'mainline');
+          }
+          return !removedLines.some(line => line.uci === item.afterUci && line.game === item.game && line.path === item.path && line.sourceGroupId === (item.sourceGroupId ?? null));
+        });
+        const remainingLineUcis = new Set(remainingLines.map(line => line.uci).filter(Boolean));
+        const removedLineUcis = new Set(removedLines.map(line => line.uci).filter(Boolean));
+        // Persist move-level deletion markers so a stale offline/cloud copy cannot
+        // reintroduce an alternative during the next position merge.
+        const moveTombstones = mergeMoveTombstones(position);
+        for (const uci of removedLineUcis) {
+          if (!remainingLineUcis.has(uci)) {
+            moveTombstones[uci] = { ...moveTombstones[uci], deletedAt, restoredAt: moveTombstones[uci]?.restoredAt ?? null };
+          }
+        }
+        const deletedMoveUcis = new Set(activeDeletedMoveUcis(moveTombstones));
+        const acceptedMoves = (position.acceptedMoves ?? [])
+          .filter(move => !deletedMoveUcis.has(String(move.uci)))
+          .filter(move => !removedLineUcis.has(move.uci) || remainingLineUcis.has(move.uci));
+        for (const line of remainingLines) {
+          if (line.uci && !deletedMoveUcis.has(String(line.uci)) && !acceptedMoves.some(move => move.uci === line.uci)) acceptedMoves.push({ uci: line.uci, san: line.san });
+        }
+        if (!acceptedMoves.length) {
+          removedIds.add(position.id);
+          for (const card of position.moveCards ?? []) orphanCardIds.add(String(card.cardId ?? (String(position.id) + '::' + card.uci)));
+          positions.delete(position.id);
+          tombstones.put({ id: 'sync_positions:' + position.id, table: 'sync_positions', recordId: String(position.id), deletedAt });
+          removedPositions += 1;
+          continue;
+        }
+        const validUcis = new Set(acceptedMoves.map(move => move.uci));
+        const moveCards = (position.moveCards ?? []).filter(card => validUcis.has(card.uci));
+        for (const card of position.moveCards ?? []) {
+          if (!validUcis.has(card.uci)) orphanCardIds.add(String(card.cardId ?? (String(position.id) + '::' + card.uci)));
+        }
+        const updated = {
+          ...position,
+          lines: remainingLines,
+          continuations: remainingContinuations,
+          moveTombstones,
+          deletedMoveUcis: [...deletedMoveUcis],
+          acceptedMoves,
+          expectedSan: acceptedMoves[0].san,
+          expectedUci: acceptedMoves[0].uci,
+          sourceGames: [...new Set(remainingLines.map(line => line.game).filter(Number.isFinite))],
+          ...(Array.isArray(position.moveCards) ? {
+            moveCards,
+            schedule: moveCards[0]?.schedule ?? position.schedule,
+            reps: moveCards.reduce((sum, card) => sum + (Number(card.reps) || 0), 0),
+            lapses: moveCards.reduce((sum, card) => sum + (Number(card.lapses) || 0), 0)
+          } : {}),
+          updatedAt: deletedAt,
+          ...(Array.isArray(position.moveCards) ? { moveCardsUpdatedAt: deletedAt } : {})
+        };
+        positions.put(updated);
+        updatedPositions += 1;
+      }
+      for (const review of allReviews.result) {
+        const positionId = String(review.positionId);
+        const cardId = String(review.cardId ?? (positionId + '::' + (review.moveUci ?? '')));
+        if (removedIds.has(review.positionId) || removedIds.has(positionId) || orphanCardIds.has(cardId)) {
+          reviews.delete(review.id);
+          tombstones.put({ id: 'sync_reviews:' + review.id, table: 'sync_reviews', recordId: String(review.id), deletedAt });
+          removedReviews += 1;
+        }
+      }
+    };
+    allPositions.onsuccess = apply;
+    allReviews.onsuccess = apply;
+    allPositions.onerror = () => tx.abort();
+    allReviews.onerror = () => tx.abort();
+    tx.oncomplete = () => resolve({ positions: removedPositions, updatedPositions, reviews: removedReviews, matchedLines });
+    tx.onerror = () => reject(tx.error ?? new Error('Falha ao excluir a linha.'));
     tx.onabort = () => reject(tx.error ?? new Error('Exclusão cancelada.'));
   });
 }

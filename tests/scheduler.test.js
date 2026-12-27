@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { newScheduleCard, reviewCard, ReviewRating, isDue } from '../src/scheduler.js';
+import { newScheduleCard, reviewCard, reviewedPositionSnapshot, ReviewRating, isDue } from '../src/scheduler.js';
 
 describe('FSRS-7 scheduler', () => {
   it('creates a new card and schedules a Good review in the future', async () => {
@@ -38,5 +38,32 @@ describe('FSRS-7 scheduler', () => {
   });
   it('detects due cards using the current dueAt field', () => {
     expect(isDue({ dueAt: new Date('2020-01-01') }, new Date('2026-01-01'))).toBe(true);
+  });
+});
+
+describe('review state transitions', () => {
+  it('creates a new reviewed snapshot without mutating the original card', () => {
+    const original = {
+      id: 'card-1',
+      reps: 3,
+      lapses: 1,
+      schedule: { dueAt: new Date('2026-01-01T00:00:00.000Z') }
+    };
+    const nextSchedule = { dueAt: new Date('2026-01-02T00:00:00.000Z') };
+    const reviewedAt = new Date('2026-01-01T12:00:00.000Z');
+    const updated = reviewedPositionSnapshot(original, nextSchedule, ReviewRating.AGAIN, reviewedAt);
+
+    expect(updated).toMatchObject({ id: 'card-1', reps: 4, lapses: 2, schedule: nextSchedule });
+    expect(updated.updatedAt).toBe(reviewedAt.toISOString());
+    expect(original.reps).toBe(3);
+    expect(original.lapses).toBe(1);
+    expect(original.schedule).not.toBe(nextSchedule);
+  });
+
+  it('does not count Hard, Good, or Easy as lapses', () => {
+    const original = { reps: 0, lapses: 2 };
+    for (const rating of [ReviewRating.HARD, ReviewRating.GOOD, ReviewRating.EASY]) {
+      expect(reviewedPositionSnapshot(original, {}, rating).lapses).toBe(2);
+    }
   });
 });
