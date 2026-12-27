@@ -510,7 +510,7 @@ async function runBlindSpotAnalysis(graph, moveSequence = '', explorerPositions 
       12: calculateRepertoireCoverage(analysisGraph, statsByFen, { repertoireColor, maxPlies: 24 })
     };
     const classification = classifySharedBlindSpots(report.blindSpots, analyzedRepertoireId, state.allPositions, state.repertoires);
-    const expansionSuggestions = findExpansionSuggestions(analysisGraph, statsByFen, { repertoireColor, repertoirePositions: explorerPositions });
+    const expansionSuggestions = findExpansionSuggestions(analysisGraph, statsByFen, { repertoireColor });
     state.blindSpotReport = { ...report, ...classification, expansionSuggestions, coverage, queried: queriedCount, cached: cachedCount, positionsChecked: positions.length, source: analysisFilters.source, ratings: analysisFilters.ratings ?? null, speeds: analysisFilters.speeds ?? null };
     state.blindSpotStatus = classification.blindSpots.length
       ? classification.blindSpots.length + ' ponto(s) cego(s) restante(s) em ' + scoped.label + '. '
