@@ -1,3 +1,4 @@
+import { Chess } from 'chess.js';
 import { normalizeFen } from './pgn.js';
 
 function readStats(statsByFen, fen) {
@@ -69,6 +70,32 @@ export function scanBlindSpots(graph, {
     }
     for (const edge of candidate.edges ?? []) {
       if (edge?.uci) covered.add(String(edge.uci).trim().toLowerCase());
+    }
+  }
+  // Older/imported repertoire records can retain opponent replies in
+  // continuations even when their corresponding path edge or acceptedMoves
+  // entry is absent. Reconstruct the position after afterUci and register
+  // replyUci there, so an already-known reply is not reported as a blind spot.
+  for (const position of repertoirePositions ?? []) {
+    const fen = position?.fen ?? position?.positionKey;
+    if (!fen || !Array.isArray(position.continuations)) continue;
+    for (const continuation of position.continuations) {
+      if (!continuation?.afterUci || !continuation?.replyUci) continue;
+      try {
+        const chess = new Chess(fen);
+        const afterUci = String(continuation.afterUci).trim().toLowerCase();
+        const first = chess.move({
+          from: afterUci.slice(0, 2),
+          to: afterUci.slice(2, 4),
+          ...(afterUci.length > 4 ? { promotion: afterUci[4] } : {})
+        });
+        if (!first) continue;
+        const key = normalizeFen(chess.fen());
+        if (!repertoireMovesByFen.has(key)) repertoireMovesByFen.set(key, new Set());
+        repertoireMovesByFen.get(key).add(String(continuation.replyUci).trim().toLowerCase());
+      } catch {
+        // Ignore malformed legacy continuation metadata; no stored data changes.
+      }
     }
   }
   // The path-oriented explorer graph may contain only one node for a
