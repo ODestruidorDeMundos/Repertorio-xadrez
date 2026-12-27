@@ -32,6 +32,23 @@ describe('expansion suggestions', () => {
     expect(findExpansionSuggestions({ roots: [root], nodes: [root] }, stats, { repertoireColor: 'white', minGames: 1 })).toEqual([]);
   });
 
+  it('does not suggest a move accepted by another stored card with the same FEN', () => {
+    const graphPosition = { id: 'graph-card', acceptedMoves: [] };
+    const root = node('same-fen', FEN_WHITE, graphPosition);
+    const stats = new Map([[FEN_WHITE, { total: 100, moves: [
+      { san: 'O-O', uci: 'e1g1', white: 50, draws: 0, black: 0 },
+      { san: 'Nd2', uci: 'b1d2', white: 20, draws: 0, black: 0 }
+    ] }]]);
+    const repertoirePositions = [
+      { id: 'separate-card', fen: FEN_WHITE, acceptedMoves: [{ san: 'O-O', uci: 'e1g1' }] }
+    ];
+    const result = findExpansionSuggestions(
+      { roots: [root], nodes: [root] }, stats,
+      { repertoireColor: 'white', minGames: 1, repertoirePositions }
+    );
+    expect(result.map(item => item.uci)).toEqual(['b1d2']);
+  });
+
   it('merges a selected move without changing the FSRS schedule or counters', () => {
     const position = { id: 'p3', expectedSan: 'e5', expectedUci: 'e7e5', acceptedMoves: [{ san: 'e5', uci: 'e7e5' }], schedule: { dueAt: '2030-01-01' }, reps: 7, lapses: 2 };
     const merged = mergeExpansionSuggestion(position, { san: 'Nd2', uci: 'b1d2' });
