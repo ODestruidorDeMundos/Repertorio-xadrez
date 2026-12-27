@@ -15,7 +15,7 @@ import { calculateRepertoireCoverage, findLargestCoverageDrops } from './reperto
 import { scopeExplorerGraph } from './analysis-scope.js';
 import { findSharedTranspositions, mergeSharedMove, classifySharedBlindSpots } from './shared-transpositions.js';
 import { findExpansionSuggestions, mergeExpansionSuggestion } from './expansion-suggestions.js';
-import { selectExplorerPositions } from './explorer-scope.js';
+import { selectExplorerPositions, aggregateExplorerPositions } from './explorer-scope.js';
 
 const $ = selector => document.querySelector(selector);
 const state = { view: 'study', positions: [], studyCards: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, explorerScopeColor: 'single', explorerScopeIds: [], lastRatedReview: null };
@@ -777,7 +777,7 @@ function resetExplorerForScopeChange() {
 function renderExplorer() {
   const explorerPositions = state.explorerScopeColor === 'single'
     ? state.positions
-    : selectExplorerPositions(state.allPositions, state.repertoires, state.explorerScopeColor, state.explorerScopeIds);
+    : aggregateExplorerPositions(selectExplorerPositions(state.allPositions, state.repertoires, state.explorerScopeColor, state.explorerScopeIds));
   const graph = buildExplorerGraph(explorerPositions);
   if (!explorerPositions.length || !graph.roots.length) {
     $('#view-root').innerHTML = '<div class="empty-state"><div class="empty-icon">♜</div><h2>Seu explorador está vazio</h2><p>Importe um PGN para visualizar as linhas, variantes e transposições do repertório.</p><button class="button" id="explorer-import">＋ Importar PGN</button></div>';

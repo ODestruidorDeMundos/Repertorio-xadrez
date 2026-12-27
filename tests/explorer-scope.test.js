@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { selectExplorerPositions } from '../src/explorer-scope.js';
+import { selectExplorerPositions, aggregateExplorerPositions } from '../src/explorer-scope.js';
+import { Chess } from 'chess.js';
 
 describe('collective explorer scope', () => {
   const repertoires = [
@@ -18,5 +19,20 @@ describe('collective explorer scope', () => {
   it('returns no positions when the selection is empty or color is invalid', () => {
     expect(selectExplorerPositions(positions, repertoires, 'w', [])).toEqual([]);
     expect(selectExplorerPositions(positions, repertoires, 'both', ['both'])).toEqual([]);
+  });
+});
+
+describe('collective explorer aggregation', () => {
+  it('combines accepted moves and PGN lines for the same position without changing source cards', () => {
+    const fen = new Chess().fen();
+    const first = { id: 'a', repertoireId: 'w1', fen, acceptedMoves: [{ uci: 'e2e4', san: 'e4' }], lines: [{ sourceGroupId: 'one', game: 1, path: 'mainline', uci: 'e2e4', replayMoves: [] }] };
+    const second = { id: 'b', repertoireId: 'w2', fen, acceptedMoves: [{ uci: 'd2d4', san: 'd4' }], lines: [{ sourceGroupId: 'two', game: 1, path: 'mainline', uci: 'd2d4', replayMoves: [] }] };
+    const combined = aggregateExplorerPositions([first, second]);
+    expect(combined).toHaveLength(1);
+    expect(combined[0].acceptedMoves.map(move => move.uci).sort()).toEqual(['d2d4', 'e2e4']);
+    expect(combined[0].lines).toHaveLength(2);
+    expect(combined[0].repertoireIds).toEqual(['w1', 'w2']);
+    expect(first.acceptedMoves).toHaveLength(1);
+    expect(second.acceptedMoves).toHaveLength(1);
   });
 });
