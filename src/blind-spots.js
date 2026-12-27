@@ -12,6 +12,33 @@ function moveCount(move) {
   return Math.max(0, Number(move?.white ?? 0) + Number(move?.draws ?? 0) + Number(move?.black ?? 0));
 }
 
+/**
+ * Lichess may encode castling UCI as king-to-rook (e1h1/e1a1),
+ * while repertoire cards and chess.js use king-to-destination (e1g1/e1c1).
+ * Resolve UCI against legal moves in this exact position so both forms
+ * compare as the same move without rewriting stored repertoire data.
+ */
+function canonicalMoveUci(fen, uci) {
+  const value = String(uci ?? '').trim().toLowerCase();
+  if (!fen || value.length < 4) return value;
+  try {
+    const chess = new Chess(fen);
+    const legalMoves = chess.moves({ verbose: true });
+    for (const move of legalMoves) {
+      const standard = move.from + move.to + (move.promotion ?? '');
+      if (value === standard) return standard;
+      if (move.flags.includes('k') || move.flags.includes('q')) {
+        const rank = move.color === 'w' ? '1' : '8';
+        const rookSquare = move.flags.includes('k') ? 'h' + rank : 'a' + rank;
+        if (value === move.from + rookSquare) return standard;
+      }
+    }
+  } catch {
+    // Keep unknown/malformed UCI values comparable as supplied.
+  }
+  return value;
+}
+
 function getMoveStats(snapshot) {
   if (!snapshot) return null;
   const moves = Array.isArray(snapshot) ? snapshot : snapshot.moves;
@@ -63,13 +90,13 @@ export function scanBlindSpots(graph, {
     // explorer cannot represent every answer as an outgoing tree edge.
     const acceptedMoves = candidate.position?.acceptedMoves ?? [];
     for (const answer of acceptedMoves) {
-      if (answer?.uci) covered.add(String(answer.uci).trim().toLowerCase());
+      if (answer?.uci) covered.add(canonicalMoveUci(candidate.fen, answer.uci));
     }
     if (candidate.position?.expectedUci) {
-      covered.add(String(candidate.position.expectedUci).trim().toLowerCase());
+      covered.add(canonicalMoveUci(candidate.fen, candidate.position.expectedUci));
     }
     for (const edge of candidate.edges ?? []) {
-      if (edge?.uci) covered.add(String(edge.uci).trim().toLowerCase());
+      if (edge?.uci) covered.add(canonicalMoveUci(candidate.fen, edge.uci));
     }
   }
   // Older/imported repertoire records can retain opponent replies in
@@ -92,7 +119,7 @@ export function scanBlindSpots(graph, {
         if (!first) continue;
         const key = normalizeFen(chess.fen());
         if (!repertoireMovesByFen.has(key)) repertoireMovesByFen.set(key, new Set());
-        repertoireMovesByFen.get(key).add(String(continuation.replyUci).trim().toLowerCase());
+        repertoireMovesByFen.get(key).add(canonicalMoveUci(chess.fen(), continuation.replyUci));
       } catch {
         // Ignore malformed legacy continuation metadata; no stored data changes.
       }
@@ -112,7 +139,7 @@ export function scanBlindSpots(graph, {
       ? position.acceptedMoves
       : position.expectedUci ? [{ uci: position.expectedUci }] : [];
     for (const answer of acceptedMoves) {
-      if (answer?.uci) covered.add(String(answer.uci).trim().toLowerCase());
+      if (answer?.uci) covered.add(canonicalMoveUci(fen, answer.uci));
     }
   }
   const queue = roots.map(node => ({ node, probability: 1, path: [] }));
@@ -142,8 +169,9 @@ export function scanBlindSpots(graph, {
       scannedPositions++;
       for (const move of moves) {
         const occurrenceProbability = current.probability * move.frequency;
-        const coveredEdges = edges.filter(edge => String(edge.uci ?? '').trim().toLowerCase() === move.uci.trim().toLowerCase());
-        if (!coveredMoves.has(move.uci.trim().toLowerCase()) && (move.frequency >= minMoveFrequency || occurrenceProbability >= minReachProbability)) {
+        const normalizedMoveUci = canonicalMoveUci(node.fen, move.uci);
+        const coveredEdges = edges.filter(edge => canonicalMoveUci(node.fen, edge.uci) === normalizedMoveUci);
+        if (!coveredMoves.has(normalizedMoveUci) && (move.frequency >= minMoveFrequency || occurrenceProbability >= minReachProbability)) {
           blindSpots.push({
             fen: node.fen,
             nodeKey: node.key,
@@ -165,7 +193,7 @@ export function scanBlindSpots(graph, {
       }
       // Do not invent a probability for a move absent from the statistics.
       for (const edge of edges) {
-        if (!moves.some(move => move.uci === edge.uci)) {
+        if (!moves.some(move => canonicalMoveUci(node.fen, move.uci) === canonicalMoveUci(node.fen, edge.uci))) {
           queue.push({ node: edge.target, probability: current.probability, path: [...current.path, edge.san] });
         }
       }
