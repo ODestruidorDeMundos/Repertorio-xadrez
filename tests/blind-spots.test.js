@@ -84,6 +84,43 @@ describe('blind spot detector', () => {
     expect(result.blindSpots.map(item => item.uci)).toEqual(['d7d5']);
   });
 
+  it('recognizes opponent replies preserved only in legacy continuations', () => {
+    const afterE4 = new Chess();
+    afterE4.move('e4');
+    const afterE4Fen = afterE4.fen();
+    const afterE5 = new Chess(afterE4Fen);
+    afterE5.move('e5');
+    const afterE5Fen = afterE5.fen();
+
+    const root = node('after-e4', afterE4Fen, []);
+    const repertoirePositions = [{
+      id: 'legacy-root',
+      fen: new Chess().fen(),
+      continuations: [{
+        afterUci: 'e2e4',
+        replyUci: 'e7e5',
+        resultingFen: afterE5Fen
+      }]
+    }, {
+      id: 'expected-response',
+      fen: afterE5Fen,
+      acceptedMoves: [{ san: 'Nf3', uci: 'g1f3' }]
+    }];
+    const stats = new Map([[
+      afterE4Fen.split(' ').slice(0, 4).join(' '),
+      { total: 100, moves: [
+        { uci: 'e7e5', san: 'e5', games: 60 },
+        { uci: 'c7c5', san: 'c5', games: 40 }
+      ] }
+    ]]);
+
+    const result = scanBlindSpots(
+      { roots: [root], nodes: [root] },
+      { statsByFen: stats, repertoirePositions, repertoireColor: 'white' }
+    );
+    expect(result.blindSpots.map(item => item.uci)).toEqual(['c7c5']);
+  });
+
   it('combines accepted moves from multiple stored cards sharing the same FEN', () => {
     const chess = new Chess(); chess.move('e4');
     const positionFen = chess.fen();
