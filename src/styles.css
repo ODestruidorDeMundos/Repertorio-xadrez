@@ -580,3 +580,12 @@ footer{background:#0d0f11;border-color:#292e33}
 .tree-line-delete:hover:not(:disabled){border-color:#c87568;background:#492824;color:#ffd2cc}
 .tree-line-delete:disabled{opacity:.55;cursor:wait}
 @media(max-width:560px){.tree-line-delete{padding:5px 6px;font-size:9px}}
+
+
+/* V5 collective explorer scope controls */
+.explorer-scope-card{display:grid;grid-template-columns:minmax(180px,.7fr) minmax(220px,1.3fr);gap:8px 12px;align-items:center;padding:13px 15px;margin-bottom:12px}
+.explorer-scope-card label{color:var(--muted);font:9px 'DM Mono',monospace;letter-spacing:.8px}
+.explorer-scope-card select{width:100%;min-width:0;min-height:40px;padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:inherit;font:12px Inter,ui-sans-serif,sans-serif}
+.explorer-scope-card select[multiple]{grid-column:2;grid-row:1 / span 2;min-height:90px}
+.explorer-scope-card small{grid-column:2;color:var(--muted);font-size:9px;line-height:1.4}
+@media(max-width:560px){.explorer-scope-card{grid-template-columns:1fr}.explorer-scope-card select[multiple],.explorer-scope-card small{grid-column:1;grid-row:auto}}
