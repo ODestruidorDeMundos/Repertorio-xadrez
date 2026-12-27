@@ -107,6 +107,30 @@ describe('blind spot detector', () => {
     expect(result.blindSpots.map(item => item.uci)).toEqual(['d7d5']);
   });
 
+  it('does not flag moves covered across selected collective repertoires after aggregation', async () => {
+    const { aggregateExplorerPositions } = await import('../src/explorer-scope.js');
+    const chess = new Chess(); chess.move('e4');
+    const positionFen = chess.fen();
+    const repertoirePositions = aggregateExplorerPositions([
+      { id: 'white-a', repertoireId: 'w1', fen: positionFen, acceptedMoves: [{ san: 'c5', uci: 'c7c5' }] },
+      { id: 'white-b', repertoireId: 'w2', fen: positionFen, acceptedMoves: [{ san: 'e5', uci: 'e7e5' }] }
+    ]);
+    const pathNode = node('after-e4', positionFen, []);
+    const stats = new Map([[
+      positionFen.split(' ').slice(0, 4).join(' '),
+      { total: 100, moves: [
+        { uci: 'c7c5', san: 'c5', games: 40 },
+        { uci: 'e7e5', san: 'e5', games: 35 },
+        { uci: 'd7d5', san: 'd5', games: 25 }
+      ] }
+    ]]);
+    const result = scanBlindSpots(
+      { roots: [pathNode], nodes: [pathNode] },
+      { statsByFen: stats, repertoirePositions, repertoireColor: 'white' }
+    );
+    expect(result.blindSpots.map(item => item.uci)).toEqual(['d7d5']);
+  });
+
   it('formats probabilities for Portuguese UI', () => {
     expect(formatProbability(0.125)).toContain('12,5');
   });
