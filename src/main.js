@@ -1337,7 +1337,7 @@ function renderGamesAnalysis() {
   const resultsMarkup = analysis.status === 'done'
     ? (analysis.results.length
       ? '<div class="game-analysis-summary"><div><strong>' + analysis.results.length + '</strong><small>partidas analisadas</small></div><div><strong>' + counts.deviations + '</strong><small>com desvio</small></div><div><strong>' + counts.covered + '</strong><small>seguiram o repertório</small></div><div><strong>' + counts.unavailable + '</strong><small>sem comparação</small></div></div><div class="game-analysis-results">' + rows + '</div>'
-      : '<p class="hint">Nenhuma partida recente foi encontrada para esta conta.</p>')
+      : '<p class="hint">Nenhuma partida recente de xadrez padrão foi encontrada para esta conta.</p>')
     : '';
   $('#view-root').innerHTML =
     '<section class="card game-analysis-intro"><div class="eyebrow">LICHESS · ANÁLISE DE PARTIDAS</div><h2>Seu repertório na prática.</h2><p>Compare suas partidas recentes com os repertórios ativos. A análise identifica o primeiro lance em que você ou o adversário saiu da preparação.</p>' +
