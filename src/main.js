@@ -80,21 +80,51 @@ function escapeHtml(value) {
 
 function stockfishPanelMarkup(fen, label = 'Posição atual') {
   if (!fen) return '';
-  // Keep the exact position rendered in the panel as the button's analysis target.
   if (state.stockfish.fen !== fen || state.stockfish.label !== label) {
     state.stockfish = { ...state.stockfish, fen, label };
   }
   const engine = state.stockfish;
   const busy = engine.status === 'loading' || engine.status === 'analyzing';
   const result = engine.result;
-  const score = result?.mate !== null && result?.mate !== undefined
-    ? 'Mate em ' + Math.abs(result.mate) + (result.mate < 0 ? ' (vantagem das Pretas)' : ' (vantagem das Brancas)')
-    : result?.scoreCp !== null && result?.scoreCp !== undefined
-      ? (result.scoreCp > 0 ? '+' : '') + (result.scoreCp / 100).toFixed(2).replace('.', ',') + ' peões' : '';
-  const progress = engine.progress ? 'Profundidade ' + engine.progress.depth + ' · ' + (engine.progress.mate !== null ? 'mate ' + engine.progress.mate : engine.progress.cp !== null ? (engine.progress.cp / 100).toFixed(2) + ' peões' : 'calculando') : '';
-  return '<section class="stockfish-panel"><div class="stockfish-panel-heading"><div><span class="eyebrow">MOTOR DE ANÁLISE</span><strong>Stockfish 19</strong><small>' + escapeHtml(engine.label || label) + '</small></div><button type="button" class="stockfish-panel-toggle" id="stockfish-panel-toggle">'+ (busy ? '■ Parar' : '▶ Analisar') + '</button><span class="stockfish-engine-status">' + (busy ? 'Analisando…' : engine.status === 'done' ? 'Concluído' : engine.status === 'error' ? 'Indisponível' : engine.status === 'stopped' ? 'Interrompido' : 'Sob demanda') + '</span></div><div class="stockfish-controls"><label for="stockfish-depth">PROFUNDIDADE</label><select id="stockfish-depth" ' + (busy ? 'disabled' : '') + '><option value="10" ' + (engine.depth === 10 ? 'selected' : '') + '>10 · rápida</option><option value="14" ' + (engine.depth === 14 ? 'selected' : '') + '>14 · padrão</option><option value="18" ' + (engine.depth === 18 ? 'selected' : '') + '>18 · mais profunda</option><option value="20" ' + (engine.depth === 20 ? 'selected' : '') + '>20 · intensa</option></select><button type="button" class="button" id="stockfish-run" ' + (busy ? 'disabled' : '') + '>' + (busy ? 'Analisando…' : '♟ Acionar Stockfish') + '</button>' + (busy ? '<button type="button" class="button button-quiet" id="stockfish-stop">Parar</button>' : '') + '</div><p class="stockfish-progress" id="stockfish-progress">' + escapeHtml(engine.error || progress || 'O motor só será carregado quando você solicitar a análise.') + '</p>' + (result ? '<div class="stockfish-result"><div><small>AVALIAÇÃO (PONTO DE VISTA DAS BRANCAS)</small><strong>' + escapeHtml(score) + '</strong></div><div><small>MELHOR LANCE</small><strong>' + escapeHtml(result.bestSan || result.bestMove || '—') + '</strong></div><div class="stockfish-pv"><small>LINHA PRINCIPAL · PROFUNDIDADE ' + result.depth + '</small><strong>' + escapeHtml(result.pv.join(' ') || result.bestSan || '—') + '</strong></div></div>' : '') + '<small class="stockfish-disclaimer">Análise local no navegador. Nenhum dado do repertório, card ou histórico FSRS é alterado.</small></section>';
+  const formatScore = item => item?.mate !== null && item?.mate !== undefined
+    ? 'M' + Math.abs(item.mate)
+    : item?.cp !== null && item?.cp !== undefined
+      ? (item.cp > 0 ? '+' : '') + (item.cp / 100).toFixed(2).replace('.', ',')
+      : '—';
+  const score = result
+    ? (result.mate !== null && result.mate !== undefined
+      ? 'Mate em ' + Math.abs(result.mate) + (result.mate < 0 ? ' (Pretas)' : ' (Brancas)')
+      : result.scoreCp !== null && result.scoreCp !== undefined
+        ? (result.scoreCp > 0 ? '+' : '') + (result.scoreCp / 100).toFixed(2).replace('.', ',') + ' peões'
+        : '—')
+    : '';
+  const progress = engine.progress
+    ? 'Profundidade ' + engine.progress.depth
+      + (engine.progress.nodes ? ' · ' + engine.progress.nodes.toLocaleString('pt-BR') + ' posições' : '')
+      + (engine.progress.timeMs ? ' · ' + (engine.progress.timeMs / 1000).toFixed(1).replace('.', ',') + ' s' : '')
+    : '';
+  const matchingPositions = (state.allPositions ?? []).filter(position => {
+    const positionFen = position.fen ?? position.positionKey;
+    return positionFen && normalizeFen(positionFen) === normalizeFen(fen);
+  });
+  const repertoireMoves = new Set(matchingPositions.flatMap(position =>
+    (position.acceptedMoves ?? []).map(move => String(move.uci ?? '').toLowerCase())
+      .concat(position.expectedUci ? [String(position.expectedUci).toLowerCase()] : [])
+  ));
+  const bestIsInRepertoire = result?.bestMove && repertoireMoves.has(String(result.bestMove).toLowerCase());
+  const comparison = result
+    ? '<div class="stockfish-repertoire-check ' + (bestIsInRepertoire ? 'is-covered' : 'is-new') + '"><strong>' + (bestIsInRepertoire ? '✓ Melhor lance já está no repertório' : '＋ Melhor lance ainda não está cadastrado') + '</strong><small>' + (matchingPositions.length ? 'Comparação feita com ' + matchingPositions.length + ' posição(ões) correspondente(s) dos seus repertórios.' : 'Não há posição correspondente cadastrada para comparar.') + '</small></div>'
+    : '';
+  const variations = result?.variations?.length
+    ? '<div class="stockfish-variations"><div class="stockfish-section-title">MELHORES CONTINUAÇÕES</div>' + result.variations.slice(0, 3).map((item, index) =>
+        '<details class="stockfish-variation" ' + (index === 0 ? 'open' : '') + '><summary><span>' + (index + 1) + '. ' + escapeHtml(item.pv[0] ?? '—') + '</span><strong>' + escapeHtml(formatScore(item)) + '</strong></summary><p>' + escapeHtml(item.pv.join(' ') || 'Variação indisponível') + '</p></details>'
+      ).join('') + '</div>'
+    : '';
+  const telemetry = result
+    ? '<div class="stockfish-telemetry"><span>Profundidade <strong>' + result.depth + '</strong></span><span>Posições <strong>' + (result.nodes ?? 0).toLocaleString('pt-BR') + '</strong></span><span>Tempo <strong>' + ((result.timeMs ?? 0) / 1000).toFixed(1).replace('.', ',') + ' s</strong></span><span>Velocidade <strong>' + (result.nps ?? 0).toLocaleString('pt-BR') + '/s</strong></span></div>'
+    : '';
+  return '<section class="stockfish-panel"><div class="stockfish-panel-heading"><div><span class="eyebrow">MOTOR DE ANÁLISE</span><strong>Stockfish 19</strong><small>' + escapeHtml(engine.label || label) + '</small></div><button type="button" class="stockfish-panel-toggle" id="stockfish-panel-toggle">' + (busy ? '■ Parar' : '▶ Analisar') + '</button><span class="stockfish-engine-status">' + (busy ? 'Analisando…' : engine.status === 'done' ? 'Concluído' : engine.status === 'error' ? 'Indisponível' : engine.status === 'stopped' ? 'Interrompido' : 'Sob demanda') + '</span></div><div class="stockfish-controls"><label for="stockfish-depth">PROFUNDIDADE</label><select id="stockfish-depth" ' + (busy ? 'disabled' : '') + '><option value="10" ' + (engine.depth === 10 ? 'selected' : '') + '>10 · rápida</option><option value="14" ' + (engine.depth === 14 ? 'selected' : '') + '>14 · padrão</option><option value="18" ' + (engine.depth === 18 ? 'selected' : '') + '>18 · mais profunda</option><option value="20" ' + (engine.depth === 20 ? 'selected' : '') + '>20 · intensa</option></select><button type="button" class="button" id="stockfish-run" ' + (busy ? 'disabled' : '') + '>' + (busy ? 'Analisando…' : '♟ Acionar Stockfish') + '</button>' + (busy ? '<button type="button" class="button button-quiet" id="stockfish-stop">Parar</button>' : '') + '</div><p class="stockfish-progress" id="stockfish-progress">' + escapeHtml(engine.error || progress || 'O motor só será carregado quando você solicitar a análise.') + '</p>' + (result ? '<div class="stockfish-result"><div><small>AVALIAÇÃO (PONTO DE VISTA DAS BRANCAS)</small><strong>' + escapeHtml(score) + '</strong></div><div><small>MELHOR LANCE</small><strong>' + escapeHtml(result.bestSan || result.bestMove || '—') + '</strong></div><div class="stockfish-pv"><small>LINHA PRINCIPAL</small><strong>' + escapeHtml(result.pv.join(' ') || result.bestSan || '—') + '</strong></div></div>' + comparison + variations + telemetry : '') + '<small class="stockfish-disclaimer">Análise local no navegador. Nenhum dado do repertório, card ou histórico FSRS é alterado.</small></section>';
 }
-
 async function runStockfishAnalysis(fen, label) {
   if (!fen || ['loading','analyzing'].includes(state.stockfish.status)) return;
   state.stockfish = { ...state.stockfish, status: 'loading', fen, label, result: null, progress: null, error: '' };
@@ -104,7 +134,10 @@ async function runStockfishAnalysis(fen, label) {
     const result = await analyzeStockfishPosition(fen, { depth: state.stockfish.depth, onInfo: info => {
       state.stockfish.progress = info;
       const el = $('#stockfish-progress');
-      if (el) el.textContent = 'Profundidade ' + info.depth + ' · ' + (info.mate !== null ? 'mate ' + info.mate : info.cp !== null ? (info.cp / 100).toFixed(2) + ' peões' : 'calculando');
+      if (el) el.textContent = 'Profundidade ' + info.depth
+        + (info.nodes ? ' · ' + info.nodes.toLocaleString('pt-BR') + ' posições' : '')
+        + (info.timeMs ? ' · ' + (info.timeMs / 1000).toFixed(1).replace('.', ',') + ' s' : '')
+        + (info.variations?.length ? ' · ' + info.variations.length + ' linhas calculadas' : '');
     }});
     state.stockfish = { ...state.stockfish, status: 'done', result, progress: null, error: '' };
   } catch (error) {
