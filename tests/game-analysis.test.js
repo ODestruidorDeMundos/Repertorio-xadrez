@@ -113,4 +113,29 @@ describe('Lichess game repertoire analysis', () => {
     expect(games[1].moves[1].after).toContain(' w ');
   });
 
+  it('skips non-standard variant games in PGN exports', () => {
+    const pgn = [
+      '[Event "Rated Chess960 game"]',
+      '[Site "https://lichess.org/variant1"]',
+      '[Variant "Chess960"]',
+      '[White "player"]',
+      '[Black "opponent"]',
+      '[Result "*"]',
+      '',
+      '1. e4 e5 *',
+      '',
+      '[Event "Rated Rapid game"]',
+      '[Site "https://lichess.org/standard1"]',
+      '[Variant "Standard"]',
+      '[White "player"]',
+      '[Black "opponent"]',
+      '[Result "*"]',
+      '',
+      '1. e4 e5 *'
+    ].join('\\n');
+    const games = parseLichessPgnGames(pgn);
+    expect(games).toHaveLength(1);
+    expect(games[0].id).toBe('standard1');
+  });
+
 });
