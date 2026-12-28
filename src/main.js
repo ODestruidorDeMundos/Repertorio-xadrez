@@ -80,6 +80,10 @@ function escapeHtml(value) {
 
 function stockfishPanelMarkup(fen, label = 'Posição atual') {
   if (!fen) return '';
+  // Keep the exact position rendered in the panel as the button's analysis target.
+  if (state.stockfish.fen !== fen || state.stockfish.label !== label) {
+    state.stockfish = { ...state.stockfish, fen, label };
+  }
   const engine = state.stockfish;
   const busy = engine.status === 'loading' || engine.status === 'analyzing';
   const result = engine.result;
