@@ -5,10 +5,10 @@ const active = { worker: null, reject: null };
 
 export function parseStockfishInfo(line) {
   if (!String(line).startsWith('info ')) return null;
-  const depth = Number(line.match(/\\bdepth (\\d+)/)?.[1] ?? 0);
-  const cp = line.match(/\\bscore cp (-?\\d+)/);
-  const mate = line.match(/\\bscore mate (-?\\d+)/);
-  const pv = line.match(/\\bpv (.+)$/)?.[1]?.trim().split(/\\s+/) ?? [];
+  const depth = Number(line.match(/\bdepth (\d+)/)?.[1] ?? 0);
+  const cp = line.match(/\bscore cp (-?\d+)/);
+  const mate = line.match(/\bscore mate (-?\d+)/);
+  const pv = line.match(/\bpv (.+)$/)?.[1]?.trim().split(/\s+/) ?? [];
   if (!cp && !mate && !depth) return null;
   return { depth, cp: cp ? Number(cp[1]) : null, mate: mate ? Number(mate[1]) : null, pv };
 }
@@ -75,15 +75,15 @@ export function analyzeStockfishPosition(fen, { depth = 14, onInfo = () => {} } 
       const info = parseStockfishInfo(line);
       if (info) {
         latest = info;
-        const whitePerspective = fen.trim().split(/\\s+/)[1] === 'b' ? -1 : 1;
+        const whitePerspective = fen.trim().split(/\s+/)[1] === 'b' ? -1 : 1;
         onInfo({ ...info, cp: info.cp === null ? null : info.cp * whitePerspective, mate: info.mate === null ? null : info.mate * whitePerspective });
       }
-      const best = line.match(/^bestmove (\\S+)(?: ponder (\\S+))?/);
+      const best = line.match(/^bestmove (\S+)(?: ponder (\S+))?/);
       if (!best) return;
       const chess = new Chess(fen);
       const bestSan = moveToSan(chess, best[1]);
       const pvSan = formatPrincipalVariation(fen, latest?.pv ?? [best[1]]);
-      const whitePerspective = fen.trim().split(/\\s+/)[1] === 'b' ? -1 : 1;
+      const whitePerspective = fen.trim().split(/\s+/)[1] === 'b' ? -1 : 1;
       finish(null, {
         bestMove: best[1],
         bestSan,
