@@ -17,9 +17,10 @@ import { scopeExplorerGraph } from './analysis-scope.js';
 import { findSharedTranspositions, mergeSharedMove, classifySharedBlindSpots } from './shared-transpositions.js';
 import { findExpansionSuggestions, mergeExpansionSuggestion } from './expansion-suggestions.js';
 import { selectExplorerPositions, aggregateExplorerPositions } from './explorer-scope.js';
+import { analyzeStockfishPosition, stopStockfishAnalysis } from './stockfish.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], studyCards: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, explorerScopeColor: 'single', explorerScopeIds: [], lastRatedReview: null, gameAnalysis: { status: 'idle', busy: false, limit: 50, username: '', targetUsername: '', results: [], error: '' } };
+const state = { view: 'study', positions: [], studyCards: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, explorerScopeColor: 'single', explorerScopeIds: [], lastRatedReview: null, gameAnalysis: { status: 'idle', busy: false, limit: 50, username: '', targetUsername: '', results: [], error: '' }, stockfish: { status: 'idle', fen: '', label: '', depth: 14, result: null, progress: null, error: '' } };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 
 function toast(message) {
@@ -76,6 +77,48 @@ function escapeHtml(value) {
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   })[char]);
 }
+
+function stockfishPanelMarkup(fen, label = 'Posição atual') {
+  if (!fen) return '';
+  const engine = state.stockfish;
+  const busy = engine.status === 'loading' || engine.status === 'analyzing';
+  const result = engine.result;
+  const score = result?.mate !== null && result?.mate !== undefined
+    ? 'Mate em ' + Math.abs(result.mate) + (result.mate < 0 ? ' (vantagem das Pretas)' : ' (vantagem das Brancas)')
+    : result?.scoreCp !== null && result?.scoreCp !== undefined
+      ? (result.scoreCp > 0 ? '+' : '') + (result.scoreCp / 100).toFixed(2).replace('.', ',') + ' peões' : '';
+  const progress = engine.progress ? 'Profundidade ' + engine.progress.depth + ' · ' + (engine.progress.mate !== null ? 'mate ' + engine.progress.mate : engine.progress.cp !== null ? (engine.progress.cp / 100).toFixed(2) + ' peões' : 'calculando') : '';
+  return '<section class="stockfish-panel"><div class="stockfish-panel-heading"><div><span class="eyebrow">MOTOR DE ANÁLISE</span><strong>Stockfish 19</strong><small>' + escapeHtml(engine.label || label) + '</small></div><span class="stockfish-engine-status">' + (busy ? 'Analisando…' : engine.status === 'done' ? 'Concluído' : engine.status === 'error' ? 'Indisponível' : engine.status === 'stopped' ? 'Interrompido' : 'Sob demanda') + '</span></div><div class="stockfish-controls"><label for="stockfish-depth">PROFUNDIDADE</label><select id="stockfish-depth" ' + (busy ? 'disabled' : '') + '><option value="10" ' + (engine.depth === 10 ? 'selected' : '') + '>10 · rápida</option><option value="14" ' + (engine.depth === 14 ? 'selected' : '') + '>14 · padrão</option><option value="18" ' + (engine.depth === 18 ? 'selected' : '') + '>18 · mais profunda</option><option value="20" ' + (engine.depth === 20 ? 'selected' : '') + '>20 · intensa</option></select><button type="button" class="button" id="stockfish-run" ' + (busy ? 'disabled' : '') + '>' + (busy ? 'Analisando…' : '♟ Acionar Stockfish') + '</button>' + (busy ? '<button type="button" class="button button-quiet" id="stockfish-stop">Parar</button>' : '') + '</div><p class="stockfish-progress" id="stockfish-progress">' + escapeHtml(engine.error || progress || 'O motor só será carregado quando você solicitar a análise.') + '</p>' + (result ? '<div class="stockfish-result"><div><small>AVALIAÇÃO (PONTO DE VISTA DAS BRANCAS)</small><strong>' + escapeHtml(score) + '</strong></div><div><small>MELHOR LANCE</small><strong>' + escapeHtml(result.bestSan || result.bestMove || '—') + '</strong></div><div class="stockfish-pv"><small>LINHA PRINCIPAL · PROFUNDIDADE ' + result.depth + '</small><strong>' + escapeHtml(result.pv.join(' ') || result.bestSan || '—') + '</strong></div></div>' : '') + '<small class="stockfish-disclaimer">Análise local no navegador. Nenhum dado do repertório, card ou histórico FSRS é alterado.</small></section>';
+}
+
+async function runStockfishAnalysis(fen, label) {
+  if (!fen || ['loading','analyzing'].includes(state.stockfish.status)) return;
+  state.stockfish = { ...state.stockfish, status: 'loading', fen, label, result: null, progress: null, error: '' };
+  if (state.view === 'explorer') renderExplorer(); else if (state.view === 'games') renderGamesAnalysis();
+  try {
+    state.stockfish.status = 'analyzing';
+    const result = await analyzeStockfishPosition(fen, { depth: state.stockfish.depth, onInfo: info => {
+      state.stockfish.progress = info;
+      const el = $('#stockfish-progress');
+      if (el) el.textContent = 'Profundidade ' + info.depth + ' · ' + (info.mate !== null ? 'mate ' + info.mate : info.cp !== null ? (info.cp / 100).toFixed(2) + ' peões' : 'calculando');
+    }});
+    state.stockfish = { ...state.stockfish, status: 'done', result, progress: null, error: '' };
+  } catch (error) {
+    const stopped = /interrompida/i.test(error.message);
+    state.stockfish = { ...state.stockfish, status: stopped ? 'stopped' : 'error', result: null, progress: null, error: stopped ? 'Análise interrompida pelo usuário.' : error.message };
+  }
+  if (state.view === 'explorer') renderExplorer(); else if (state.view === 'games') renderGamesAnalysis();
+}
+
+function bindStockfishPanel() {
+  $('#stockfish-run')?.addEventListener('click', () => runStockfishAnalysis(state.stockfish.fen, state.stockfish.label));
+  $('#stockfish-stop')?.addEventListener('click', () => stopStockfishAnalysis());
+  $('#stockfish-depth')?.addEventListener('change', event => {
+    const depth = Number(event.target.value);
+    if ([10,14,18,20].includes(depth)) state.stockfish.depth = depth;
+  });
+}
+
 function annotationLabels(card) {
   const nagLabels = {
     '1': { symbol: '!', label: 'Bom lance' },
@@ -828,7 +871,8 @@ function renderExplorer() {
   const explorerTitle = collective
     ? (state.explorerScopeColor === 'w' ? 'Brancas' : 'Negras') + ' · ' + scopedRepertoires.length + ' repertório(s)'
     : active?.name ?? 'Repertório';
-  $('#view-root').innerHTML = scopeMarkup + '<div class="explorer-summary"><span>' + countUniqueExplorerPositions(graph) + ' posições cadastradas</span><span>' + transpositions + ' transposições reconhecidas</span><span>' + graph.roots.length + ' início(s) de partida</span></div>' + blindSpotPanelMarkup(collective) + '<div class="explorer-layout"><section class="card explorer-tree-card"><div class="card-top"><div><div class="eyebrow">ÁRVORE DE VARIANTES</div><strong>' + escapeHtml(explorerTitle) + '</strong></div><button type="button" class="icon-button" id="tree-expand-roots">Expandir uma camada</button></div><div class="explorer-tree-scroll">' + treeMarkup + '</div></section><section class="card board-card explorer-board-card"><div class="card-top"><span class="pill">' + (state.explorerOffBook ? 'FORA DO REPERTÓRIO' : 'POSIÇÃO SELECIONADA') + '</span><span class="muted">' + escapeHtml(collective ? (state.explorerScopeColor === 'w' ? 'Brancas' : 'Pretas') : active?.color === 'b' ? 'Pretas' : active?.color === 'w' ? 'Brancas' : 'Ambas') + '</span></div>' + boardMarkup(state.explorerFen, true) + '<div class="board-controls"><button class="icon-button" id="explorer-back" type="button">← Voltar</button><button class="icon-button" id="explorer-forward" type="button">Avançar →</button><button class="icon-button" id="explorer-flip" type="button">↻ Girar</button><button class="icon-button" id="explorer-start" type="button">⌂ Início</button></div><div class="explorer-move-feedback">' + (state.explorerBlindSpot ? 'Ponto cego: ' + escapeHtml(state.explorerBlindSpot.san) + ' é uma resposta popular que ainda não está cadastrada. A seta marca o lance no tabuleiro.' : (state.explorerOffBook ? 'Esse lance é legal, mas não encontrei uma continuação cadastrada a partir dele. Você pode continuar explorando livremente.' : state.explorerMatchedEdgeKeys.length ? 'Continuação encontrada: as linhas correspondentes estão destacadas na árvore.' : 'Faça um lance no tabuleiro para localizar automaticamente as linhas que continuam.')) + '</div><div id="explorer-position-stats" class="explorer-position-stats"></div><div class="explorer-fen"><span>FEN DA POSIÇÃO</span><code>' + escapeHtml(state.explorerFen) + '</code></div>' + (collective ? '' : sharedTranspositionPanelMarkup()) + '</section></div>';
+  $('#view-root').innerHTML = scopeMarkup + '<div class="explorer-summary"><span>' + countUniqueExplorerPositions(graph) + ' posições cadastradas</span><span>' + transpositions + ' transposições reconhecidas</span><span>' + graph.roots.length + ' início(s) de partida</span></div>' + blindSpotPanelMarkup(collective) + '<div class="explorer-layout"><section class="card explorer-tree-card"><div class="card-top"><div><div class="eyebrow">ÁRVORE DE VARIANTES</div><strong>' + escapeHtml(explorerTitle) + '</strong></div><button type="button" class="icon-button" id="tree-expand-roots">Expandir uma camada</button></div><div class="explorer-tree-scroll">' + treeMarkup + '</div></section><section class="card board-card explorer-board-card"><div class="card-top"><span class="pill">' + (state.explorerOffBook ? 'FORA DO REPERTÓRIO' : 'POSIÇÃO SELECIONADA') + '</span><span class="muted">' + escapeHtml(collective ? (state.explorerScopeColor === 'w' ? 'Brancas' : 'Pretas') : active?.color === 'b' ? 'Pretas' : active?.color === 'w' ? 'Brancas' : 'Ambas') + '</span></div>' + boardMarkup(state.explorerFen, true) + '<div class="board-controls"><button class="icon-button" id="explorer-back" type="button">← Voltar</button><button class="icon-button" id="explorer-forward" type="button">Avançar →</button><button class="icon-button" id="explorer-flip" type="button">↻ Girar</button><button class="icon-button" id="explorer-start" type="button">⌂ Início</button></div><div class="explorer-move-feedback">' + (state.explorerBlindSpot ? 'Ponto cego: ' + escapeHtml(state.explorerBlindSpot.san) + ' é uma resposta popular que ainda não está cadastrada. A seta marca o lance no tabuleiro.' : (state.explorerOffBook ? 'Esse lance é legal, mas não encontrei uma continuação cadastrada a partir dele. Você pode continuar explorando livremente.' : state.explorerMatchedEdgeKeys.length ? 'Continuação encontrada: as linhas correspondentes estão destacadas na árvore.' : 'Faça um lance no tabuleiro para localizar automaticamente as linhas que continuam.')) + '</div><div id="explorer-position-stats" class="explorer-position-stats"></div><div class="explorer-fen"><span>FEN DA POSIÇÃO</span><code>' + escapeHtml(state.explorerFen) + '</code></div>' + stockfishPanelMarkup(state.explorerFen, 'Explorador') + (collective ? '' : sharedTranspositionPanelMarkup()) + '</section></div>';
+  bindStockfishPanel();
   $('#explorer-scope-mode')?.addEventListener('change', event => {
     state.explorerScopeColor = event.target.value;
     state.explorerScopeIds = state.explorerScopeColor === 'single' ? [] : state.repertoires.filter(item => !item.archived && item.color === state.explorerScopeColor).map(item => item.id);
@@ -1332,7 +1376,8 @@ function renderGamesAnalysis() {
         ? '<div class="game-analysis-detail"><span>Todos os seus lances permaneceram dentro das respostas cadastradas.</span></div>'
         : '<div class="game-analysis-detail"><span>Não foi possível comparar esta partida com um repertório ativo da cor correspondente.</span></div>';
     const link = item.url ? '<a class="game-analysis-link" href="' + escapeHtml(item.url) + '" target="_blank" rel="noopener noreferrer">Abrir partida ↗</a>' : '';
-    return '<article class="game-analysis-row"><div class="game-analysis-row-top"><div><strong>' + escapeHtml(item.opponent) + '</strong><small>' + escapeHtml(date) + ' · ' + side + ' · ' + escapeHtml(item.result) + '</small></div>' + result + '</div>' + deviation + '<div class="game-analysis-row-footer">' + escapeHtml(item.event) + link + '</div></article>';
+    const movePicker = item.moves?.length ? '<details class="game-move-picker"><summary>Escolher posição para analisar · ' + item.moves.length + ' lances</summary><div class="game-move-picker-list">' + item.moves.map((move, index) => '<button type="button" data-stockfish-game-fen="' + escapeHtml(move.before) + '" data-stockfish-game-label="' + escapeHtml(item.opponent + ' · ' + (move.moveNumber ?? Math.ceil((index + 1) / 2)) + (move.color === 'w' ? '. ' : '... ') + move.san) + '">' + (move.moveNumber ?? Math.ceil((index + 1) / 2)) + (move.color === 'w' ? '. ' : '... ') + escapeHtml(move.san) + '</button>').join('') + '</div></details>' : '';
+    return '<article class="game-analysis-row"><div class="game-analysis-row-top"><div><strong>' + escapeHtml(item.opponent) + '</strong><small>' + escapeHtml(date) + ' · ' + side + ' · ' + escapeHtml(item.result) + '</small></div>' + result + '</div>' + deviation + movePicker + '<div class="game-analysis-row-footer"> + escapeHtml(item.event) + link + '</div></article>';
   }).join('');
   const resultsMarkup = analysis.status === 'done'
     ? (analysis.results.length
@@ -1347,8 +1392,11 @@ function renderGamesAnalysis() {
     (analysis.username ? '<p class="game-analysis-notice">Partidas de: <strong>' + escapeHtml(analysis.username) + '</strong></p>' : '') +
     (analysis.error ? '<p class="game-analysis-error">' + escapeHtml(analysis.error) + '</p>' : '') +
     '</section>' +
+    (state.stockfish.fen ? stockfishPanelMarkup(state.stockfish.fen, state.stockfish.label) : '') +
     (analysis.busy ? '<div class="empty-state"><div class="empty-icon">♟</div><h2>Analisando suas partidas…</h2><p>Buscando os jogos na Lichess e comparando os lances com seus repertórios.</p></div>' : resultsMarkup) +
     (analysis.status === 'done' && analysis.results.length ? '<p class="game-analysis-footnote">A análise para no primeiro desvio de cada partida. Sair do repertório não significa necessariamente cometer um erro: significa apenas que a partida deixou a preparação cadastrada.</p>' : '');
+  bindStockfishPanel();
+  $('#view-root').querySelectorAll('[data-stockfish-game-fen]').forEach(button => button.addEventListener('click', () => runStockfishAnalysis(button.dataset.stockfishGameFen, button.dataset.stockfishGameLabel)));
   $('#game-analysis-username')?.addEventListener('input', event => {
     state.gameAnalysis.targetUsername = event.target.value.trim();
   });
