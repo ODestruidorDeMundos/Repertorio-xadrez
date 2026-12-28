@@ -160,7 +160,7 @@ export function scanBlindSpots(graph, {
     if (current.probability <= previous + 1e-9) continue;
     bestProbability.set(node.key, current.probability);
 
-    const sideToMove = String(node.fen).trim().split(/\\s+/)[1];
+    const sideToMove = String(node.fen).trim().split(/\s+/)[1];
     const edges = node.edges ?? [];
     const moves = getMoveStats(readStats(statsByFen, node.fen));
     if (!moves) {
