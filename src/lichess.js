@@ -113,7 +113,6 @@ async function fetchExplorerEndpoint(path, params) {
 
 export async function fetchLichessOpeningStats(fen, { ratings = [2000, 2200, 2500], speeds = ['rapid', 'classical'] } = {}) {
   return fetchExplorerEndpoint('/lichess', {
-    variant: 'standard',
     fen,
     ratings: ratings.join(','),
     speeds: speeds.join(',')
