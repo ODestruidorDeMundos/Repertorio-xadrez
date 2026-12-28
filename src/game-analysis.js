@@ -44,7 +44,8 @@ function gameIdentity(game, playerColor) {
     event: headers.Event ?? 'Partida Lichess',
     opponent: opponent || 'Adversário desconhecido',
     result: playerResult,
-    playerColor
+    playerColor,
+    moves: game.moves ?? []
   };
 }
 
