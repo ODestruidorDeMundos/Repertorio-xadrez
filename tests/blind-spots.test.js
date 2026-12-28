@@ -247,6 +247,32 @@ describe('blind spot detector', () => {
     expect(result.blindSpots).toEqual([]);
   });
 
+  it('does not enter a Lichess-only continuation when an earlier opponent position has no snapshot', () => {
+    // Reproduces the reported pattern: after 2...h6 3.d4, a later
+    // ...exd4 result must not be scanned if the preceding opponent node
+    // (where ...h6 would have been considered) has no Lichess statistics.
+    const afterNf3 = new Chess();
+    afterNf3.move('e4'); afterNf3.move('e5'); afterNf3.move('Nf3');
+    const root = node('after-2-Nf3', afterNf3.fen());
+    const afterH6 = new Chess(afterNf3.fen()); afterH6.move('h6');
+    const afterH6Node = node('after-h6', afterH6.fen());
+    const afterD4 = new Chess(afterH6.fen()); afterD4.move('d4');
+    const afterD4Node = node('after-d4', afterD4.fen());
+    root.edges.push(edge('h7h6', 'h6', afterH6Node));
+    afterH6Node.edges.push(edge('d2d4', 'd4', afterD4Node));
+
+    const stats = new Map([[
+      afterD4.fen().split(' ').slice(0, 4).join(' '),
+      { total: 100, moves: [{ uci: 'e5d4', san: 'exd4', games: 65 }] }
+    ]]);
+    const result = scanBlindSpots(
+      { roots: [root], nodes: [root, afterH6Node, afterD4Node] },
+      { statsByFen: stats, repertoireColor: 'white' }
+    );
+    expect(result.blindSpots).toEqual([]);
+    expect(result.missingStatistics).toBe(1);
+  });
+
   it('normalizes probability across the learner\'s saved alternatives', () => {
     const rootChess = new Chess();
     rootChess.move('e4');
