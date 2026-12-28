@@ -691,3 +691,20 @@ footer{background:#0d0f11;border-color:#292e33}
 .stockfish-telemetry span{display:grid;gap:4px;padding:8px;border:1px solid #39443d;border-radius:6px;background:#171e19;color:#9eaa9f;font-size:8px}
 .stockfish-telemetry strong{color:#e0ebdc;font:700 10px 'DM Mono',monospace;overflow-wrap:anywhere}
 @media(max-width:560px){.stockfish-telemetry{grid-template-columns:repeat(2,minmax(0,1fr))}.stockfish-variation summary{font-size:10px}}
+
+
+/* Compact, collapsible Stockfish dock beside the board and game analysis. */
+.stockfish-dock{margin-top:10px;border:1px solid #52684d;border-radius:9px;background:#1b241e;overflow:hidden}
+.stockfish-dock-summary{display:flex;align-items:center;gap:10px;min-height:42px;padding:9px 12px;cursor:pointer;list-style:none;color:#dcebd6}
+.stockfish-dock-summary::-webkit-details-marker{display:none}
+.stockfish-dock-summary::after{content:"";width:7px;height:7px;margin-left:auto;border-right:2px solid #a8c69a;border-bottom:2px solid #a8c69a;transform:rotate(45deg);transition:transform .15s}
+.stockfish-dock[open]>.stockfish-dock-summary::after{transform:rotate(225deg)}
+.stockfish-dock-title{font:700 11px Manrope,sans-serif;white-space:nowrap}
+.stockfish-dock-score{padding:4px 7px;border-radius:5px;background:#29392b;color:#d4edc8;font:700 11px 'DM Mono',monospace}
+.stockfish-dock-hint{color:#9eaa9f;font-size:9px;white-space:nowrap}
+.stockfish-dock>.stockfish-panel{margin:0;border:0;border-top:1px solid #40513f;border-radius:0}
+@media(max-width:560px){
+ .stockfish-dock-summary{gap:7px;padding:9px 10px}
+ .stockfish-dock-title{font-size:10px}
+ .stockfish-dock-hint{font-size:8px}
+}
