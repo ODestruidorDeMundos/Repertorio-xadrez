@@ -632,3 +632,10 @@ footer{background:#0d0f11;border-color:#292e33}
  .game-analysis-row-top{align-items:flex-start;flex-direction:column}
  .game-analysis-status{align-self:flex-start}
 }
+
+.game-analysis-controls input{flex:1;min-width:180px;min-height:40px;padding:9px 11px;border:1px solid var(--line);border-radius:7px;background:var(--panel2);color:inherit;font:12px Inter,ui-sans-serif,sans-serif}
+.game-analysis-controls input::placeholder{color:var(--muted);opacity:.8}
+.game-analysis-account-controls>label:first-child{flex-basis:100%}
+@media(max-width:560px){
+ .game-analysis-controls input{grid-column:1/-1;width:100%;min-width:0}
+}
