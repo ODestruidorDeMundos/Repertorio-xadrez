@@ -63,7 +63,7 @@ jobs:
       - name: Executar testes da V5
         run: npm test --prefix v5-src
 
-      - name: Compilar versão estável e prévia V4
+      - name: Compilar versão estável e prévias V4/V5
         env:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
