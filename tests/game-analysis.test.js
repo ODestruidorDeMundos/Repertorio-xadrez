@@ -1,0 +1,87 @@
+import { describe, expect, it } from 'vitest';
+import { Chess } from 'chess.js';
+import { analyzeLichessGames } from '../src/game-analysis.js';
+
+function makeGame(username, sanMoves, playerColor = 'w') {
+  const chess = new Chess();
+  const moves = [];
+  for (const san of sanMoves) {
+    const before = chess.fen();
+    const played = chess.move(san);
+    moves.push({
+      san: played.san,
+      uci: played.from + played.to + (played.promotion ?? ''),
+      color: played.color,
+      before,
+      after: chess.fen()
+    });
+  }
+  return {
+    headers: {
+      White: playerColor === 'w' ? username : 'Opponent',
+      Black: playerColor === 'b' ? username : 'Opponent',
+      Result: '*',
+      UTCDate: '2026.12.28'
+    },
+    moves
+  };
+}
+
+function position(repertoireId, fen, uci, san = uci) {
+  return { id: repertoireId + '-' + uci, repertoireId, fen, acceptedMoves: [{ uci, san }] };
+}
+
+describe('Lichess game repertoire analysis', () => {
+  it('recognizes an opponent deviation when the resulting position has no player card', () => {
+    const game = makeGame('player', ['e4', 'e5', 'Nf3', 'd6']);
+    const positions = [
+      position('white', game.moves[0].before, game.moves[0].uci, 'e4'),
+      position('white', game.moves[2].before, game.moves[2].uci, 'Nf3')
+    ];
+    const [result] = analyzeLichessGames([game], [{ id: 'white', name: 'Brancas', color: 'w' }], positions, 'player');
+    expect(result.status).toBe('deviation');
+    expect(result.deviation.actor).toBe('opponent');
+    expect(result.deviation.san).toBe('d6');
+  });
+
+  it('recognizes a deviation by the player when their move is not accepted', () => {
+    const game = makeGame('player', ['d4', 'd5']);
+    const positions = [position('white', game.moves[0].before, 'e2e4', 'e4')];
+    const [result] = analyzeLichessGames([game], [{ id: 'white', name: 'Brancas', color: 'w' }], positions, 'player');
+    expect(result.status).toBe('deviation');
+    expect(result.deviation.actor).toBe('player');
+    expect(result.deviation.san).toBe('d4');
+    expect(result.deviation.expectedMoves[0].san).toBe('e4');
+  });
+
+  it('marks a game as covered when every player move is in the repertoire', () => {
+    const game = makeGame('player', ['e4', 'e5', 'Nf3', 'Nc6']);
+    const positions = [
+      position('white', game.moves[0].before, game.moves[0].uci, 'e4'),
+      position('white', game.moves[2].before, game.moves[2].uci, 'Nf3')
+    ];
+    const [result] = analyzeLichessGames([game], [{ id: 'white', name: 'Brancas', color: 'w' }], positions, 'player');
+    expect(result.status).toBe('covered');
+  });
+
+  it('combines applicable repertoires but ignores archived and opposite-color repertoires', () => {
+    const game = makeGame('player', ['d4', 'd5'], 'b');
+    const positions = [
+      position('black', game.moves[1].before, game.moves[1].uci, 'd5'),
+      position('white', game.moves[0].before, 'e2e4', 'e4')
+    ];
+    const repertoires = [
+      { id: 'black', name: 'Negras', color: 'b' },
+      { id: 'archived', name: 'Antigo', color: 'b', archived: true },
+      { id: 'white', name: 'Brancas', color: 'w' }
+    ];
+    const [result] = analyzeLichessGames([game], repertoires, positions, 'player');
+    expect(result.status).toBe('covered');
+  });
+
+  it('reports when no repertoire matches the player color', () => {
+    const game = makeGame('player', ['e4'], 'b');
+    const [result] = analyzeLichessGames([game], [{ id: 'white', name: 'Brancas', color: 'w' }], [], 'player');
+    expect(result.status).toBe('no-repertoire');
+  });
+});
