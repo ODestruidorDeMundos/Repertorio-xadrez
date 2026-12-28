@@ -67,7 +67,10 @@ export function parseLichessPgnGames(source) {
       before: move.before,
       after: move.after
     }));
-    if (moves.length) games.push({ id: gameIdentity({ headers }, 'w').id, headers, moves });
+    if (moves.length) {
+      const identity = gameIdentity({ headers }, 'w');
+      games.push({ ...identity, headers, moves });
+    }
   }
   return games;
 }
