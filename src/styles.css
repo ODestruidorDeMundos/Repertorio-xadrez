@@ -708,3 +708,5 @@ footer{background:#0d0f11;border-color:#292e33}
  .stockfish-dock-title{font-size:10px}
  .stockfish-dock-hint{font-size:8px}
 }
+
+.stockfish-advantage{display:block;margin-top:4px;font-weight:600;color:var(--text-secondary,#64748b)}
