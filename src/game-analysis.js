@@ -20,7 +20,7 @@ function gameIdentity(game, playerColor) {
   const headers = game.headers ?? {};
   const opponent = playerColor === 'w' ? headers.Black : headers.White;
   const result = String(headers.Result ?? '*');
-  const playerResult = result === '1-0' ? (playerColor === 'w' ? 'Vitória' : 'Derrota')
+  const playerResult = !playerColor ? '—' : result === '1-0' ? (playerColor === 'w' ? 'Vitória' : 'Derrota')
     : result === '0-1' ? (playerColor === 'b' ? 'Vitória' : 'Derrota')
       : result === '1/2-1/2' ? 'Empate' : 'Em andamento';
   return {
