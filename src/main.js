@@ -136,7 +136,7 @@ function stockfishPanelMarkup(fen, label = 'Posição atual') {
 }
 async function runStockfishAnalysis(fen, label) {
   if (!fen || ['loading','analyzing'].includes(state.stockfish.status)) return;
-  state.stockfish = { ...state.stockfish, status: 'loading', fen, label, result: null, progress: null, error: '' };
+  state.stockfish = { ...state.stockfish, status: 'loading', fen, label, result: null, progress: null, error: '', panelOpen: true };
   if (state.view === 'explorer') renderExplorer(); else if (state.view === 'games') renderGamesAnalysis();
   try {
     state.stockfish.status = 'analyzing';
