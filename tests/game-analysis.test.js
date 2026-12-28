@@ -103,7 +103,7 @@ describe('Lichess game repertoire analysis', () => {
       '[Result "*"]',
       '',
       '1. d4 d5 *'
-    ].join('\\n');
+    ].join('\n');
     const games = parseLichessPgnGames(pgn);
     expect(games).toHaveLength(2);
     expect(games[0].id).toBe('abc123');
