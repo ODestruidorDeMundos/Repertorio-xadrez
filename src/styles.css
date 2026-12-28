@@ -673,3 +673,21 @@ footer{background:#0d0f11;border-color:#292e33}
 .stockfish-panel-toggle{margin-left:auto;flex:0 0 auto}
 .stockfish-panel-heading{align-items:center}
 @media(max-width:560px){.stockfish-quick-toggle{margin-inline:0}.stockfish-panel-heading{flex-wrap:wrap}.stockfish-panel-toggle{margin-left:0}}
+
+
+/* Expanded Stockfish analysis: ranked lines, repertoire match and engine telemetry. */
+.stockfish-repertoire-check{display:grid;gap:4px;padding:10px 11px;border:1px solid #52684d;border-radius:7px;background:#202b23}
+.stockfish-repertoire-check strong{font-size:11px;color:#c8e7b8}
+.stockfish-repertoire-check small{font-size:9px;color:#aab6aa;line-height:1.45}
+.stockfish-repertoire-check.is-new{border-color:#66513c;background:#29241e}
+.stockfish-repertoire-check.is-new strong{color:#f0c18b}
+.stockfish-variations{display:grid;gap:6px}
+.stockfish-section-title{color:#aab6aa;font:9px 'DM Mono',monospace;letter-spacing:.7px}
+.stockfish-variation{padding:8px 10px;border:1px solid #3d4b40;border-radius:7px;background:#171e19}
+.stockfish-variation summary{display:flex;justify-content:space-between;align-items:center;gap:10px;color:#e5eee1;font:11px 'DM Mono',monospace;cursor:pointer;list-style-position:inside}
+.stockfish-variation summary strong{color:#d8efc9;white-space:nowrap}
+.stockfish-variation p{margin:8px 0 1px;padding-top:7px;border-top:1px solid #354237;color:#c3d0c3;font:11px/1.7 'DM Mono',monospace;overflow-wrap:anywhere}
+.stockfish-telemetry{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.stockfish-telemetry span{display:grid;gap:4px;padding:8px;border:1px solid #39443d;border-radius:6px;background:#171e19;color:#9eaa9f;font-size:8px}
+.stockfish-telemetry strong{color:#e0ebdc;font:700 10px 'DM Mono',monospace;overflow-wrap:anywhere}
+@media(max-width:560px){.stockfish-telemetry{grid-template-columns:repeat(2,minmax(0,1fr))}.stockfish-variation summary{font-size:10px}}
