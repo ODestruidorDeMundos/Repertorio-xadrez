@@ -84,4 +84,33 @@ describe('Lichess game repertoire analysis', () => {
     const [result] = analyzeLichessGames([game], [{ id: 'white', name: 'Brancas', color: 'w' }], [], 'player');
     expect(result.status).toBe('no-repertoire');
   });
+  it('parses multiple Lichess PGN games and preserves move positions', () => {
+    const pgn = [
+      '[Event "Rated Rapid game"]',
+      '[Site "https://lichess.org/abc123"]',
+      '[Date "2026.12.28"]',
+      '[White "player"]',
+      '[Black "opponent"]',
+      '[Result "*"]',
+      '',
+      '1. e4 e5 2. Nf3 *',
+      '',
+      '[Event "Rated Blitz game"]',
+      '[Site "https://lichess.org/def456"]',
+      '[Date "2026.12.27"]',
+      '[White "opponent"]',
+      '[Black "player"]',
+      '[Result "*"]',
+      '',
+      '1. d4 d5 *'
+    ].join('\\n');
+    const games = parseLichessPgnGames(pgn);
+    expect(games).toHaveLength(2);
+    expect(games[0].id).toBe('abc123');
+    expect(games[0].moves[0].uci).toBe('e2e4');
+    expect(games[0].moves[0].before).toContain(' w ');
+    expect(games[1].headers.Black).toBe('player');
+    expect(games[1].moves[1].after).toContain(' w ');
+  });
+
 });
