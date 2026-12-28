@@ -33,7 +33,7 @@ function position(repertoireId, fen, uci, san = uci) {
 
 describe('Lichess game repertoire analysis', () => {
   it('recognizes an opponent deviation when the resulting position has no player card', () => {
-    const game = makeGame('player', ['e4', 'e5', 'Nf3', 'd6']);
+    const game = makeGame('player', ['e4', 'e5', 'Nf3', 'd6', 'Bc4']);
     const positions = [
       position('white', game.moves[0].before, game.moves[0].uci, 'e4'),
       position('white', game.moves[2].before, game.moves[2].uci, 'Nf3')
