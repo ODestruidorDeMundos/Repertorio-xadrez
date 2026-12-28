@@ -1331,7 +1331,7 @@ function renderGamesAnalysis() {
       : item.status === 'covered'
         ? '<div class="game-analysis-detail"><span>Todos os seus lances permaneceram dentro das respostas cadastradas.</span></div>'
         : '<div class="game-analysis-detail"><span>Não foi possível comparar esta partida com um repertório ativo da cor correspondente.</span></div>';
-    const link = item.id ? '<a class="game-analysis-link" href="https://lichess.org/' + encodeURIComponent(item.id) + '" target="_blank" rel="noopener noreferrer">Abrir partida ↗</a>' : '';
+    const link = item.url ? '<a class="game-analysis-link" href="' + escapeHtml(item.url) + '" target="_blank" rel="noopener noreferrer">Abrir partida ↗</a>' : '';
     return '<article class="game-analysis-row"><div class="game-analysis-row-top"><div><strong>' + escapeHtml(item.opponent) + '</strong><small>' + escapeHtml(date) + ' · ' + side + ' · ' + escapeHtml(item.result) + '</small></div>' + result + '</div>' + deviation + '<div class="game-analysis-row-footer">' + escapeHtml(item.event) + link + '</div></article>';
   }).join('');
   const resultsMarkup = analysis.status === 'done'
