@@ -5,8 +5,8 @@
   "type": "module",
   "description": "Treinador de repertório de xadrez com repetição espaçada FSRS.",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
+    "dev": "node scripts/copy-stockfish.js --public && vite",
+    "build": "vite build && node scripts/copy-stockfish.js",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest"
@@ -15,7 +15,8 @@
     "@echecs/pgn": "^5.0.0",
     "chess.js": "^1.4.0",
     "ts-fsrs": "^6.0.1",
-    "@supabase/supabase-js": "^2.57.0"
+    "@supabase/supabase-js": "^2.57.0",
+    "stockfish": "19.0.2"
   },
   "devDependencies": {
     "vite": "^6.0.0",
