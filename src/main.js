@@ -19,7 +19,7 @@ import { findExpansionSuggestions, mergeExpansionSuggestion } from './expansion-
 import { selectExplorerPositions, aggregateExplorerPositions } from './explorer-scope.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], studyCards: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, explorerScopeColor: 'single', explorerScopeIds: [], lastRatedReview: null, gameAnalysis: { status: 'idle', busy: false, limit: 50, username: '', results: [], error: '' } };
+const state = { view: 'study', positions: [], studyCards: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, explorerScopeColor: 'single', explorerScopeIds: [], lastRatedReview: null, gameAnalysis: { status: 'idle', busy: false, limit: 50, username: '', targetUsername: '', results: [], error: '' } };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 
 function toast(message) {
@@ -1341,13 +1341,17 @@ function renderGamesAnalysis() {
     : '';
   $('#view-root').innerHTML =
     '<section class="card game-analysis-intro"><div class="eyebrow">LICHESS · ANÁLISE DE PARTIDAS</div><h2>Seu repertório na prática.</h2><p>Compare suas partidas recentes com os repertórios ativos. A análise identifica o primeiro lance em que você ou o adversário saiu da preparação.</p>' +
-    '<div class="game-analysis-controls"><label for="game-analysis-limit">PARTIDAS RECENTES</label><select id="game-analysis-limit"><option value="20" ' + (analysis.limit === 20 ? 'selected' : '') + '>20 partidas</option><option value="50" ' + (analysis.limit === 50 ? 'selected' : '') + '>50 partidas</option><option value="100" ' + (analysis.limit === 100 ? 'selected' : '') + '>100 partidas</option></select><button class="button" id="run-game-analysis" ' + (!connected || analysis.busy ? 'disabled' : '') + '>' + (analysis.busy ? 'Analisando…' : 'Analisar minhas partidas') + '</button></div>' +
+    '<div class="game-analysis-controls game-analysis-account-controls"><label for="game-analysis-username">USUÁRIO DA LICHESS</label><input id="game-analysis-username" type="text" maxlength="30" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Sua conta conectada" value="' + escapeHtml(analysis.targetUsername) + '"><label for="game-analysis-limit">PARTIDAS RECENTES</label><select id="game-analysis-limit"><option value="20" ' + (analysis.limit === 20 ? 'selected' : '') + '>20 partidas</option><option value="50" ' + (analysis.limit === 50 ? 'selected' : '') + '>50 partidas</option><option value="100" ' + (analysis.limit === 100 ? 'selected' : '') + '>100 partidas</option></select><button class="button" id="run-game-analysis" ' + (!connected || analysis.busy ? 'disabled' : '') + '> ' + (analysis.busy ? 'Analisando…' : 'Analisar partidas') + '</button></div>' +
+    '<p class="game-analysis-notice">Deixe o campo vazio para usar a conta conectada ou informe outro usuário público da Lichess. A conexão atual não será alterada.</p>' +
     (!connected ? '<p class="game-analysis-notice">Conecte sua conta Lichess pelo botão no topo para buscar suas partidas.</p>' : '') +
-    (analysis.username ? '<p class="game-analysis-notice">Conta: <strong>' + escapeHtml(analysis.username) + '</strong></p>' : '') +
+    (analysis.username ? '<p class="game-analysis-notice">Partidas de: <strong>' + escapeHtml(analysis.username) + '</strong></p>' : '') +
     (analysis.error ? '<p class="game-analysis-error">' + escapeHtml(analysis.error) + '</p>' : '') +
     '</section>' +
     (analysis.busy ? '<div class="empty-state"><div class="empty-icon">♟</div><h2>Analisando suas partidas…</h2><p>Buscando os jogos na Lichess e comparando os lances com seus repertórios.</p></div>' : resultsMarkup) +
     (analysis.status === 'done' && analysis.results.length ? '<p class="game-analysis-footnote">A análise para no primeiro desvio de cada partida. Sair do repertório não significa necessariamente cometer um erro: significa apenas que a partida deixou a preparação cadastrada.</p>' : '');
+  $('#game-analysis-username')?.addEventListener('input', event => {
+    state.gameAnalysis.targetUsername = event.target.value.trim();
+  });
   $('#game-analysis-limit')?.addEventListener('change', event => {
     const value = Number(event.target.value);
     if ([20, 50, 100].includes(value)) state.gameAnalysis.limit = value;
@@ -1362,15 +1366,19 @@ async function runLichessGameAnalysis() {
   state.gameAnalysis.status = 'loading';
   renderGamesAnalysis();
   try {
-    const account = await fetchLichessAccount();
-    const pgn = await fetchLichessGames(account.username, { max: state.gameAnalysis.limit });
+    const requestedUsername = String(state.gameAnalysis.targetUsername ?? '').trim();
+    if (requestedUsername && !/^[a-zA-Z0-9_-]{2,30}$/.test(requestedUsername)) {
+      throw new Error('Informe um nome de usuário Lichess válido (2 a 30 letras, números, _ ou -).');
+    }
+    const targetUsername = requestedUsername || (await fetchLichessAccount()).username;
+    const pgn = await fetchLichessGames(targetUsername, { max: state.gameAnalysis.limit });
     const games = parseLichessPgnGames(pgn);
-    const results = analyzeLichessGames(games, state.repertoires, state.allPositions ?? [], account.username);
+    const results = analyzeLichessGames(games, state.repertoires, state.allPositions ?? [], targetUsername);
     state.gameAnalysis = {
       ...state.gameAnalysis,
       busy: false,
       status: 'done',
-      username: account.username,
+      username: targetUsername,
       results,
       error: ''
     };
