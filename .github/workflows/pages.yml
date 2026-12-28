@@ -68,9 +68,16 @@ jobs:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
         run: |
-          npm run build --prefix main-src -- --base=/Repertorio-xadrez/
-          npm run build --prefix v4-src -- --base=/Repertorio-xadrez/v4-preview/
-          npm run build --prefix v5-src -- --base=/Repertorio-xadrez/v5-preview/
+          cd main-src
+          npx vite build --base=/Repertorio-xadrez/
+          node scripts/copy-stockfish.js
+          cd ../v4-src
+          npx vite build --base=/Repertorio-xadrez/v4-preview/
+          node scripts/copy-stockfish.js
+          cd ../v5-src
+          npx vite build --base=/Repertorio-xadrez/v5-preview/
+          node scripts/copy-stockfish.js
+          cd ..
           mkdir -p site/v4-preview site/v5-preview
           cp -a main-src/dist/. site/
           cp -a v4-src/dist/. site/v4-preview/
