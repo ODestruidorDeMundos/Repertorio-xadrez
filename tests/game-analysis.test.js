@@ -107,6 +107,7 @@ describe('Lichess game repertoire analysis', () => {
     const games = parseLichessPgnGames(pgn);
     expect(games).toHaveLength(2);
     expect(games[0].id).toBe('abc123');
+    expect(games[0].url).toBe('https://lichess.org/abc123');
     expect(games[0].moves[0].uci).toBe('e2e4');
     expect(games[0].moves[0].before).toContain(' w ');
     expect(games[1].headers.Black).toBe('player');
