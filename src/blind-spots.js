@@ -46,7 +46,11 @@ function getMoveStats(snapshot) {
   const normalized = moves.map(move => ({ ...move, uci: String(move.uci ?? ''), games: moveCount(move) }))
     .filter(move => move.uci && move.games > 0);
   const reportedTotal = Number(snapshot.total) || (Number(snapshot.white) + Number(snapshot.draws) + Number(snapshot.black));
-  const total = reportedTotal > 0 ? reportedTotal : normalized.reduce((sum, move) => sum + move.games, 0);
+  const listedTotal = normalized.reduce((sum, move) => sum + move.games, 0);
+  // The API's position total can be smaller than the sum of listed moves in
+  // partial/inconsistent snapshots. Use the larger denominator so displayed
+  // frequencies and propagated probability mass never exceed 100%.
+  const total = reportedTotal > 0 ? Math.max(reportedTotal, listedTotal) : listedTotal;
   if (!total) return null;
   return normalized.map(move => ({ ...move, frequency: move.games / total }));
 }
@@ -156,22 +160,31 @@ export function scanBlindSpots(graph, {
     if (current.probability <= previous + 1e-9) continue;
     bestProbability.set(node.key, current.probability);
 
-    const sideToMove = String(node.fen).trim().split(/\s+/)[1];
+    const sideToMove = String(node.fen).trim().split(/\\s+/)[1];
     const edges = node.edges ?? [];
+    const moves = getMoveStats(readStats(statsByFen, node.fen));
+    if (!moves) {
+      // Without a snapshot we cannot estimate the opponent's distribution or
+      // the learner's relative choice among saved alternatives. Stop here:
+      // following arbitrary PGN edges would manufacture unsupported paths.
+      missingStatistics++;
+      continue;
+    }
+    scannedPositions++;
+    const moveByUci = new Map(moves.map(move => [
+      canonicalMoveUci(node.fen, move.uci), move
+    ]));
+
     if (opponentColors.has(sideToMove)) {
-      const moves = getMoveStats(readStats(statsByFen, node.fen));
       const coveredMoves = repertoireMovesByFen.get(normalizeFen(node.fen)) ?? new Set();
-      if (!moves) {
-        missingStatistics++;
-        for (const edge of edges) queue.push({ node: edge.target, probability: current.probability, path: [...current.path, edge.san] });
-        continue;
-      }
-      scannedPositions++;
       for (const move of moves) {
         const occurrenceProbability = current.probability * move.frequency;
         const normalizedMoveUci = canonicalMoveUci(node.fen, move.uci);
-        const coveredEdges = edges.filter(edge => canonicalMoveUci(node.fen, edge.uci) === normalizedMoveUci);
-        if (!coveredMoves.has(normalizedMoveUci) && (move.frequency >= minMoveFrequency || occurrenceProbability >= minReachProbability)) {
+        const coveredEdges = edges.filter(edge =>
+          canonicalMoveUci(node.fen, edge.uci) === normalizedMoveUci
+        );
+        if (!coveredMoves.has(normalizedMoveUci) &&
+            (move.frequency >= minMoveFrequency || occurrenceProbability >= minReachProbability)) {
           blindSpots.push({
             fen: node.fen,
             nodeKey: node.key,
@@ -187,25 +200,38 @@ export function scanBlindSpots(graph, {
             path: current.path
           });
         }
+        // Only continue through a move that is both in the saved repertoire
+        // and present in this exact Lichess/Masters snapshot. A missing move
+        // is a blind-spot leaf, never a gateway to an invented continuation.
         for (const edge of coveredEdges) {
-          queue.push({ node: edge.target, probability: occurrenceProbability, path: [...current.path, edge.san] });
-        }
-      }
-      // Do not invent a probability for a move absent from the statistics.
-      for (const edge of edges) {
-        if (!moves.some(move => canonicalMoveUci(node.fen, move.uci) === canonicalMoveUci(node.fen, edge.uci))) {
-          queue.push({ node: edge.target, probability: current.probability, path: [...current.path, edge.san] });
+          queue.push({
+            node: edge.target,
+            probability: occurrenceProbability,
+            path: [...current.path, edge.san]
+          });
         }
       }
     } else {
-      // The learner chooses among their repertoire moves; each branch remains
-      // a possible route, without pretending those choices are equally likely.
-      for (const edge of edges) {
-        queue.push({ node: edge.target, probability: current.probability, path: [...current.path, edge.san] });
+      // On the learner's turn, distribute probability only among saved
+      // repertoire edges represented in this snapshot. Normalize their
+      // frequencies within the saved choices, as the coverage estimator does.
+      const savedEdges = edges.map(edge => ({
+        edge,
+        uci: canonicalMoveUci(node.fen, edge.uci),
+        move: moveByUci.get(canonicalMoveUci(node.fen, edge.uci))
+      })).filter(item => item.move && repertoireMovesByFen
+        .get(normalizeFen(node.fen))?.has(item.uci));
+      const savedTotal = savedEdges.reduce((sum, item) => sum + item.move.games, 0);
+      if (!savedTotal) continue;
+      for (const item of savedEdges) {
+        queue.push({
+          node: item.edge.target,
+          probability: current.probability * item.move.games / savedTotal,
+          path: [...current.path, item.edge.san]
+        });
       }
     }
   }
-
   blindSpots.sort((a, b) => b.occurrenceProbability - a.occurrenceProbability || b.frequency - a.frequency || b.games - a.games);
   return {
     blindSpots: blindSpots.slice(0, Math.max(1, maxResults)),
