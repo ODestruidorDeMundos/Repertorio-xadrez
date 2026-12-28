@@ -1,4 +1,4 @@
-name: Publicar demo estável + prévia V4
+name: Publicar demo estável + prévias V4 e V5
 
 on:
   push:
@@ -6,6 +6,7 @@ on:
       - main
       - feat/v3-fsrs-trainer
       - feat/v4-atomic-fsrs-review
+      - feat/v5-multi-repertoire-explorer
   workflow_dispatch:
 
 permissions:
@@ -36,6 +37,12 @@ jobs:
           ref: feat/v4-atomic-fsrs-review
           path: v4-src
 
+      - name: Baixar versão candidata da V5
+        uses: actions/checkout@v4
+        with:
+          ref: feat/v5-multi-repertoire-explorer
+          path: v5-src
+
       - name: Configurar GitHub Pages
         uses: actions/configure-pages@v5
 
@@ -48,20 +55,31 @@ jobs:
         run: |
           npm ci --prefix main-src
           npm ci --prefix v4-src
+          npm ci --prefix v5-src
 
       - name: Executar testes da V4
         run: npm test --prefix v4-src
 
-      - name: Compilar versão estável e prévia V4
+      - name: Executar testes da V5
+        run: npm test --prefix v5-src
+
+      - name: Compilar versão estável e prévias V4/V5
         env:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
         run: |
-          npm run build --prefix main-src -- --base=/Repertorio-xadrez/
-          npm run build --prefix v4-src -- --base=/Repertorio-xadrez/v4-preview/
-          mkdir -p site/v4-preview
+          cd main-src
+          npx vite build --base=/Repertorio-xadrez/
+          cd ../v4-src
+          npx vite build --base=/Repertorio-xadrez/v4-preview/
+          cd ../v5-src
+          npx vite build --base=/Repertorio-xadrez/v5-preview/
+          node scripts/copy-stockfish.js
+          cd ..
+          mkdir -p site/v4-preview site/v5-preview
           cp -a main-src/dist/. site/
           cp -a v4-src/dist/. site/v4-preview/
+          cp -a v5-src/dist/. site/v5-preview/
 
       - name: Preparar artefato do Pages
         uses: actions/upload-pages-artifact@v3

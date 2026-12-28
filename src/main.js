@@ -8,16 +8,19 @@ import { ensureMoveCards, flattenStudyCards, reviewedMoveCardSnapshot, restoreMo
 import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
 import { buildExplorerGraph, countUniqueExplorerPositions, findExplorerMoveEdges, formatExplorerMoveLabel } from './explorer.js';
 import { buildPerformanceStats } from './performance.js';
-import { beginLichessLogin, completeLichessLogin, signOutLichess, isLichessConnected } from './lichess.js';
+import { beginLichessLogin, completeLichessLogin, signOutLichess, isLichessConnected, fetchLichessAccount, fetchLichessGames } from './lichess.js';
+import { parseLichessPgnGames, analyzeLichessGames } from './game-analysis.js';
 import { getLichessStatsCached, ratingsForMinimum } from './lichess-cache.js';
 import { scanBlindSpots, formatProbability } from './blind-spots.js';
 import { calculateRepertoireCoverage, findLargestCoverageDrops } from './repertoire-coverage.js';
 import { scopeExplorerGraph } from './analysis-scope.js';
 import { findSharedTranspositions, mergeSharedMove, classifySharedBlindSpots } from './shared-transpositions.js';
 import { findExpansionSuggestions, mergeExpansionSuggestion } from './expansion-suggestions.js';
+import { selectExplorerPositions, aggregateExplorerPositions } from './explorer-scope.js';
+import { analyzeStockfishPosition, stopStockfishAnalysis, describeStockfishEvaluation } from './stockfish.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], studyCards: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, lastRatedReview: null };
+const state = { view: 'study', positions: [], studyCards: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, explorerScopeColor: 'single', explorerScopeIds: [], lastRatedReview: null, gameAnalysis: { status: 'idle', busy: false, limit: 50, username: '', targetUsername: '', results: [], error: '' }, stockfish: { status: 'idle', fen: '', label: '', depth: 14, result: null, progress: null, error: '', panelOpen: false, comparisonPositions: null } };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 
 function toast(message) {
@@ -74,6 +77,105 @@ function escapeHtml(value) {
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   })[char]);
 }
+
+function stockfishPanelMarkup(fen, label = 'Posição atual', comparisonPositions = null) {
+  if (!fen) return '';
+  if (state.stockfish.fen !== fen || state.stockfish.label !== label) {
+    state.stockfish = { ...state.stockfish, fen, label };
+  }
+  if (Array.isArray(comparisonPositions)) state.stockfish = { ...state.stockfish, comparisonPositions };
+  const engine = state.stockfish;
+  const busy = engine.status === 'loading' || engine.status === 'analyzing';
+  const result = engine.result;
+  const formatScore = item => item?.mate !== null && item?.mate !== undefined
+    ? 'M' + Math.abs(item.mate)
+    : item?.cp !== null && item?.cp !== undefined
+      ? (item.cp > 0 ? '+' : '') + (item.cp / 100).toFixed(2).replace('.', ',')
+      : '—';
+  const score = result
+    ? (result.mate !== null && result.mate !== undefined
+      ? 'Mate em ' + Math.abs(result.mate) + (result.mate < 0 ? ' (Pretas)' : ' (Brancas)')
+      : result.scoreCp !== null && result.scoreCp !== undefined
+        ? (result.scoreCp > 0 ? '+' : '') + (result.scoreCp / 100).toFixed(2).replace('.', ',') + ' peões'
+        : '—')
+    : '';
+  const progress = engine.progress
+    ? 'Profundidade ' + engine.progress.depth
+      + (engine.progress.nodes ? ' · ' + engine.progress.nodes.toLocaleString('pt-BR') + ' posições' : '')
+      + (engine.progress.timeMs ? ' · ' + (engine.progress.timeMs / 1000).toFixed(1).replace('.', ',') + ' s' : '')
+    : '';
+  const matchingPositions = (engine.comparisonPositions ?? state.positions ?? []).filter(position => {
+    const positionFen = position.fen ?? position.positionKey;
+    return positionFen && normalizeFen(positionFen) === normalizeFen(fen);
+  });
+  const repertoireMoves = new Set(matchingPositions.flatMap(position =>
+    (position.acceptedMoves ?? []).map(move => String(move.uci ?? '').toLowerCase())
+      .concat(position.expectedUci ? [String(position.expectedUci).toLowerCase()] : [])
+  ));
+  const bestIsInRepertoire = result?.bestMove && repertoireMoves.has(String(result.bestMove).toLowerCase());
+  const comparison = result
+    ? '<div class="stockfish-repertoire-check ' + (bestIsInRepertoire ? 'is-covered' : 'is-new') + '"><strong>' + (bestIsInRepertoire ? '✓ Melhor lance já está no repertório' : '＋ Melhor lance ainda não está cadastrado') + '</strong><small>' + (matchingPositions.length ? 'Comparação feita com ' + matchingPositions.length + ' posição(ões) correspondente(s) dos seus repertórios.' : 'Não há posição correspondente cadastrada para comparar.') + '</small></div>'
+    : '';
+  const variations = result?.variations?.length
+    ? '<div class="stockfish-variations"><div class="stockfish-section-title">MELHORES CONTINUAÇÕES</div>' + result.variations.slice(0, 3).map((item, index) =>
+        '<details class="stockfish-variation" ' + (index === 0 ? 'open' : '') + '><summary><span>' + (index + 1) + '. ' + escapeHtml(item.pv[0] ?? '—') + '</span><strong>' + escapeHtml(formatScore(item)) + '</strong></summary><p>' + escapeHtml(item.pv.join(' ') || 'Variação indisponível') + '</p></details>'
+      ).join('') + '</div>'
+    : '';
+  const telemetry = result
+    ? '<div class="stockfish-telemetry"><span>Profundidade <strong>' + result.depth + '</strong></span><span>Posições <strong>' + (result.nodes ?? 0).toLocaleString('pt-BR') + '</strong></span><span>Tempo <strong>' + ((result.timeMs ?? 0) / 1000).toFixed(1).replace('.', ',') + ' s</strong></span><span>Velocidade <strong>' + (result.nps ?? 0).toLocaleString('pt-BR') + '/s</strong></span></div>'
+    : '';
+  const summaryScore = result
+    ? (result.mate !== null && result.mate !== undefined
+      ? 'Mate ' + Math.abs(result.mate)
+      : result.scoreCp !== null && result.scoreCp !== undefined
+        ? (result.scoreCp > 0 ? '+' : '') + (result.scoreCp / 100).toFixed(2).replace('.', ',')
+        : 'Análise concluída')
+    : busy ? 'Analisando…' : engine.status === 'error' ? 'Falha na análise' : 'Pronto para analisar';
+  const panelOpen = engine.panelOpen ? ' open' : '';
+  const advantage = result ? describeStockfishEvaluation(result.scoreCp, result.mate).label : '';
+  const panel = '<section class="stockfish-panel"><div class="stockfish-panel-heading"><div><span class="eyebrow">MOTOR DE ANÁLISE</span><strong>Stockfish 19</strong><small>' + escapeHtml(engine.label || label) + '</small></div><button type="button" class="stockfish-panel-toggle" id="stockfish-panel-toggle">' + (busy ? '■ Parar' : '▶ Analisar') + '</button><span class="stockfish-engine-status">' + (busy ? 'Analisando…' : engine.status === 'done' ? 'Concluído' : engine.status === 'error' ? 'Indisponível' : engine.status === 'stopped' ? 'Interrompido' : 'Sob demanda') + '</span></div><div class="stockfish-controls"><label for="stockfish-depth">PROFUNDIDADE</label><select id="stockfish-depth" ' + (busy ? 'disabled' : '') + '><option value="10" ' + (engine.depth === 10 ? 'selected' : '') + '>10 · rápida</option><option value="14" ' + (engine.depth === 14 ? 'selected' : '') + '>14 · padrão</option><option value="18" ' + (engine.depth === 18 ? 'selected' : '') + '>18 · mais profunda</option><option value="20" ' + (engine.depth === 20 ? 'selected' : '') + '>20 · intensa</option></select><button type="button" class="button" id="stockfish-run" ' + (busy ? 'disabled' : '') + '>' + (busy ? 'Analisando…' : '♟ Acionar Stockfish') + '</button>' + (busy ? '<button type="button" class="button button-quiet" id="stockfish-stop">Parar</button>' : '') + '</div><p class="stockfish-progress" id="stockfish-progress">' + escapeHtml(engine.error || progress || 'O motor só será carregado quando você solicitar a análise.') + '</p>' + (result ? '<div class="stockfish-result"><div><small>AVALIAÇÃO (PONTO DE VISTA DAS BRANCAS)</small><strong>' + escapeHtml(score) + '</strong><small class="stockfish-advantage">' + escapeHtml(advantage) + '</small></div><div><small>MELHOR LANCE</small><strong>' + escapeHtml(result.bestSan || result.bestMove || '—') + '</strong></div><div class="stockfish-pv"><small>LINHA PRINCIPAL</small><strong>' + escapeHtml(result.pv.join(' ') || result.bestSan || '—') + '</strong></div></div>' + comparison + variations + telemetry : '') + '<small class="stockfish-disclaimer">Análise local no navegador. Nenhum dado do repertório, card ou histórico FSRS é alterado.</small></section>';
+  return '<details class="stockfish-dock"' + panelOpen + '><summary class="stockfish-dock-summary"><span class="stockfish-dock-title">♟ Stockfish 19</span><span class="stockfish-dock-score">' + escapeHtml(summaryScore) + '</span><span class="stockfish-dock-hint">' + (engine.panelOpen ? 'Recolher ▲' : 'Ver análise ▼') + '</span></summary>' + panel + '</details>';
+}
+async function runStockfishAnalysis(fen, label, comparisonPositions = null) {
+  if (!fen || ['loading','analyzing'].includes(state.stockfish.status)) return;
+  state.stockfish = { ...state.stockfish, status: 'loading', fen, label, result: null, progress: null, error: '', panelOpen: true, ...(Array.isArray(comparisonPositions) ? { comparisonPositions } : {}) };
+  if (state.view === 'explorer') renderExplorer(); else if (state.view === 'games') renderGamesAnalysis();
+  try {
+    state.stockfish.status = 'analyzing';
+    const result = await analyzeStockfishPosition(fen, { depth: state.stockfish.depth, onInfo: info => {
+      state.stockfish.progress = info;
+      const el = $('#stockfish-progress');
+      if (el) el.textContent = 'Profundidade ' + info.depth
+        + (info.nodes ? ' · ' + info.nodes.toLocaleString('pt-BR') + ' posições' : '')
+        + (info.timeMs ? ' · ' + (info.timeMs / 1000).toFixed(1).replace('.', ',') + ' s' : '')
+        + (info.variations?.length ? ' · ' + info.variations.length + ' linhas calculadas' : '');
+    }});
+    state.stockfish = { ...state.stockfish, status: 'done', result, progress: null, error: '' };
+  } catch (error) {
+    const stopped = /interrompida/i.test(error.message);
+    state.stockfish = { ...state.stockfish, status: stopped ? 'stopped' : 'error', result: null, progress: null, error: stopped ? 'Análise interrompida pelo usuário.' : error.message };
+  }
+  if (state.view === 'explorer') renderExplorer(); else if (state.view === 'games') renderGamesAnalysis();
+}
+
+function bindStockfishPanel() {
+  $('.stockfish-dock')?.addEventListener('toggle', event => { state.stockfish.panelOpen = event.currentTarget.open; });
+  $('#stockfish-quick-toggle')?.addEventListener('click', () => {
+    if (['loading', 'analyzing'].includes(state.stockfish.status)) stopStockfishAnalysis();
+    else runStockfishAnalysis(state.stockfish.fen, state.stockfish.label);
+  });
+  $('#stockfish-panel-toggle')?.addEventListener('click', () => {
+    if (['loading', 'analyzing'].includes(state.stockfish.status)) stopStockfishAnalysis();
+    else runStockfishAnalysis(state.stockfish.fen, state.stockfish.label);
+  });
+  $('#stockfish-run')?.addEventListener('click', () => runStockfishAnalysis(state.stockfish.fen, state.stockfish.label));
+  $('#stockfish-stop')?.addEventListener('click', () => stopStockfishAnalysis());
+  $('#stockfish-depth')?.addEventListener('change', event => {
+    const depth = Number(event.target.value);
+    if ([10,14,18,20].includes(depth)) state.stockfish.depth = depth;
+  });
+}
+
 function annotationLabels(card) {
   const nagLabels = {
     '1': { symbol: '!', label: 'Bom lance' },
@@ -100,7 +202,7 @@ function annotationLabels(card) {
     return nagLabels[key] ?? { symbol: String(value), label: 'Anotação PGN' };
   }).filter(item => item.symbol);
 }
-function boardMarkup(fen, interactive = true) {
+function boardMarkup(fen, interactive = true, animateLastMove = true) {
   const chess = new Chess(fen);
   const board = chess.board();
   const files = state.boardFlipped ? 'hgfedcba'.split('') : 'abcdefgh'.split('');
@@ -128,7 +230,7 @@ function boardMarkup(fen, interactive = true) {
       const moveStyle = movedTo ? ' style="--move-x:'+((screenCol(fromFile)-screenCol(toFile))*100)+'%;--move-y:'+((screenRow(fromRank)-screenRow(toRank))*100)+'%"' : '';
       const fileLabel = displayRow === 7;
       const rankLabel = state.boardFlipped ? displayCol === 7 : displayCol === 0;
-      squares.push('<button type="button" class="square '+(isLight?'light':'dark')+' '+(selected?'selected':'')+' '+(last?'last-move':'')+' '+(target?'legal-target':'')+'" data-square="'+squareName+'" aria-label="'+squareName+(square?', peça '+square.type:', vazia')+'" draggable="'+Boolean(interactive && square && square.color === chess.turn() && !state.revealed)+'" tabindex="'+(interactive ? '0' : '-1')+'">'+(glyph?'<span class="piece-glyph '+(square.color==='w'?'piece-white':'piece-black')+(movedTo?' piece-animate':'')+'"'+moveStyle+'>'+glyph+'</span>':'')+(fileLabel?'<span class="coord file-coord">'+file+'</span>':'')+(rankLabel?'<span class="coord rank-coord">'+(8-rankIndex)+'</span>':'')+'</button>');
+      squares.push('<button type="button" class="square '+(isLight?'light':'dark')+' '+(selected?'selected':'')+' '+(last?'last-move':'')+' '+(target?'legal-target':'')+'" data-square="'+squareName+'" aria-label="'+squareName+(square?', peça '+square.type:', vazia')+'" draggable="'+Boolean(interactive && square && square.color === chess.turn() && !state.revealed)+'" tabindex="'+(interactive ? '0' : '-1')+'">'+(glyph?'<span class="piece-glyph '+(square.color==='w'?'piece-white':'piece-black')+(movedTo && animateLastMove?' piece-animate':'')+'"'+moveStyle+'>'+glyph+'</span>':'')+(fileLabel?'<span class="coord file-coord">'+file+'</span>':'')+(rankLabel?'<span class="coord rank-coord">'+(8-rankIndex)+'</span>':'')+'</button>');
     }
   }
   let arrow = '';
@@ -448,7 +550,7 @@ async function importPgnFile(file) {
 }
 
 
-async function runBlindSpotAnalysis(graph, moveSequence = '') {
+async function runBlindSpotAnalysis(graph, moveSequence = '', explorerPositions = state.positions) {
   if (state.blindSpotBusy) return;
   const analyzedRepertoireId = state.activeRepertoireId;
   const analysisFilters = state.explorerSource === 'masters'
@@ -459,8 +561,11 @@ async function runBlindSpotAnalysis(graph, moveSequence = '') {
     return;
   }
   const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
-  const repertoireColor = active?.color === 'w' || active?.color === 'white' ? 'white'
-    : active?.color === 'b' || active?.color === 'black' ? 'black' : 'both';
+  const collective = state.explorerScopeColor !== 'single';
+  const repertoireColor = collective
+    ? (state.explorerScopeColor === 'w' ? 'white' : 'black')
+    : active?.color === 'w' || active?.color === 'white' ? 'white'
+      : active?.color === 'b' || active?.color === 'black' ? 'black' : 'both';
   let scoped;
   try {
     scoped = scopeExplorerGraph(graph, moveSequence);
@@ -500,7 +605,7 @@ async function runBlindSpotAnalysis(graph, moveSequence = '') {
       const snapshot = result.stats;
       if (Array.isArray(snapshot?.moves) && snapshot.moves.length) statsByFen.set(normalizeFen(fen), snapshot);
     }
-    const report = scanBlindSpots(analysisGraph, { statsByFen, repertoirePositions: state.positions, repertoireColor });
+    const report = scanBlindSpots(analysisGraph, { statsByFen, repertoirePositions: explorerPositions, repertoireColor });
     const coverage = {
       10: calculateRepertoireCoverage(analysisGraph, statsByFen, { repertoireColor, maxPlies: 20 }),
       12: calculateRepertoireCoverage(analysisGraph, statsByFen, { repertoireColor, maxPlies: 24 })
@@ -521,7 +626,7 @@ async function runBlindSpotAnalysis(graph, moveSequence = '') {
   }
 }
 
-function blindSpotPanelMarkup() {
+function blindSpotPanelMarkup(collective = false) {
   const report = state.blindSpotReport;
   const rows = report?.blindSpots ?? [];
   const resultMarkup = rows.length
@@ -536,7 +641,7 @@ function blindSpotPanelMarkup() {
     ? '<section class="expansion-suggestions"><div class="expansion-suggestions-heading"><strong>Sugestões de expansão</strong><p>Lances populares para o seu lado que ainda não estão cadastrados. Cada sugestão pode ser adicionada individualmente.</p></div>' +
       suggestions.map((item, index) => {
         const path = item.path.length ? item.path.join(' · ') + ' · ' : '';
-        return '<div class="expansion-suggestion-row"><button type="button" class="expansion-suggestion-main" data-expansion-view="' + index + '" title="Ver a posição no tabuleiro"><strong>' + escapeHtml(item.label) + '</strong><small>' + escapeHtml(path || 'Posição inicial') + '</small><small>' + item.games.toLocaleString('pt-BR') + ' partidas · ' + formatProbability(item.frequency) + ' nesta posição</small></button><button type="button" class="button button-quiet expansion-suggestion-add" data-expansion-add="' + index + '">＋ Adicionar</button></div>';
+        return '<div class="expansion-suggestion-row"><button type="button" class="expansion-suggestion-main" data-expansion-view="' + index + '" title="Ver a posição no tabuleiro"><strong>' + escapeHtml(item.label) + '</strong><small>' + escapeHtml(path || 'Posição inicial') + '</small><small>' + item.games.toLocaleString('pt-BR') + ' partidas · ' + formatProbability(item.frequency) + ' nesta posição</small></button>' + (collective ? '' : '<button type="button" class="button button-quiet expansion-suggestion-add" data-expansion-add="' + index + '">＋ Adicionar</button>') + '</div>';
       }).join('') + '</section>'
     : report ? '<section class="expansion-suggestions"><strong>Sugestões de expansão</strong><p class="blind-spot-empty">Nenhuma alternativa popular nova encontrada com os filtros atuais.</p></section>' : '';
   const sharedRows = report?.sharedKnowledge ?? [];
@@ -624,12 +729,13 @@ function renderExplorerBranch(firstEdge, depth, rendered, branchIndex, siblingCo
       : '';
     const lineSelector = edge.lineSelector ?? (edge.sourceGroupId ? { sourceGroupId: edge.sourceGroupId } : null);
     const lineSources = edge.lineSources?.length ? edge.lineSources : lineSelector ? [lineSelector] : [];
-    const deleteLineAction = first
+    const canDeleteInCurrentScope = state.explorerScopeColor === 'single';
+    const deleteLineAction = canDeleteInCurrentScope && first
       ? lineSources.filter(selector => selector.sourceGroupId && selector.prefixUci?.length === 1).map(selector =>
           '<button type="button" class="tree-line-delete" data-line-delete="' + escapeHtml(JSON.stringify({ sourceGroupId: selector.sourceGroupId, path: selector.path ?? 'mainline' })) + '" data-line-label="' + escapeHtml(edge.rootSan || moveLabel) + '" title="Excluir esta importação sem remover as outras linhas compartilhadas">Excluir linha</button>'
         ).join('')
       : '';
-    const deleteBranchAction = lineSelector?.prefixUci?.length
+    const deleteBranchAction = canDeleteInCurrentScope && lineSelector?.prefixUci?.length
       ? '<button type="button" class="tree-line-delete" data-line-branch="' + escapeHtml(JSON.stringify(lineSelector)) + '" data-line-label="' + escapeHtml(moveLabel) + '" title="Excluir somente este lance e suas continuações">Excluir ramo</button>'
       : '';
     parts.push('<span class="tree-ply"><button type="button" class="tree-move' + active + autoMatch + '" data-tree-edge="' + edgeId + '"><span>' + escapeHtml(moveLabel) + '</span>' + annotationMarkup + '</button>' + kind + source + comments + deleteLineAction + deleteBranchAction + '</span>');
@@ -760,9 +866,25 @@ async function loadExplorerPositionComparison() {
     (rows.length ? '<div class="explorer-compare-table-wrap"><table class="explorer-compare-table"><thead><tr><th>Lance</th><th>Lichess ' + minimum + '+</th><th>Masters</th><th>Diferença</th></tr></thead><tbody>' + tableRows + '</tbody></table></div>' : '<p class="explorer-stats-status">Ainda não há lances com estatísticas para comparar nesta posição.</p>');
 }
 
+function resetExplorerForScopeChange() {
+  state.explorerInitialized = false;
+  state.explorerFen = null;
+  state.explorerSelectedKey = null;
+  state.explorerHistory = [];
+  state.explorerHistoryIndex = 0;
+  state.explorerExpanded = new Set();
+  state.explorerBlindSpot = null;
+  state.explorerMatchedEdgeKeys = [];
+  state.blindSpotReport = null;
+  state.blindSpotStatus = '';
+}
+
 function renderExplorer() {
-  const graph = buildExplorerGraph(state.positions);
-  if (!state.positions.length || !graph.roots.length) {
+  const explorerPositions = state.explorerScopeColor === 'single'
+    ? state.positions
+    : aggregateExplorerPositions(selectExplorerPositions(state.allPositions, state.repertoires, state.explorerScopeColor, state.explorerScopeIds));
+  const graph = buildExplorerGraph(explorerPositions);
+  if (!explorerPositions.length || !graph.roots.length) {
     $('#view-root').innerHTML = '<div class="empty-state"><div class="empty-icon">♜</div><h2>Seu explorador está vazio</h2><p>Importe um PGN para visualizar as linhas, variantes e transposições do repertório.</p><button class="button" id="explorer-import">＋ Importar PGN</button></div>';
     $('#explorer-import')?.addEventListener('click', () => $('#pgn-file').click());
     return;
@@ -774,7 +896,7 @@ function renderExplorer() {
     state.explorerHistory = [{ fen: graph.roots[0].fen, key: graph.roots[0].key, lastMove: [] }];
     state.explorerHistoryIndex = 0;
     const activeRepertoire = state.repertoires.find(item => item.id === state.activeRepertoireId);
-    state.explorerFlipped = activeRepertoire?.color === 'b';
+    state.explorerFlipped = state.explorerScopeColor === 'b' || (state.explorerScopeColor === 'single' && activeRepertoire?.color === 'b');
     state.explorerInitialized = true;
   }
   const selectedKey = state.explorerSelectedKey;
@@ -787,6 +909,8 @@ function renderExplorer() {
   state.boardFlipped = state.explorerFlipped;
   state.selectedSquare = state.explorerSelectedSquare; state.legalTargets = [...state.explorerLegalTargets]; state.hintArrow = state.explorerBlindSpot?.uci ?? null;
   state.lastMoveSquares = [...state.explorerLastMove];
+  const explorerBoardMarkup = boardMarkup(state.explorerFen, true, state.explorerAnimateMove === true);
+  state.explorerAnimateMove = false;
   state.explorerNodes = [];
   state.explorerEdges = [];
   const rendered = new Set();
@@ -794,7 +918,32 @@ function renderExplorer() {
     graph.roots.map(root => renderExplorerNode(root, 1, rendered)).join('') + '</div></section>';
   const transpositions = graph.nodes.reduce((count, node) => count + node.edges.filter(edge => edge.transposition).length, 0);
   const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
-  $('#view-root').innerHTML = '<div class="explorer-summary"><span>' + countUniqueExplorerPositions(graph) + ' posições cadastradas</span><span>' + transpositions + ' transposições reconhecidas</span><span>' + graph.roots.length + ' início(s) de partida</span></div>' + blindSpotPanelMarkup() + '<div class="explorer-layout"><section class="card explorer-tree-card"><div class="card-top"><div><div class="eyebrow">ÁRVORE DE VARIANTES</div><strong>' + escapeHtml(active?.name ?? 'Repertório') + '</strong></div><button type="button" class="icon-button" id="tree-expand-roots">Expandir uma camada</button></div><div class="explorer-tree-scroll">' + treeMarkup + '</div></section><section class="card board-card explorer-board-card"><div class="card-top"><span class="pill">' + (state.explorerOffBook ? 'FORA DO REPERTÓRIO' : 'POSIÇÃO SELECIONADA') + '</span><span class="muted">' + escapeHtml(active?.color === 'b' ? 'Pretas' : active?.color === 'w' ? 'Brancas' : 'Ambas') + '</span></div>' + boardMarkup(state.explorerFen, true) + '<div class="board-controls"><button class="icon-button" id="explorer-back" type="button">← Voltar</button><button class="icon-button" id="explorer-forward" type="button">Avançar →</button><button class="icon-button" id="explorer-flip" type="button">↻ Girar</button><button class="icon-button" id="explorer-start" type="button">⌂ Início</button></div><div class="explorer-move-feedback">' + (state.explorerBlindSpot ? 'Ponto cego: ' + escapeHtml(state.explorerBlindSpot.san) + ' é uma resposta popular que ainda não está cadastrada. A seta marca o lance no tabuleiro.' : (state.explorerOffBook ? 'Esse lance é legal, mas não encontrei uma continuação cadastrada a partir dele. Você pode continuar explorando livremente.' : state.explorerMatchedEdgeKeys.length ? 'Continuação encontrada: as linhas correspondentes estão destacadas na árvore.' : 'Faça um lance no tabuleiro para localizar automaticamente as linhas que continuam.')) + '</div><div id="explorer-position-stats" class="explorer-position-stats"></div><div class="explorer-fen"><span>FEN DA POSIÇÃO</span><code>' + escapeHtml(state.explorerFen) + '</code></div>' + sharedTranspositionPanelMarkup() + '</section></div>';
+  const collective = state.explorerScopeColor !== 'single';
+  const scopedRepertoires = collective
+    ? state.repertoires.filter(item => !item.archived && item.color === state.explorerScopeColor && state.explorerScopeIds.includes(item.id))
+    : [];
+  const scopeOptions = '<option value="single" ' + (!collective ? 'selected' : '') + '>Um repertório</option><option value="w" ' + (state.explorerScopeColor === 'w' ? 'selected' : '') + '>Repertórios de Brancas</option><option value="b" ' + (state.explorerScopeColor === 'b' ? 'selected' : '') + '>Repertórios de Negras</option>';
+  const scopeMarkup = '<section class="card explorer-scope-card"><label for="explorer-scope-mode">ESCOPO DA EXPLORAÇÃO</label><select id="explorer-scope-mode">' + scopeOptions + '</select>' +
+    (collective ? '<label for="explorer-scope-repertoires">REPERTÓRIOS INCLUÍDOS</label><select id="explorer-scope-repertoires" multiple size="' + Math.min(5, Math.max(2, state.repertoires.filter(item => !item.archived && item.color === state.explorerScopeColor).length)) + '">' +
+      state.repertoires.filter(item => !item.archived && item.color === state.explorerScopeColor).map(item => '<option value="' + escapeHtml(item.id) + '" ' + (state.explorerScopeIds.includes(item.id) ? 'selected' : '') + '>' + escapeHtml(item.name) + '</option>').join('') +
+      '</select><small>Use Ctrl (ou ⌘ no Mac) para selecionar vários. Sem seleção, nenhum repertório será incluído.</small>' : '') +
+    '</section>';
+  const explorerTitle = collective
+    ? (state.explorerScopeColor === 'w' ? 'Brancas' : 'Negras') + ' · ' + scopedRepertoires.length + ' repertório(s)'
+    : active?.name ?? 'Repertório';
+  $('#view-root').innerHTML = scopeMarkup + '<div class="explorer-summary"><span>' + countUniqueExplorerPositions(graph) + ' posições cadastradas</span><span>' + transpositions + ' transposições reconhecidas</span><span>' + graph.roots.length + ' início(s) de partida</span></div>' + blindSpotPanelMarkup(collective) + '<div class="explorer-layout"><section class="card explorer-tree-card"><div class="card-top"><div><div class="eyebrow">ÁRVORE DE VARIANTES</div><strong>' + escapeHtml(explorerTitle) + '</strong></div><button type="button" class="icon-button" id="tree-expand-roots">Expandir uma camada</button></div><div class="explorer-tree-scroll">' + treeMarkup + '</div></section><section class="card board-card explorer-board-card"><div class="card-top"><span class="pill">' + (state.explorerOffBook ? 'FORA DO REPERTÓRIO' : 'POSIÇÃO SELECIONADA') + '</span><button type="button" class="stockfish-quick-toggle" id="stockfish-quick-toggle" aria-label="' + (['loading','analyzing'].includes(state.stockfish.status) ? 'Interromper Stockfish' : 'Ativar Stockfish') + '">' + (['loading','analyzing'].includes(state.stockfish.status) ? '■' : '▶') + ' <span>' + (['loading','analyzing'].includes(state.stockfish.status) ? 'Parar' : state.stockfish.result ? escapeHtml(state.stockfish.result.mate !== null && state.stockfish.result.mate !== undefined ? '#' + Math.abs(state.stockfish.result.mate) : ((state.stockfish.result.scoreCp > 0 ? '+' : '') + (state.stockfish.result.scoreCp / 100).toFixed(2))) : 'Stockfish') + '</span></button><span class="muted">' + escapeHtml(collective ? (state.explorerScopeColor === 'w' ? 'Brancas' : 'Pretas') : active?.color === 'b' ? 'Pretas' : active?.color === 'w' ? 'Brancas' : 'Ambas') + '</span></div>' + explorerBoardMarkup + '<div class="board-controls"><button class="icon-button" id="explorer-back" type="button">← Voltar</button><button class="icon-button" id="explorer-forward" type="button">Avançar →</button><button class="icon-button" id="explorer-flip" type="button">↻ Girar</button><button class="icon-button" id="explorer-start" type="button">⌂ Início</button></div><div class="explorer-move-feedback">' + (state.explorerBlindSpot ? 'Ponto cego: ' + escapeHtml(state.explorerBlindSpot.san) + ' é uma resposta popular que ainda não está cadastrada. A seta marca o lance no tabuleiro.' : (state.explorerOffBook ? 'Esse lance é legal, mas não encontrei uma continuação cadastrada a partir dele. Você pode continuar explorando livremente.' : state.explorerMatchedEdgeKeys.length ? 'Continuação encontrada: as linhas correspondentes estão destacadas na árvore.' : 'Faça um lance no tabuleiro para localizar automaticamente as linhas que continuam.')) + '</div><div id="explorer-position-stats" class="explorer-position-stats"></div><div class="explorer-fen"><span>FEN DA POSIÇÃO</span><code>' + escapeHtml(state.explorerFen) + '</code></div>' + stockfishPanelMarkup(state.explorerFen, 'Explorador', explorerPositions) + (collective ? '' : sharedTranspositionPanelMarkup()) + '</section></div>';
+  bindStockfishPanel();
+  $('#explorer-scope-mode')?.addEventListener('change', event => {
+    state.explorerScopeColor = event.target.value;
+    state.explorerScopeIds = state.explorerScopeColor === 'single' ? [] : state.repertoires.filter(item => !item.archived && item.color === state.explorerScopeColor).map(item => item.id);
+    resetExplorerForScopeChange();
+    renderExplorer();
+  });
+  $('#explorer-scope-repertoires')?.addEventListener('change', event => {
+    state.explorerScopeIds = [...event.target.selectedOptions].map(option => option.value);
+    resetExplorerForScopeChange();
+    renderExplorer();
+  });
   loadExplorerPositionComparison();
   $('#view-root').querySelectorAll('[data-shared-move]').forEach(button => button.addEventListener('click', async () => {
     const uci = button.dataset.sharedMove;
@@ -890,7 +1039,7 @@ function renderExplorer() {
     renderExplorer();
   });
   $('#blind-spot-start')?.addEventListener('input', event => { state.blindSpotStartMoves = event.target.value; });
-  $('#blind-spot-scan')?.addEventListener('click', () => runBlindSpotAnalysis(graph, state.blindSpotStartMoves));
+  $('#blind-spot-scan')?.addEventListener('click', () => runBlindSpotAnalysis(graph, state.blindSpotStartMoves, explorerPositions));
   $('#view-root').querySelectorAll('[data-shared-knowledge-index]').forEach(button => button.addEventListener('click', () => {
     const item = state.blindSpotReport?.sharedKnowledge?.[Number(button.dataset.sharedKnowledgeIndex)];
     if (!item?.fen) return;
@@ -972,6 +1121,7 @@ function renderExplorer() {
           state.explorerFen = nextFen;
           state.explorerSelectedKey = matches[0]?.target.key ?? null;
           state.explorerLastMove = [move.from, move.to];
+          state.explorerAnimateMove = true;
           state.explorerMatchedEdgeKeys = matches.map(edge => edge.source.key + '|' + edge.uci + '|' + edge.target.key);
           state.explorerOffBook = matches.length === 0;
           state.explorerSelectedSquare = null;
@@ -998,6 +1148,7 @@ function renderExplorer() {
   $('#view-root').querySelectorAll('[data-line-branch]').forEach(button => button.addEventListener('click', async event => {
     event.preventDefault();
     event.stopPropagation();
+    if (state.explorerScopeColor !== 'single') return;
     let selector;
     try { selector = JSON.parse(button.dataset.lineBranch || 'null'); } catch { selector = null; }
     const label = button.dataset.lineLabel || 'este ramo';
@@ -1021,6 +1172,7 @@ function renderExplorer() {
   $('#view-root').querySelectorAll('[data-line-delete]').forEach(button => button.addEventListener('click', async event => {
     event.preventDefault();
     event.stopPropagation();
+    if (state.explorerScopeColor !== 'single') return;
     let lineSelector;
     try { lineSelector = JSON.parse(button.dataset.lineDelete || 'null'); } catch { lineSelector = null; }
     const label = button.dataset.lineLabel || 'esta linha';
@@ -1058,6 +1210,7 @@ function renderExplorer() {
     state.explorerOffBook = false;
     state.explorerSelectedSquare = null; state.explorerLegalTargets = [];
     state.explorerLastMove = [edge.from, edge.to];
+    state.explorerAnimateMove = true;
     state.explorerExpanded.add(edge.target.key);
     renderExplorer();
   }));
@@ -1261,6 +1414,102 @@ async function renderStats() {
   $('#import-backup').addEventListener('click',()=>$('#backup-file').click());
   $('#backup-file').addEventListener('change',async e=>{try{if(e.target.files[0]){await importData(JSON.parse(await e.target.files[0].text()));await loadPositions();renderStats();toast('Backup restaurado.');}}catch(err){toast(err.message);}finally{e.target.value='';}});
 }
+function renderGamesAnalysis() {
+  const analysis = state.gameAnalysis;
+  const connected = isLichessConnected();
+  const counts = {
+    deviations: analysis.results.filter(item => item.status === 'deviation').length,
+    covered: analysis.results.filter(item => item.status === 'covered').length,
+    unavailable: analysis.results.filter(item => item.status === 'no-repertoire' || item.status === 'unknown-player').length
+  };
+  const rows = analysis.results.map(item => {
+    const side = item.playerColor === 'w' ? 'Brancas' : item.playerColor === 'b' ? 'Negras' : '—';
+    const date = item.date && item.date !== '????.??.??' ? item.date.split('.').reverse().join('/') : 'Data não informada';
+    const result = item.status === 'deviation'
+      ? '<span class="game-analysis-status game-analysis-deviation">' + (item.deviation.actor === 'player' ? 'Seu desvio' : 'Desvio do adversário') + '</span>'
+      : item.status === 'covered'
+        ? '<span class="game-analysis-status game-analysis-covered">Repertório seguido</span>'
+        : '<span class="game-analysis-status game-analysis-muted">Sem repertório correspondente</span>';
+    const deviation = item.deviation
+      ? '<div class="game-analysis-detail"><strong>' + item.deviation.moveNumber + (item.deviation.color === 'w' ? '. ' : '... ') + escapeHtml(item.deviation.san) + '</strong><span>' +
+        (item.deviation.actor === 'player'
+          ? 'Seu lance não está entre as respostas cadastradas.' + (item.deviation.expectedMoves.length ? ' Esperado: ' + item.deviation.expectedMoves.map(move => escapeHtml(move.san)).join(', ') + '.' : ' Não havia card nesta posição.')
+          : 'O adversário saiu da linha: a posição resultante não tem uma resposta cadastrada para você.') +
+        '</span></div>'
+      : item.status === 'covered'
+        ? '<div class="game-analysis-detail"><span>Todos os seus lances permaneceram dentro das respostas cadastradas.</span></div>'
+        : '<div class="game-analysis-detail"><span>Não foi possível comparar esta partida com um repertório ativo da cor correspondente.</span></div>';
+    const link = item.url ? '<a class="game-analysis-link" href="' + escapeHtml(item.url) + '" target="_blank" rel="noopener noreferrer">Abrir partida ↗</a>' : '';
+    const movePicker = item.moves?.length ? '<details class="game-move-picker"><summary>Escolher posição para analisar · ' + item.moves.length + ' lances</summary><div class="game-move-picker-list">' + item.moves.map((move, index) => '<button type="button" data-game-index="' + analysis.results.indexOf(item) + '" data-move-color="' + move.color + '" data-stockfish-game-fen="' + escapeHtml(move.before) + '" data-stockfish-game-label="' + escapeHtml(item.opponent + ' · ' + (move.moveNumber ?? Math.ceil((index + 1) / 2)) + (move.color === 'w' ? '. ' : '... ') + move.san) + '">' + (move.moveNumber ?? Math.ceil((index + 1) / 2)) + (move.color === 'w' ? '. ' : '... ') + escapeHtml(move.san) + '</button>').join('') + '</div></details>' : '';
+    return '<article class="game-analysis-row"><div class="game-analysis-row-top"><div><strong>' + escapeHtml(item.opponent) + '</strong><small>' + escapeHtml(date) + ' · ' + side + ' · ' + escapeHtml(item.result) + '</small></div>' + result + '</div>' + deviation + movePicker + '<div class="game-analysis-row-footer">' + escapeHtml(item.event) + link + '</div></article>';
+  }).join('');
+  const resultsMarkup = analysis.status === 'done'
+    ? (analysis.results.length
+      ? '<div class="game-analysis-summary"><div><strong>' + analysis.results.length + '</strong><small>partidas analisadas</small></div><div><strong>' + counts.deviations + '</strong><small>com desvio</small></div><div><strong>' + counts.covered + '</strong><small>seguiram o repertório</small></div><div><strong>' + counts.unavailable + '</strong><small>sem comparação</small></div></div><div class="game-analysis-results">' + rows + '</div>'
+      : '<p class="hint">Nenhuma partida recente de xadrez padrão foi encontrada para esta conta.</p>')
+    : '';
+  $('#view-root').innerHTML =
+    '<section class="card game-analysis-intro"><div class="eyebrow">LICHESS · ANÁLISE DE PARTIDAS</div><h2>Seu repertório na prática.</h2><p>Compare suas partidas recentes com os repertórios ativos. A análise identifica o primeiro lance em que você ou o adversário saiu da preparação.</p>' +
+    '<div class="game-analysis-controls game-analysis-account-controls"><label for="game-analysis-username">USUÁRIO DA LICHESS</label><input id="game-analysis-username" type="text" maxlength="30" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Sua conta conectada" value="' + escapeHtml(analysis.targetUsername) + '"><label for="game-analysis-limit">PARTIDAS RECENTES</label><select id="game-analysis-limit"><option value="20" ' + (analysis.limit === 20 ? 'selected' : '') + '>20 partidas</option><option value="50" ' + (analysis.limit === 50 ? 'selected' : '') + '>50 partidas</option><option value="100" ' + (analysis.limit === 100 ? 'selected' : '') + '>100 partidas</option></select><button class="button" id="run-game-analysis" ' + (!connected || analysis.busy ? 'disabled' : '') + '> ' + (analysis.busy ? 'Analisando…' : 'Analisar partidas') + '</button></div>' +
+    '<p class="game-analysis-notice">Deixe o campo vazio para usar a conta conectada ou informe outro usuário público da Lichess. A conexão atual não será alterada.</p>' +
+    (!connected ? '<p class="game-analysis-notice">Conecte sua conta Lichess pelo botão no topo para buscar suas partidas.</p>' : '') +
+    (analysis.username ? '<p class="game-analysis-notice">Partidas de: <strong>' + escapeHtml(analysis.username) + '</strong></p>' : '') +
+    (analysis.error ? '<p class="game-analysis-error">' + escapeHtml(analysis.error) + '</p>' : '') +
+    '</section>' +
+    (state.stockfish.fen ? stockfishPanelMarkup(state.stockfish.fen, state.stockfish.label, state.stockfish.comparisonPositions) : '') +
+    (analysis.busy ? '<div class="empty-state"><div class="empty-icon">♟</div><h2>Analisando suas partidas…</h2><p>Buscando os jogos na Lichess e comparando os lances com seus repertórios.</p></div>' : resultsMarkup) +
+    (analysis.status === 'done' && analysis.results.length ? '<p class="game-analysis-footnote">A análise para no primeiro desvio de cada partida. Sair do repertório não significa necessariamente cometer um erro: significa apenas que a partida deixou a preparação cadastrada.</p>' : '');
+  bindStockfishPanel();
+  $('#view-root').querySelectorAll('[data-stockfish-game-fen]').forEach(button => button.addEventListener('click', () => {
+    const game = state.gameAnalysis.results[Number(button.dataset.gameIndex)];
+    const moveColor = button.dataset.moveColor;
+    const applicableIds = new Set(state.repertoires
+      .filter(repertoire => !repertoire.archived && (repertoire.color === game?.playerColor || repertoire.color === 'both'))
+      .map(repertoire => String(repertoire.id)));
+    const comparisonPositions = game && moveColor === game.playerColor
+      ? (state.allPositions ?? []).filter(position => applicableIds.has(String(position.repertoireId ?? LEGACY_REPERTOIRE_ID)))
+      : [];
+    runStockfishAnalysis(button.dataset.stockfishGameFen, button.dataset.stockfishGameLabel, comparisonPositions);
+  }));
+  $('#game-analysis-username')?.addEventListener('input', event => {
+    state.gameAnalysis.targetUsername = event.target.value.trim();
+  });
+  $('#game-analysis-limit')?.addEventListener('change', event => {
+    const value = Number(event.target.value);
+    if ([20, 50, 100].includes(value)) state.gameAnalysis.limit = value;
+  });
+  $('#run-game-analysis')?.addEventListener('click', runLichessGameAnalysis);
+}
+
+async function runLichessGameAnalysis() {
+  if (state.gameAnalysis.busy) return;
+  state.gameAnalysis.busy = true;
+  state.gameAnalysis.error = '';
+  state.gameAnalysis.status = 'loading';
+  renderGamesAnalysis();
+  try {
+    const requestedUsername = String(state.gameAnalysis.targetUsername ?? '').trim();
+    if (requestedUsername && !/^[a-zA-Z0-9_-]{2,30}$/.test(requestedUsername)) {
+      throw new Error('Informe um nome de usuário Lichess válido (2 a 30 letras, números, _ ou -).');
+    }
+    const targetUsername = requestedUsername || (await fetchLichessAccount()).username;
+    const pgn = await fetchLichessGames(targetUsername, { max: state.gameAnalysis.limit });
+    const games = parseLichessPgnGames(pgn);
+    const results = analyzeLichessGames(games, state.repertoires, state.allPositions ?? [], targetUsername);
+    state.gameAnalysis = {
+      ...state.gameAnalysis,
+      busy: false,
+      status: 'done',
+      username: targetUsername,
+      results,
+      error: ''
+    };
+  } catch (error) {
+    state.gameAnalysis = { ...state.gameAnalysis, busy: false, status: 'error', error: error.message };
+  }
+  if (state.view === 'games') render();
+}
+
 function downloadBlob(text, name, type) { const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();URL.revokeObjectURL(url); }
 function repertoireDueSummary(repertoire) {
   const positions = (state.allPositions ?? state.positions)
@@ -1323,7 +1572,8 @@ function renderWorkspaceRails() {
     $('#move-answer')?.addEventListener('keydown', event => { if (event.key === 'Enter') checkMove(); });
     rail.querySelectorAll('[data-rating]').forEach(button => button.addEventListener('click', () => rateCard(Number(button.dataset.rating))));
   } else if (state.view === 'explorer' && state.positions.length) {
-    const graph = buildExplorerGraph(state.positions);
+    const explorerPositions = state.explorerScopeColor === 'single' ? state.positions : selectExplorerPositions(state.allPositions, state.repertoires, state.explorerScopeColor, state.explorerScopeIds);
+    const graph = buildExplorerGraph(explorerPositions);
     const node = graph.nodes.find(item => item.key === state.explorerSelectedKey);
     const moves = node?.edges ?? [];
     const transpositions = graph.nodes.reduce((count, item) => count + item.edges.filter(edge => edge.transposition).length, 0);
@@ -1336,11 +1586,30 @@ function renderWorkspaceRails() {
 }
 function render() {
   document.querySelectorAll('.nav-item').forEach(btn=>btn.classList.toggle('active',btn.dataset.view===state.view));
-  const config={study:['TREINO DIÁRIO','Hora de jogar.','Recupere as posições do seu repertório.',renderStudy],repertoire:['SEU BANCO DE POSIÇÕES','Seu repertório.','As posições importadas e suas respostas esperadas.',renderRepertoire],explorer:['EXPLORADOR DE REPERTÓRIO','Explore suas variantes.','Navegue pelos lances, comentários e posições transpostas.',renderExplorer],stats:['ACOMPANHAMENTO','Consistência vence.','Acompanhe suas revisões e cuide dos seus dados.',renderStats]}[state.view];
+  const config={study:['TREINO DIÁRIO','Hora de jogar.','Recupere as posições do seu repertório.',renderStudy],repertoire:['SEU BANCO DE POSIÇÕES','Seu repertório.','As posições importadas e suas respostas esperadas.',renderRepertoire],explorer:['EXPLORADOR DE REPERTÓRIO','Explore suas variantes.','Navegue pelos lances, comentários e posições transpostas.',renderExplorer],stats:['ACOMPANHAMENTO','Consistência vence.','Acompanhe suas revisões e cuide dos seus dados.',renderStats],games:['ANÁLISE DE PARTIDAS','O repertório na prática.','Compare suas partidas recentes com as linhas que você preparou.',renderGamesAnalysis]}[state.view];
   $('#section-kicker').textContent=config[0];$('#page-title').textContent=config[1];$('#page-subtitle').textContent=config[2];config[3]();
   renderWorkspaceRails();
 }
-async function loadPositions(){
+async function loadPositions({ preserveExplorer = false } = {}) {
+  // A sincronização em segundo plano também recarrega os dados locais.
+  // Não deixe esse refresh apagar a navegação que o usuário já fez no tabuleiro.
+  const explorerSnapshot = preserveExplorer && state.view === 'explorer'
+    ? {
+        fen: state.explorerFen,
+        selectedKey: state.explorerSelectedKey,
+        lastMove: [...state.explorerLastMove],
+        expanded: new Set(state.explorerExpanded),
+        initialized: state.explorerInitialized,
+        flipped: state.explorerFlipped,
+        history: state.explorerHistory.map(entry => ({ ...entry, lastMove: [...(entry.lastMove ?? [])], matchedEdgeKeys: [...(entry.matchedEdgeKeys ?? [])] })),
+        historyIndex: state.explorerHistoryIndex,
+        selectedSquare: state.explorerSelectedSquare,
+        legalTargets: [...state.explorerLegalTargets],
+        matchedEdgeKeys: [...state.explorerMatchedEdgeKeys],
+        offBook: state.explorerOffBook,
+        blindSpot: state.explorerBlindSpot
+      }
+    : null;
   const previousActiveRepertoireId = state.activeRepertoireId;
   state.repertoires=await getAllRepertoires();
   if(!state.repertoires.length){const legacy={id:LEGACY_REPERTOIRE_ID,name:'Meu repertório anterior',opening:'Importações anteriores',color:'both',archived:false,legacy:true,createdAt:new Date().toISOString()};await putRepertoire(legacy);state.repertoires=[legacy];}
@@ -1381,7 +1650,23 @@ async function loadPositions(){
   state.lastRatedReview = latestReview && Object.hasOwn(latestReview, 'previousSchedule') && latestReview.afterSchedule
     ? { id: latestReview.id, positionId: latestReview.positionId, cardId: latestReview.cardId ?? (latestMoveUci ? String(latestReview.positionId) + '::' + latestMoveUci : null), moveUci: latestMoveUci, previousSchedule: latestReview.previousSchedule, previousReps: latestReview.previousReps, previousLapses: latestReview.previousLapses, afterSchedule: latestReview.afterSchedule }
     : null;
-  state.explorerFen = null; state.explorerSelectedKey = null; state.explorerLastMove = []; state.explorerExpanded = new Set(); state.explorerInitialized = false; state.explorerHistory = []; state.explorerHistoryIndex = 0;
+  if (explorerSnapshot) {
+    state.explorerFen = explorerSnapshot.fen;
+    state.explorerSelectedKey = explorerSnapshot.selectedKey;
+    state.explorerLastMove = explorerSnapshot.lastMove;
+    state.explorerExpanded = explorerSnapshot.expanded;
+    state.explorerInitialized = explorerSnapshot.initialized;
+    state.explorerFlipped = explorerSnapshot.flipped;
+    state.explorerHistory = explorerSnapshot.history;
+    state.explorerHistoryIndex = explorerSnapshot.historyIndex;
+    state.explorerSelectedSquare = explorerSnapshot.selectedSquare;
+    state.explorerLegalTargets = explorerSnapshot.legalTargets;
+    state.explorerMatchedEdgeKeys = explorerSnapshot.matchedEdgeKeys;
+    state.explorerOffBook = explorerSnapshot.offBook;
+    state.explorerBlindSpot = explorerSnapshot.blindSpot;
+  } else {
+    state.explorerFen = null; state.explorerSelectedKey = null; state.explorerLastMove = []; state.explorerExpanded = new Set(); state.explorerInitialized = false; state.explorerHistory = []; state.explorerHistoryIndex = 0;
+  }
   if (state.current) state.current = state.studyCards.find(card => card.cardId === state.current.cardId) ?? null;
   refreshCounts();
 }
@@ -1499,7 +1784,7 @@ async function runCloudSync() {
       describeSync('Repertórios', details.repertoires) + ' | ' +
       describeSync('Posições', details.positions) + ' | ' +
       describeSync('Revisões', details.reviews);
-    await loadPositions();
+    await loadPositions({ preserveExplorer: true });
     render();
   } catch (error) {
     cloudStatus.textContent = 'Falha na sincronização: ' + error.message;

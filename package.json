@@ -5,8 +5,8 @@
   "type": "module",
   "description": "Treinador de repertório de xadrez com repetição espaçada FSRS.",
   "scripts": {
-    "dev": "vite",
-    "build": "vite build",
+    "dev": "node scripts/copy-stockfish.js --public && vite",
+    "build": "vite build && node scripts/copy-stockfish.js",
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest"

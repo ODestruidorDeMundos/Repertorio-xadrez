@@ -113,7 +113,6 @@ async function fetchExplorerEndpoint(path, params) {
 
 export async function fetchLichessOpeningStats(fen, { ratings = [2000, 2200, 2500], speeds = ['rapid', 'classical'] } = {}) {
   return fetchExplorerEndpoint('/lichess', {
-    variant: 'standard',
     fen,
     ratings: ratings.join(','),
     speeds: speeds.join(',')
@@ -122,4 +121,47 @@ export async function fetchLichessOpeningStats(fen, { ratings = [2000, 2200, 250
 
 export async function fetchLichessMastersStats(fen) {
   return fetchExplorerEndpoint('/masters', { fen });
+}
+
+
+/** Read the authenticated player's public account profile. */
+export async function fetchLichessAccount() {
+  const token = getLichessToken();
+  if (!token) throw new Error('Conecte sua conta Lichess antes de analisar partidas.');
+  const response = await fetch(AUTH_BASE + '/api/account', {
+    headers: { Authorization: 'Bearer ' + token }
+  });
+  if (response.status === 429) throw new Error('A Lichess limitou temporariamente as consultas. Aguarde um minuto antes de tentar novamente.');
+  if (!response.ok) throw new Error('Não foi possível identificar a conta Lichess (HTTP ' + response.status + ').');
+  const account = await response.json();
+  if (!account?.username) throw new Error('A Lichess não retornou o nome de usuário da conta conectada.');
+  return account;
+}
+
+/** Export recent games as PGN without storing them in the local study database. */
+export async function fetchLichessGames(username, { max = 50 } = {}) {
+  const token = getLichessToken();
+  if (!token) throw new Error('Conecte sua conta Lichess antes de analisar partidas.');
+  const limit = [20, 50, 100].includes(Number(max)) ? Number(max) : 50;
+  const url = new URL('/api/games/user/' + encodeURIComponent(username), AUTH_BASE);
+  url.search = new URLSearchParams({
+    max: String(limit),
+    variant: 'standard',
+    moves: 'true',
+    tags: 'true',
+    clocks: 'false',
+    evals: 'false',
+    opening: 'true',
+    finished: 'true',
+    sort: 'dateDesc'
+  }).toString();
+  const response = await fetch(url, {
+    headers: {
+      Authorization: 'Bearer ' + token,
+      Accept: 'application/x-chess-pgn'
+    }
+  });
+  if (response.status === 429) throw new Error('A Lichess limitou temporariamente a exportação. Aguarde um minuto antes de tentar novamente.');
+  if (!response.ok) throw new Error('Não foi possível exportar suas partidas da Lichess (HTTP ' + response.status + ').');
+  return response.text();
 }
