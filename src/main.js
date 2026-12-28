@@ -727,12 +727,13 @@ function renderExplorerBranch(firstEdge, depth, rendered, branchIndex, siblingCo
       : '';
     const lineSelector = edge.lineSelector ?? (edge.sourceGroupId ? { sourceGroupId: edge.sourceGroupId } : null);
     const lineSources = edge.lineSources?.length ? edge.lineSources : lineSelector ? [lineSelector] : [];
-    const deleteLineAction = first
+    const canDeleteInCurrentScope = state.explorerScopeColor === 'single';
+    const deleteLineAction = canDeleteInCurrentScope && first
       ? lineSources.filter(selector => selector.sourceGroupId && selector.prefixUci?.length === 1).map(selector =>
           '<button type="button" class="tree-line-delete" data-line-delete="' + escapeHtml(JSON.stringify({ sourceGroupId: selector.sourceGroupId, path: selector.path ?? 'mainline' })) + '" data-line-label="' + escapeHtml(edge.rootSan || moveLabel) + '" title="Excluir esta importação sem remover as outras linhas compartilhadas">Excluir linha</button>'
         ).join('')
       : '';
-    const deleteBranchAction = lineSelector?.prefixUci?.length
+    const deleteBranchAction = canDeleteInCurrentScope && lineSelector?.prefixUci?.length
       ? '<button type="button" class="tree-line-delete" data-line-branch="' + escapeHtml(JSON.stringify(lineSelector)) + '" data-line-label="' + escapeHtml(moveLabel) + '" title="Excluir somente este lance e suas continuações">Excluir ramo</button>'
       : '';
     parts.push('<span class="tree-ply"><button type="button" class="tree-move' + active + autoMatch + '" data-tree-edge="' + edgeId + '"><span>' + escapeHtml(moveLabel) + '</span>' + annotationMarkup + '</button>' + kind + source + comments + deleteLineAction + deleteBranchAction + '</span>');
@@ -1145,6 +1146,7 @@ function renderExplorer() {
   $('#view-root').querySelectorAll('[data-line-branch]').forEach(button => button.addEventListener('click', async event => {
     event.preventDefault();
     event.stopPropagation();
+    if (state.explorerScopeColor !== 'single') return;
     let selector;
     try { selector = JSON.parse(button.dataset.lineBranch || 'null'); } catch { selector = null; }
     const label = button.dataset.lineLabel || 'este ramo';
@@ -1168,6 +1170,7 @@ function renderExplorer() {
   $('#view-root').querySelectorAll('[data-line-delete]').forEach(button => button.addEventListener('click', async event => {
     event.preventDefault();
     event.stopPropagation();
+    if (state.explorerScopeColor !== 'single') return;
     let lineSelector;
     try { lineSelector = JSON.parse(button.dataset.lineDelete || 'null'); } catch { lineSelector = null; }
     const label = button.dataset.lineLabel || 'esta linha';
