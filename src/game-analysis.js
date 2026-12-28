@@ -42,7 +42,8 @@ export function parseLichessPgnGames(source) {
     const variant = chunk.match(/^\[Variant\s+"([^"]+)"\]/mi)?.[1]?.toLowerCase();
     if (variant && variant !== 'standard') continue;
     const chess = new Chess();
-    chess.loadPgn(chunk);
+    const standardPgn = chunk.replace(/^\\[Variant\\s+"Standard"\\]\\s*$/gmi, '');
+    chess.loadPgn(standardPgn);
     const headers = chess.getHeaders();
     const moves = chess.history({ verbose: true }).map(move => ({
       san: move.san,
