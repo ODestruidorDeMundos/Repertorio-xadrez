@@ -147,6 +147,7 @@ export async function fetchLichessGames(username, { max = 50 } = {}) {
   const url = new URL('/api/games/user/' + encodeURIComponent(username), AUTH_BASE);
   url.search = new URLSearchParams({
     max: String(limit),
+    variant: 'standard',
     moves: 'true',
     tags: 'true',
     clocks: 'false',
