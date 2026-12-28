@@ -200,7 +200,7 @@ function annotationLabels(card) {
     return nagLabels[key] ?? { symbol: String(value), label: 'Anotação PGN' };
   }).filter(item => item.symbol);
 }
-function boardMarkup(fen, interactive = true) {
+function boardMarkup(fen, interactive = true, animateLastMove = true) {
   const chess = new Chess(fen);
   const board = chess.board();
   const files = state.boardFlipped ? 'hgfedcba'.split('') : 'abcdefgh'.split('');
@@ -228,7 +228,7 @@ function boardMarkup(fen, interactive = true) {
       const moveStyle = movedTo ? ' style="--move-x:'+((screenCol(fromFile)-screenCol(toFile))*100)+'%;--move-y:'+((screenRow(fromRank)-screenRow(toRank))*100)+'%"' : '';
       const fileLabel = displayRow === 7;
       const rankLabel = state.boardFlipped ? displayCol === 7 : displayCol === 0;
-      squares.push('<button type="button" class="square '+(isLight?'light':'dark')+' '+(selected?'selected':'')+' '+(last?'last-move':'')+' '+(target?'legal-target':'')+'" data-square="'+squareName+'" aria-label="'+squareName+(square?', peça '+square.type:', vazia')+'" draggable="'+Boolean(interactive && square && square.color === chess.turn() && !state.revealed)+'" tabindex="'+(interactive ? '0' : '-1')+'">'+(glyph?'<span class="piece-glyph '+(square.color==='w'?'piece-white':'piece-black')+(movedTo?' piece-animate':'')+'"'+moveStyle+'>'+glyph+'</span>':'')+(fileLabel?'<span class="coord file-coord">'+file+'</span>':'')+(rankLabel?'<span class="coord rank-coord">'+(8-rankIndex)+'</span>':'')+'</button>');
+      squares.push('<button type="button" class="square '+(isLight?'light':'dark')+' '+(selected?'selected':'')+' '+(last?'last-move':'')+' '+(target?'legal-target':'')+'" data-square="'+squareName+'" aria-label="'+squareName+(square?', peça '+square.type:', vazia')+'" draggable="'+Boolean(interactive && square && square.color === chess.turn() && !state.revealed)+'" tabindex="'+(interactive ? '0' : '-1')+'">'+(glyph?'<span class="piece-glyph '+(square.color==='w'?'piece-white':'piece-black')+(movedTo && animateLastMove?' piece-animate':'')+'"'+moveStyle+'>'+glyph+'</span>':'')+(fileLabel?'<span class="coord file-coord">'+file+'</span>':'')+(rankLabel?'<span class="coord rank-coord">'+(8-rankIndex)+'</span>':'')+'</button>');
     }
   }
   let arrow = '';
@@ -906,6 +906,8 @@ function renderExplorer() {
   state.boardFlipped = state.explorerFlipped;
   state.selectedSquare = state.explorerSelectedSquare; state.legalTargets = [...state.explorerLegalTargets]; state.hintArrow = state.explorerBlindSpot?.uci ?? null;
   state.lastMoveSquares = [...state.explorerLastMove];
+  const explorerBoardMarkup = boardMarkup(state.explorerFen, true, state.explorerAnimateMove === true);
+  state.explorerAnimateMove = false;
   state.explorerNodes = [];
   state.explorerEdges = [];
   const rendered = new Set();
@@ -926,7 +928,7 @@ function renderExplorer() {
   const explorerTitle = collective
     ? (state.explorerScopeColor === 'w' ? 'Brancas' : 'Negras') + ' · ' + scopedRepertoires.length + ' repertório(s)'
     : active?.name ?? 'Repertório';
-  $('#view-root').innerHTML = scopeMarkup + '<div class="explorer-summary"><span>' + countUniqueExplorerPositions(graph) + ' posições cadastradas</span><span>' + transpositions + ' transposições reconhecidas</span><span>' + graph.roots.length + ' início(s) de partida</span></div>' + blindSpotPanelMarkup(collective) + '<div class="explorer-layout"><section class="card explorer-tree-card"><div class="card-top"><div><div class="eyebrow">ÁRVORE DE VARIANTES</div><strong>' + escapeHtml(explorerTitle) + '</strong></div><button type="button" class="icon-button" id="tree-expand-roots">Expandir uma camada</button></div><div class="explorer-tree-scroll">' + treeMarkup + '</div></section><section class="card board-card explorer-board-card"><div class="card-top"><span class="pill">' + (state.explorerOffBook ? 'FORA DO REPERTÓRIO' : 'POSIÇÃO SELECIONADA') + '</span><button type="button" class="stockfish-quick-toggle" id="stockfish-quick-toggle" aria-label="' + (['loading','analyzing'].includes(state.stockfish.status) ? 'Interromper Stockfish' : 'Ativar Stockfish') + '">' + (['loading','analyzing'].includes(state.stockfish.status) ? '■' : '▶') + ' <span>' + (['loading','analyzing'].includes(state.stockfish.status) ? 'Parar' : state.stockfish.result ? escapeHtml(state.stockfish.result.mate !== null && state.stockfish.result.mate !== undefined ? '#' + Math.abs(state.stockfish.result.mate) : ((state.stockfish.result.scoreCp > 0 ? '+' : '') + (state.stockfish.result.scoreCp / 100).toFixed(2))) : 'Stockfish') + '</span></button><span class="muted">' + escapeHtml(collective ? (state.explorerScopeColor === 'w' ? 'Brancas' : 'Pretas') : active?.color === 'b' ? 'Pretas' : active?.color === 'w' ? 'Brancas' : 'Ambas') + '</span></div>' + boardMarkup(state.explorerFen, true) + '<div class="board-controls"><button class="icon-button" id="explorer-back" type="button">← Voltar</button><button class="icon-button" id="explorer-forward" type="button">Avançar →</button><button class="icon-button" id="explorer-flip" type="button">↻ Girar</button><button class="icon-button" id="explorer-start" type="button">⌂ Início</button></div><div class="explorer-move-feedback">' + (state.explorerBlindSpot ? 'Ponto cego: ' + escapeHtml(state.explorerBlindSpot.san) + ' é uma resposta popular que ainda não está cadastrada. A seta marca o lance no tabuleiro.' : (state.explorerOffBook ? 'Esse lance é legal, mas não encontrei uma continuação cadastrada a partir dele. Você pode continuar explorando livremente.' : state.explorerMatchedEdgeKeys.length ? 'Continuação encontrada: as linhas correspondentes estão destacadas na árvore.' : 'Faça um lance no tabuleiro para localizar automaticamente as linhas que continuam.')) + '</div><div id="explorer-position-stats" class="explorer-position-stats"></div><div class="explorer-fen"><span>FEN DA POSIÇÃO</span><code>' + escapeHtml(state.explorerFen) + '</code></div>' + stockfishPanelMarkup(state.explorerFen, 'Explorador') + (collective ? '' : sharedTranspositionPanelMarkup()) + '</section></div>';
+  $('#view-root').innerHTML = scopeMarkup + '<div class="explorer-summary"><span>' + countUniqueExplorerPositions(graph) + ' posições cadastradas</span><span>' + transpositions + ' transposições reconhecidas</span><span>' + graph.roots.length + ' início(s) de partida</span></div>' + blindSpotPanelMarkup(collective) + '<div class="explorer-layout"><section class="card explorer-tree-card"><div class="card-top"><div><div class="eyebrow">ÁRVORE DE VARIANTES</div><strong>' + escapeHtml(explorerTitle) + '</strong></div><button type="button" class="icon-button" id="tree-expand-roots">Expandir uma camada</button></div><div class="explorer-tree-scroll">' + treeMarkup + '</div></section><section class="card board-card explorer-board-card"><div class="card-top"><span class="pill">' + (state.explorerOffBook ? 'FORA DO REPERTÓRIO' : 'POSIÇÃO SELECIONADA') + '</span><button type="button" class="stockfish-quick-toggle" id="stockfish-quick-toggle" aria-label="' + (['loading','analyzing'].includes(state.stockfish.status) ? 'Interromper Stockfish' : 'Ativar Stockfish') + '">' + (['loading','analyzing'].includes(state.stockfish.status) ? '■' : '▶') + ' <span>' + (['loading','analyzing'].includes(state.stockfish.status) ? 'Parar' : state.stockfish.result ? escapeHtml(state.stockfish.result.mate !== null && state.stockfish.result.mate !== undefined ? '#' + Math.abs(state.stockfish.result.mate) : ((state.stockfish.result.scoreCp > 0 ? '+' : '') + (state.stockfish.result.scoreCp / 100).toFixed(2))) : 'Stockfish') + '</span></button><span class="muted">' + escapeHtml(collective ? (state.explorerScopeColor === 'w' ? 'Brancas' : 'Pretas') : active?.color === 'b' ? 'Pretas' : active?.color === 'w' ? 'Brancas' : 'Ambas') + '</span></div>' + explorerBoardMarkup + '<div class="board-controls"><button class="icon-button" id="explorer-back" type="button">← Voltar</button><button class="icon-button" id="explorer-forward" type="button">Avançar →</button><button class="icon-button" id="explorer-flip" type="button">↻ Girar</button><button class="icon-button" id="explorer-start" type="button">⌂ Início</button></div><div class="explorer-move-feedback">' + (state.explorerBlindSpot ? 'Ponto cego: ' + escapeHtml(state.explorerBlindSpot.san) + ' é uma resposta popular que ainda não está cadastrada. A seta marca o lance no tabuleiro.' : (state.explorerOffBook ? 'Esse lance é legal, mas não encontrei uma continuação cadastrada a partir dele. Você pode continuar explorando livremente.' : state.explorerMatchedEdgeKeys.length ? 'Continuação encontrada: as linhas correspondentes estão destacadas na árvore.' : 'Faça um lance no tabuleiro para localizar automaticamente as linhas que continuam.')) + '</div><div id="explorer-position-stats" class="explorer-position-stats"></div><div class="explorer-fen"><span>FEN DA POSIÇÃO</span><code>' + escapeHtml(state.explorerFen) + '</code></div>' + stockfishPanelMarkup(state.explorerFen, 'Explorador') + (collective ? '' : sharedTranspositionPanelMarkup()) + '</section></div>';
   bindStockfishPanel();
   $('#explorer-scope-mode')?.addEventListener('change', event => {
     state.explorerScopeColor = event.target.value;
@@ -1116,6 +1118,7 @@ function renderExplorer() {
           state.explorerFen = nextFen;
           state.explorerSelectedKey = matches[0]?.target.key ?? null;
           state.explorerLastMove = [move.from, move.to];
+          state.explorerAnimateMove = true;
           state.explorerMatchedEdgeKeys = matches.map(edge => edge.source.key + '|' + edge.uci + '|' + edge.target.key);
           state.explorerOffBook = matches.length === 0;
           state.explorerSelectedSquare = null;
@@ -1202,6 +1205,7 @@ function renderExplorer() {
     state.explorerOffBook = false;
     state.explorerSelectedSquare = null; state.explorerLegalTargets = [];
     state.explorerLastMove = [edge.from, edge.to];
+    state.explorerAnimateMove = true;
     state.explorerExpanded.add(edge.target.key);
     renderExplorer();
   }));
