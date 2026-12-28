@@ -15,13 +15,13 @@ describe('blind spot detector', () => {
     const afterE5Node = node('after-e5', afterE5.fen());
     afterE4Node.edges.push(edge('e7e5', 'e5', afterE5Node));
 
-    const stats = new Map([[
-      afterE4Node.fen.split(' ').slice(0, 4).join(' '),
-      { total: 100, moves: [
+    const stats = new Map([
+      [root.fen.split(' ').slice(0, 4).join(' '), { total: 100, moves: [{ uci: 'e2e4', san: 'e4', games: 100 }] }],
+      [afterE4Node.fen.split(' ').slice(0, 4).join(' '), { total: 100, moves: [
         { uci: 'e7e5', san: 'e5', white: 45, draws: 5, black: 0 },
         { uci: 'c7c5', san: 'c5', white: 20, draws: 10, black: 10 }
-      ] }
-    ]]);
+      ] }]
+    ]);
     const result = scanBlindSpots({ roots: [root] }, { statsByFen: stats, repertoireColor: 'white' });
     expect(result.blindSpots).toHaveLength(1);
     expect(result.blindSpots[0]).toMatchObject({ san: 'c5', frequency: 0.4, occurrenceProbability: 0.4 });
@@ -234,7 +234,7 @@ describe('blind spot detector', () => {
     afterE4.edges.push(edge('e7e5', 'e5', afterE5Node));
     afterE5Node.edges.push(edge('g1f3', 'Nf3', afterNf3Node));
     const stats = new Map([[
-      afterE4.fen().split(' ').slice(0, 4).join(' '),
+      afterE4.fen.split(' ').slice(0, 4).join(' '),
       { total: 100, moves: [{ uci: 'e7e5', san: 'e5', games: 100 }] }
     ]]);
 
