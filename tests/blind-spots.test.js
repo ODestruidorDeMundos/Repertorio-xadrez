@@ -39,6 +39,7 @@ describe('blind spot detector', () => {
 
     const stats = new Map([
       [afterE4.fen.split(' ').slice(0, 4).join(' '), { total: 100, moves: [{ uci: 'e7e5', san: 'e5', games: 50 }] }],
+      [afterE5.fen().split(' ').slice(0, 4).join(' '), { total: 100, moves: [{ uci: 'g1f3', san: 'Nf3', games: 100 }] }],
       [afterNf3.fen().split(' ').slice(0, 4).join(' '), { total: 100, moves: [{ uci: 'c7c5', san: 'c5', games: 30 }, { uci: 'd7d6', san: 'd6', games: 70 }] }]
     ]);
     const result = scanBlindSpots({ roots: [afterE4] }, { statsByFen: stats, repertoireColor: 'white' });
@@ -220,6 +221,69 @@ describe('blind spot detector', () => {
       { statsByFen: stats, repertoirePositions: [position], repertoireColor: 'black' }
     );
     expect(result.blindSpots.map(item => item.uci)).toEqual(['e2e3']);
+  });
+
+  it('does not follow saved-looking continuations when the position has no statistics', () => {
+    const start = new Chess();
+    start.move('e4');
+    const afterE4 = node('after-e4', start.fen());
+    const afterE5 = new Chess(start.fen()); afterE5.move('e5');
+    const afterE5Node = node('after-e5', afterE5.fen());
+    const afterNf3 = new Chess(afterE5.fen()); afterNf3.move('Nf3');
+    const afterNf3Node = node('after-Nf3', afterNf3.fen());
+    afterE4.edges.push(edge('e7e5', 'e5', afterE5Node));
+    afterE5Node.edges.push(edge('g1f3', 'Nf3', afterNf3Node));
+    const stats = new Map([[
+      afterE4.fen().split(' ').slice(0, 4).join(' '),
+      { total: 100, moves: [{ uci: 'e7e5', san: 'e5', games: 100 }] }
+    ]]);
+
+    const result = scanBlindSpots(
+      { roots: [afterE4], nodes: [afterE4, afterE5Node, afterNf3Node] },
+      { statsByFen: stats, repertoireColor: 'white' }
+    );
+    expect(result.scannedPositions).toBe(1);
+    expect(result.missingStatistics).toBe(1);
+    expect(result.blindSpots).toEqual([]);
+  });
+
+  it('normalizes probability across the learner\'s saved alternatives', () => {
+    const rootChess = new Chess();
+    rootChess.move('e4');
+    const root = node('white-to-move', rootChess.fen());
+    const afterE5 = new Chess(rootChess.fen()); afterE5.move('e5');
+    const afterC5 = new Chess(rootChess.fen()); afterC5.move('c5');
+    const afterE5Node = node('after-e5', afterE5.fen());
+    const afterC5Node = node('after-c5', afterC5.fen());
+    root.edges.push(edge('g1f3', 'Nf3', afterE5Node), edge('f1c4', 'Bc4', afterC5Node));
+    root.position = { acceptedMoves: [{ uci: 'g1f3' }, { uci: 'f1c4' }] };
+    const stats = new Map([[
+      root.fen.split(' ').slice(0, 4).join(' '),
+      { total: 100, moves: [
+        { uci: 'g1f3', san: 'Nf3', games: 80 },
+        { uci: 'f1c4', san: 'Bc4', games: 20 }
+      ] }
+    ]]);
+    const result = scanBlindSpots(
+      { roots: [root], nodes: [root, afterE5Node, afterC5Node] },
+      { statsByFen: stats, repertoireColor: 'white' }
+    );
+    expect(result.missingStatistics).toBe(2);
+    expect(result.scannedPositions).toBe(1);
+  });
+
+  it('does not let inconsistent totals inflate move frequencies above one', () => {
+    const chess = new Chess(); chess.move('e4');
+    const root = node('after-e4', chess.fen());
+    const stats = new Map([[
+      root.fen.split(' ').slice(0, 4).join(' '),
+      { total: 50, moves: [{ uci: 'e7e5', san: 'e5', games: 80 }, { uci: 'c7c5', san: 'c5', games: 40 }] }
+    ]]);
+    const result = scanBlindSpots(
+      { roots: [root], nodes: [root] },
+      { statsByFen: stats, repertoireColor: 'white', minMoveFrequency: 0, minReachProbability: 0 }
+    );
+    expect(result.blindSpots.reduce((sum, item) => sum + item.frequency, 0)).toBeCloseTo(1);
   });
 
   it('formats probabilities for Portuguese UI', () => {
