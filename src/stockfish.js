@@ -6,14 +6,14 @@ const active = { worker: null, reject: null };
 export function parseStockfishInfo(line) {
   if (!String(line).startsWith('info ')) return null;
   const read = pattern => line.match(pattern)?.[1];
-  const depth = Number(read(/\\bdepth (\\d+)/) ?? 0);
-  const multipv = Number(read(/\\bmultipv (\\d+)/) ?? 1);
-  const cp = read(/\\bscore cp (-?\\d+)/);
-  const mate = read(/\\bscore mate (-?\\d+)/);
-  const nodes = Number(read(/\\bnodes (\\d+)/) ?? 0);
-  const timeMs = Number(read(/\\btime (\\d+)/) ?? 0);
-  const nps = Number(read(/\\bnps (\\d+)/) ?? 0);
-  const pv = read(/\\bpv (.+)$/)?.trim().split(/\\s+/) ?? [];
+  const depth = Number(read(/\bdepth (\d+)/) ?? 0);
+  const multipv = Number(read(/\bmultipv (\d+)/) ?? 1);
+  const cp = read(/\bscore cp (-?\d+)/);
+  const mate = read(/\bscore mate (-?\d+)/);
+  const nodes = Number(read(/\bnodes (\d+)/) ?? 0);
+  const timeMs = Number(read(/\btime (\d+)/) ?? 0);
+  const nps = Number(read(/\bnps (\d+)/) ?? 0);
+  const pv = read(/\bpv (.+)$/)?.trim().split(/\s+/) ?? [];
   if (!cp && !mate && !depth) return null;
   return { depth, multipv, cp: cp ? Number(cp) : null, mate: mate ? Number(mate) : null, nodes, timeMs, nps, pv };
 }
@@ -80,7 +80,7 @@ export function analyzeStockfishPosition(fen, { depth = 14, onInfo = () => {} } 
       const info = parseStockfishInfo(line);
       if (info) {
         latestByLine.set(info.multipv, info);
-        const whitePerspective = fen.trim().split(/\\s+/)[1] === 'b' ? -1 : 1;
+        const whitePerspective = fen.trim().split(/\s+/)[1] === 'b' ? -1 : 1;
         const variations = [...latestByLine.values()].sort((a, b) => a.multipv - b.multipv).map(item => ({
           multipv: item.multipv,
           cp: item.cp === null ? null : item.cp * whitePerspective,
@@ -98,9 +98,9 @@ export function analyzeStockfishPosition(fen, { depth = 14, onInfo = () => {} } 
           variations
         });
       }
-      const best = line.match(/^bestmove (\\S+)(?: ponder (\\S+))?/);
+      const best = line.match(/^bestmove (\S+)(?: ponder (\S+))?/);
       if (!best) return;
-      const whitePerspective = fen.trim().split(/\\s+/)[1] === 'b' ? -1 : 1;
+      const whitePerspective = fen.trim().split(/\s+/)[1] === 'b' ? -1 : 1;
       const variations = [...latestByLine.values()].sort((a, b) => a.multipv - b.multipv).map(item => ({
         multipv: item.multipv,
         cp: item.cp === null ? null : item.cp * whitePerspective,
