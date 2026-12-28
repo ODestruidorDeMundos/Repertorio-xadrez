@@ -8,7 +8,8 @@ import { ensureMoveCards, flattenStudyCards, reviewedMoveCardSnapshot, restoreMo
 import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
 import { buildExplorerGraph, countUniqueExplorerPositions, findExplorerMoveEdges, formatExplorerMoveLabel } from './explorer.js';
 import { buildPerformanceStats } from './performance.js';
-import { beginLichessLogin, completeLichessLogin, signOutLichess, isLichessConnected } from './lichess.js';
+import { beginLichessLogin, completeLichessLogin, signOutLichess, isLichessConnected, fetchLichessAccount, fetchLichessGames } from './lichess.js';
+import { parseLichessPgnGames, analyzeLichessGames } from './game-analysis.js';
 import { getLichessStatsCached, ratingsForMinimum } from './lichess-cache.js';
 import { scanBlindSpots, formatProbability } from './blind-spots.js';
 import { calculateRepertoireCoverage, findLargestCoverageDrops } from './repertoire-coverage.js';
@@ -18,7 +19,7 @@ import { findExpansionSuggestions, mergeExpansionSuggestion } from './expansion-
 import { selectExplorerPositions, aggregateExplorerPositions } from './explorer-scope.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], studyCards: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, explorerScopeColor: 'single', explorerScopeIds: [], lastRatedReview: null };
+const state = { view: 'study', positions: [], studyCards: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, explorerScopeColor: 'single', explorerScopeIds: [], lastRatedReview: null, gameAnalysis: { status: 'idle', busy: false, limit: 50, username: '', results: [], error: '' } };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 
 function toast(message) {
@@ -1305,6 +1306,80 @@ async function renderStats() {
   $('#import-backup').addEventListener('click',()=>$('#backup-file').click());
   $('#backup-file').addEventListener('change',async e=>{try{if(e.target.files[0]){await importData(JSON.parse(await e.target.files[0].text()));await loadPositions();renderStats();toast('Backup restaurado.');}}catch(err){toast(err.message);}finally{e.target.value='';}});
 }
+function renderGamesAnalysis() {
+  const analysis = state.gameAnalysis;
+  const connected = isLichessConnected();
+  const counts = {
+    deviations: analysis.results.filter(item => item.status === 'deviation').length,
+    covered: analysis.results.filter(item => item.status === 'covered').length,
+    unavailable: analysis.results.filter(item => item.status === 'no-repertoire' || item.status === 'unknown-player').length
+  };
+  const rows = analysis.results.map(item => {
+    const side = item.playerColor === 'w' ? 'Brancas' : item.playerColor === 'b' ? 'Negras' : '—';
+    const date = item.date && item.date !== '????.??.??' ? item.date.split('.').reverse().join('/') : 'Data não informada';
+    const result = item.status === 'deviation'
+      ? '<span class="game-analysis-status game-analysis-deviation">' + (item.deviation.actor === 'player' ? 'Seu desvio' : 'Desvio do adversário') + '</span>'
+      : item.status === 'covered'
+        ? '<span class="game-analysis-status game-analysis-covered">Repertório seguido</span>'
+        : '<span class="game-analysis-status game-analysis-muted">Sem repertório correspondente</span>';
+    const deviation = item.deviation
+      ? '<div class="game-analysis-detail"><strong>' + item.deviation.moveNumber + (item.deviation.color === 'w' ? '. ' : '... ') + escapeHtml(item.deviation.san) + '</strong><span>' +
+        (item.deviation.actor === 'player'
+          ? 'Seu lance não está entre as respostas cadastradas.' + (item.deviation.expectedMoves.length ? ' Esperado: ' + item.deviation.expectedMoves.map(move => escapeHtml(move.san)).join(', ') + '.' : ' Não havia card nesta posição.')
+          : 'O adversário saiu da linha: a posição resultante não tem uma resposta cadastrada para você.') +
+        '</span></div>'
+      : item.status === 'covered'
+        ? '<div class="game-analysis-detail"><span>Todos os seus lances permaneceram dentro das respostas cadastradas.</span></div>'
+        : '<div class="game-analysis-detail"><span>Não foi possível comparar esta partida com um repertório ativo da cor correspondente.</span></div>';
+    const link = item.id ? '<a class="game-analysis-link" href="https://lichess.org/' + encodeURIComponent(item.id) + '" target="_blank" rel="noopener noreferrer">Abrir partida ↗</a>' : '';
+    return '<article class="game-analysis-row"><div class="game-analysis-row-top"><div><strong>' + escapeHtml(item.opponent) + '</strong><small>' + escapeHtml(date) + ' · ' + side + ' · ' + escapeHtml(item.result) + '</small></div>' + result + '</div>' + deviation + '<div class="game-analysis-row-footer">' + escapeHtml(item.event) + link + '</div></article>';
+  }).join('');
+  const resultsMarkup = analysis.status === 'done'
+    ? (analysis.results.length
+      ? '<div class="game-analysis-summary"><div><strong>' + analysis.results.length + '</strong><small>partidas analisadas</small></div><div><strong>' + counts.deviations + '</strong><small>com desvio</small></div><div><strong>' + counts.covered + '</strong><small>seguiram o repertório</small></div><div><strong>' + counts.unavailable + '</strong><small>sem comparação</small></div></div><div class="game-analysis-results">' + rows + '</div>'
+      : '<p class="hint">Nenhuma partida recente foi encontrada para esta conta.</p>')
+    : '';
+  $('#view-root').innerHTML =
+    '<section class="card game-analysis-intro"><div class="eyebrow">LICHESS · ANÁLISE DE PARTIDAS</div><h2>Seu repertório na prática.</h2><p>Compare suas partidas recentes com os repertórios ativos. A análise identifica o primeiro lance em que você ou o adversário saiu da preparação.</p>' +
+    '<div class="game-analysis-controls"><label for="game-analysis-limit">PARTIDAS RECENTES</label><select id="game-analysis-limit"><option value="20" ' + (analysis.limit === 20 ? 'selected' : '') + '>20 partidas</option><option value="50" ' + (analysis.limit === 50 ? 'selected' : '') + '>50 partidas</option><option value="100" ' + (analysis.limit === 100 ? 'selected' : '') + '>100 partidas</option><select><button class="button" id="run-game-analysis" ' + (!connected || analysis.busy ? 'disabled' : '') + '>' + (analysis.busy ? 'Analisando…' : 'Analisar minhas partidas') + '</button></div>' +
+    (!connected ? '<p class="game-analysis-notice">Conecte sua conta Lichess pelo botão no topo para buscar suas partidas.</p>' : '') +
+    (analysis.username ? '<p class="game-analysis-notice">Conta: <strong>' + escapeHtml(analysis.username) + '</strong></p>' : '') +
+    (analysis.error ? '<p class="game-analysis-error">' + escapeHtml(analysis.error) + '</p>' : '') +
+    '</section>' +
+    (analysis.busy ? '<div class="empty-state"><div class="empty-icon">♟</div><h2>Analisando suas partidas…</h2><p>Buscando os jogos na Lichess e comparando os lances com seus repertórios.</p></div>' : resultsMarkup) +
+    (analysis.status === 'done' && analysis.results.length ? '<p class="game-analysis-footnote">A análise para no primeiro desvio de cada partida. Sair do repertório não significa necessariamente cometer um erro: significa apenas que a partida deixou a preparação cadastrada.</p>' : '');
+  $('#game-analysis-limit')?.addEventListener('change', event => {
+    const value = Number(event.target.value);
+    if ([20, 50, 100].includes(value)) state.gameAnalysis.limit = value;
+  });
+  $('#run-game-analysis')?.addEventListener('click', runLichessGameAnalysis);
+}
+
+async function runLichessGameAnalysis() {
+  if (state.gameAnalysis.busy) return;
+  state.gameAnalysis.busy = true;
+  state.gameAnalysis.error = '';
+  state.gameAnalysis.status = 'loading';
+  renderGamesAnalysis();
+  try {
+    const account = await fetchLichessAccount();
+    const pgn = await fetchLichessGames(account.username, { max: state.gameAnalysis.limit });
+    const games = parseLichessPgnGames(pgn);
+    const results = analyzeLichessGames(games, state.repertoires, state.allPositions ?? [], account.username);
+    state.gameAnalysis = {
+      ...state.gameAnalysis,
+      busy: false,
+      status: 'done',
+      username: account.username,
+      results,
+      error: ''
+    };
+  } catch (error) {
+    state.gameAnalysis = { ...state.gameAnalysis, busy: false, status: 'error', error: error.message };
+  }
+  if (state.view === 'games') render();
+}
+
 function downloadBlob(text, name, type) { const url=URL.createObjectURL(new Blob([text],{type}));const a=document.createElement('a');a.href=url;a.download=name;a.click();URL.revokeObjectURL(url); }
 function repertoireDueSummary(repertoire) {
   const positions = (state.allPositions ?? state.positions)
@@ -1381,7 +1456,7 @@ function renderWorkspaceRails() {
 }
 function render() {
   document.querySelectorAll('.nav-item').forEach(btn=>btn.classList.toggle('active',btn.dataset.view===state.view));
-  const config={study:['TREINO DIÁRIO','Hora de jogar.','Recupere as posições do seu repertório.',renderStudy],repertoire:['SEU BANCO DE POSIÇÕES','Seu repertório.','As posições importadas e suas respostas esperadas.',renderRepertoire],explorer:['EXPLORADOR DE REPERTÓRIO','Explore suas variantes.','Navegue pelos lances, comentários e posições transpostas.',renderExplorer],stats:['ACOMPANHAMENTO','Consistência vence.','Acompanhe suas revisões e cuide dos seus dados.',renderStats]}[state.view];
+  const config={study:['TREINO DIÁRIO','Hora de jogar.','Recupere as posições do seu repertório.',renderStudy],repertoire:['SEU BANCO DE POSIÇÕES','Seu repertório.','As posições importadas e suas respostas esperadas.',renderRepertoire],explorer:['EXPLORADOR DE REPERTÓRIO','Explore suas variantes.','Navegue pelos lances, comentários e posições transpostas.',renderExplorer],stats:['ACOMPANHAMENTO','Consistência vence.','Acompanhe suas revisões e cuide dos seus dados.',renderStats],games:['ANÁLISE DE PARTIDAS','O repertório na prática.','Compare suas partidas recentes com as linhas que você preparou.',renderGamesAnalysis]}[state.view];
   $('#section-kicker').textContent=config[0];$('#page-title').textContent=config[1];$('#page-subtitle').textContent=config[2];config[3]();
   renderWorkspaceRails();
 }
