@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { Chess } from 'chess.js';
-import { analyzeLichessGames } from '../src/game-analysis.js';
+import { analyzeLichessGames, parseLichessPgnGames } from '../src/game-analysis.js';
 
 function makeGame(username, sanMoves, playerColor = 'w') {
   const chess = new Chess();
