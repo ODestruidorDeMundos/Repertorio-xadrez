@@ -24,6 +24,7 @@ export function aggregateExplorerPositions(positions = []) {
         lines: [...(position.lines ?? [])],
         acceptedMoves: [...(position.acceptedMoves ?? [])],
         sourceGames: [...(position.sourceGames ?? [])],
+        continuations: [...(position.continuations ?? [])],
         repertoireIds: [position.repertoireId]
       });
       continue;
@@ -35,6 +36,10 @@ export function aggregateExplorerPositions(positions = []) {
     current.acceptedMoves = [...moves.values()];
     current.lines = [...lines.values()];
     current.sourceGames = [...new Set([...(current.sourceGames ?? []), ...(position.sourceGames ?? [])])];
+    const continuations = new Map([...(current.continuations ?? []), ...(position.continuations ?? [])]
+      .filter(item => item?.afterUci && item?.replyUci)
+      .map(item => [JSON.stringify([item.afterUci, item.replyUci, item.resultingFen ?? null]), item]));
+    current.continuations = [...continuations.values()];
     current.repertoireIds = [...new Set([...(current.repertoireIds ?? []), position.repertoireId])];
   }
   return [...grouped.values()];
