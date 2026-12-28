@@ -23,8 +23,23 @@ function gameIdentity(game, playerColor) {
   const playerResult = !playerColor ? '—' : result === '1-0' ? (playerColor === 'w' ? 'Vitória' : 'Derrota')
     : result === '0-1' ? (playerColor === 'b' ? 'Vitória' : 'Derrota')
       : result === '1/2-1/2' ? 'Empate' : 'Em andamento';
+  const site = String(headers.Site ?? '').trim();
+  let siteUrl = null;
+  let siteId = null;
+  try {
+    const parsed = new URL(site);
+    if (['lichess.org', 'www.lichess.org'].includes(parsed.hostname.toLowerCase())) {
+      siteUrl = parsed.toString();
+      const segments = parsed.pathname.split('/').filter(Boolean);
+      siteId = segments[0] === 'game' && segments[1] === 'export'
+        ? segments[2] ?? null
+        : segments[0] ?? null;
+    }
+  } catch { /* Ignore malformed or non-Lichess Site tags. */ }
+  const id = game.id ?? siteId ?? site.match(/lichess\.org\/([A-Za-z0-9]+)/i)?.[1] ?? null;
   return {
-    id: game.id ?? String(headers.Site ?? '').match(/lichess\.org\/([A-Za-z0-9]+)/i)?.[1] ?? null,
+    id,
+    url: siteUrl ?? (id ? 'https://lichess.org/' + encodeURIComponent(id) : null),
     date: headers.UTCDate ?? headers.Date ?? '',
     event: headers.Event ?? 'Partida Lichess',
     opponent: opponent || 'Adversário desconhecido',
