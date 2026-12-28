@@ -39,7 +39,7 @@ export function parseLichessPgnGames(source) {
   const chunks = text.split(/(?=^\[Event\s)/m).map(chunk => chunk.trim()).filter(Boolean);
   const games = [];
   for (const chunk of chunks) {
-    const variant = chunk.match(/^\\[Variant\\s+"([^"]+)"\\]/mi)?.[1]?.toLowerCase();
+    const variant = chunk.match(/^\[Variant\s+"([^"]+)"\]/mi)?.[1]?.toLowerCase();
     if (variant && variant !== 'standard') continue;
     const chess = new Chess();
     chess.loadPgn(chunk);
