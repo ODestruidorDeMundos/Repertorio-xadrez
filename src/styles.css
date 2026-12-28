@@ -666,3 +666,10 @@ footer{background:#0d0f11;border-color:#292e33}
 .game-move-picker-list button{padding:6px 8px;border:1px solid #455247;border-radius:5px;background:#202a22;color:#dce7d8;font:11px 'DM Mono',monospace}
 .game-move-picker-list button:hover{border-color:#9fbd8d;background:#2b3a2c}
 @media(max-width:560px){.stockfish-controls{display:grid;grid-template-columns:1fr 1fr}.stockfish-controls label{grid-column:1/-1}.stockfish-controls select,.stockfish-controls .button{width:100%;min-width:0}.stockfish-result{grid-template-columns:1fr 1fr}.stockfish-panel{padding:11px}}
+
+.stockfish-quick-toggle,.stockfish-panel-toggle{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:30px;padding:5px 10px;border:1px solid #668d57;border-radius:7px;background:#263b27;color:#d9f0cc;font:700 11px Manrope,sans-serif;white-space:nowrap;cursor:pointer}
+.stockfish-quick-toggle{margin-inline:auto}
+.stockfish-quick-toggle:hover,.stockfish-panel-toggle:hover{background:#355238;border-color:#91b77d}
+.stockfish-panel-toggle{margin-left:auto;flex:0 0 auto}
+.stockfish-panel-heading{align-items:center}
+@media(max-width:560px){.stockfish-quick-toggle{margin-inline:0}.stockfish-panel-heading{flex-wrap:wrap}.stockfish-panel-toggle{margin-left:0}}
