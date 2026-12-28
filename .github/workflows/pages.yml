@@ -70,10 +70,8 @@ jobs:
         run: |
           cd main-src
           npx vite build --base=/Repertorio-xadrez/
-          node scripts/copy-stockfish.js
           cd ../v4-src
           npx vite build --base=/Repertorio-xadrez/v4-preview/
-          node scripts/copy-stockfish.js
           cd ../v5-src
           npx vite build --base=/Repertorio-xadrez/v5-preview/
           node scripts/copy-stockfish.js
