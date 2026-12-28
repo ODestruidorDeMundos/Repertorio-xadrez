@@ -1,6 +1,25 @@
 import { Chess } from 'chess.js';
 
 const ENGINE_FILE = 'stockfish-19-lite-single.js';
+
+/** Convert a white-perspective engine score into a concise human evaluation. */
+export function describeStockfishEvaluation(scoreCp, mate, balanceThresholdCp = 25) {
+  if (mate !== null && mate !== undefined) {
+    if (mate > 0) return { key: 'white', label: 'Mate forçado para as Brancas' };
+    if (mate < 0) return { key: 'black', label: 'Mate forçado para as Negras' };
+    return { key: 'draw', label: 'Mate/resultado forçado' };
+  }
+  if (scoreCp === null || scoreCp === undefined || !Number.isFinite(Number(scoreCp))) {
+    return { key: 'unknown', label: 'Vantagem ainda não determinada' };
+  }
+  const score = Number(scoreCp);
+  if (Math.abs(score) < balanceThresholdCp) return { key: 'equal', label: 'Posição equilibrada' };
+  return score > 0
+    ? { key: 'white', label: 'Vantagem das Brancas' }
+    : { key: 'black', label: 'Vantagem das Negras' };
+}
+
+
 const active = { worker: null, reject: null };
 
 export function parseStockfishInfo(line) {
