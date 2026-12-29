@@ -9,6 +9,7 @@ import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey 
 import { buildExplorerGraph, countUniqueExplorerPositions, findExplorerMoveEdges, formatExplorerMoveLabel } from './explorer.js';
 import { buildPerformanceStats } from './performance.js';
 import { buildLichessPerformanceStats } from './lichess-performance.js';
+import { findGameRepertoireGaps } from './game-gaps.js';
 import { beginLichessLogin, completeLichessLogin, signOutLichess, isLichessConnected, fetchLichessAccount, fetchLichessGames } from './lichess.js';
 import { parseLichessPgnGames, analyzeLichessGames } from './game-analysis.js';
 import { getLichessStatsCached, ratingsForMinimum } from './lichess-cache.js';
@@ -88,6 +89,25 @@ function escapeHtml(value) {
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   })[char]);
 }
+
+function formatCardMoveSequence(card) {
+  const moves = Array.isArray(card?.replayMoves) ? card.replayMoves : [];
+  if (!moves.length) return '';
+  try {
+    const chess = new Chess(card.replayStartFen || new Chess().fen());
+    const tokens = [];
+    for (const uci of moves) {
+      const move = chess.move({ from: String(uci).slice(0, 2), to: String(uci).slice(2, 4), ...(String(uci).length > 4 ? { promotion: String(uci)[4] } : {}) });
+      if (!move) break;
+      tokens.push((move.color === 'w' ? moveNumberLabel(chess, move) : '') + move.san);
+    }
+    return tokens.join(' ');
+  } catch { return ''; }
+}
+function moveNumberLabel(chessAfterMove, move) {
+  return String(chessAfterMove.moveNumber() - 1) + '. ';
+}
+
 
 function stockfishPanelMarkup(fen, label = 'Posição atual', comparisonPositions = null) {
   if (!fen) return '';
@@ -461,7 +481,7 @@ function renderStudy({ preserve3d = false, animateLastMove = false } = {}) {
     return;
   }
   const card = state.current;
-  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${formatCardMoveNumbers(card)}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${studyBoardMarkup(state.boardFen ?? card.fen, animateLastMove)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button>${card.replayMoves?.length ? '<button class="icon-button" id="play-line" type="button" '+(state.isPlayingLine?'disabled':'')+'>'+(state.isPlayingLine?'▶ Reproduzindo…':'▶ Reproduzir linha até aqui')+'</button>' : ''}<span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div></div></div>`;
+  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${formatCardMoveNumbers(card)}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${formatCardMoveSequence(card) ? '<div class="study-card-line"><span>LINHA ATÉ ESTA POSIÇÃO</span><strong>' + escapeHtml(formatCardMoveSequence(card)) + '</strong></div>' : ''}${studyBoardMarkup(state.boardFen ?? card.fen, animateLastMove)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button>${card.replayMoves?.length ? '<button class="icon-button" id="play-line" type="button" '+(state.isPlayingLine?'disabled':'')+'>'+(state.isPlayingLine?'▶ Reproduzindo…':'▶ Reproduzir linha até aqui')+'</button>' : ''}<span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div></div></div>`;
   bindStudyBoardMode();
   if (studyBoardMode === '3d') {
     const nextHost = $('#study-board-3d');
@@ -1674,9 +1694,20 @@ function renderGamesAnalysis() {
     const boardButton = '<button type="button" class="icon-button" data-open-game-board="' + analysis.results.indexOf(item) + '">Ver tabuleiro</button>';
     return '<article class="game-analysis-row"><div class="game-analysis-row-top"><div><strong>' + escapeHtml(item.opponent) + '</strong><small>' + escapeHtml(date) + ' · ' + side + ' · ' + escapeHtml(item.result) + '</small></div>' + result + '</div>' + deviation + boardButton + movePicker + '<div class="game-analysis-row-footer">' + escapeHtml(item.event) + link + '</div></article>';
   }).join('');
+  const gapReport = analysis.status === 'done'
+    ? findGameRepertoireGaps(analysis.results, state.repertoires, state.allPositions ?? [], analysis.username)
+    : { missingCards: [], noContinuations: [] };
+  const gapRows = (items, label) => items.length
+    ? '<div class="game-gap-list">' + items.slice(0, 12).map(item =>
+        '<article class="game-gap-row"><div><strong>' + escapeHtml(item.moveNumber + (item.color === 'w' ? '. ' : '... ') + item.san) + '</strong><small>' + escapeHtml(item.line.join(' ')) + '</small><small>' + item.games + (item.games === 1 ? ' partida' : ' partidas') + (item.opponents.length ? ' · ' + item.opponents.length + ' adversário(s)' : '') + '</small></div><span>' + label + '</span></article>'
+      ).join('') + '</div>'
+    : '<p class="game-gap-empty">Nenhum caso identificado nesta amostra.</p>';
+  const gapsMarkup = analysis.status === 'done' && analysis.results.length
+    ? '<section class="card game-gaps-panel"><div class="eyebrow">OPORTUNIDADES DE PREPARAÇÃO</div><h3>Lances adversários que merecem atenção</h3><p>As ocorrências são agrupadas por posição e lance. A contagem mostra em quantas partidas da amostra esse cenário apareceu.</p><div class="game-gap-section"><strong>Posições sem card</strong><small>O adversário jogou e não existe uma posição cadastrada para sua resposta.</small>' + gapRows(gapReport.missingCards, 'Sem card') + '</div><div class="game-gap-section"><strong>Cards sem continuação</strong><small>A posição existe no repertório, mas não há lance seu preparado depois da resposta adversária.</small>' + gapRows(gapReport.noContinuations, 'Sem lance seguinte') + '</div></section>'
+    : '';
   const resultsMarkup = analysis.status === 'done'
     ? (analysis.results.length
-      ? '<div class="game-analysis-summary"><div><strong>' + analysis.results.length + '</strong><small>partidas analisadas</small></div><div><strong>' + counts.deviations + '</strong><small>com desvio</small></div><div><strong>' + counts.covered + '</strong><small>seguiram o repertório</small></div><div><strong>' + counts.unavailable + '</strong><small>sem comparação</small></div></div><div class="game-analysis-results">' + rows + '</div>'
+      ? '<div class="game-analysis-summary"><div><strong>' + analysis.results.length + '</strong><small>partidas analisadas</small></div><div><strong>' + counts.deviations + '</strong><small>com desvio</small></div><div><strong>' + counts.covered + '</strong><small>seguiram o repertório</small></div><div><strong>' + counts.unavailable + '</strong><small>sem comparação</small></div></div>' + gapsMarkup + '<div class="game-analysis-results">' + rows + '</div>'
       : '<p class="hint">Nenhuma partida recente de xadrez padrão foi encontrada para esta conta.</p>')
     : '';
   const selectedGame = analysis.results[selectedGameBoardIndex];
