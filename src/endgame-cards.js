@@ -3,7 +3,7 @@ import { Chess } from 'chess.js';
 const id = () => globalThis.crypto?.randomUUID?.() ?? `endgame-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 export function mirrorEndgameFen(fen) {
-  const parts = String(fen ?? '').trim().split(/\\s+/);
+  const parts = String(fen ?? '').trim().split(/\s+/);
   if (parts.length < 4) throw new Error('FEN incompleta.');
   const placement = parts[0].split('/').reverse().map(rank =>
     [...rank].map(piece => /[a-z]/.test(piece) ? piece.toUpperCase() : /[A-Z]/.test(piece) ? piece.toLowerCase() : piece).join('')
@@ -34,8 +34,8 @@ export function buildEndgameCard(input, existing = null) {
   const solution = new Chess(initialFen);
   try {
     if (solutionPgn) {
-      const body = solutionPgn.replace(/^\\s*(?:\\[[^\\]]+\\]\\s*)+/, '');
-      solution.loadPgn('[SetUp "1"]\\n[FEN "' + initialFen + '"]\\n\\n' + body, { strict: false });
+      const body = solutionPgn.replace(/^\s*(?:\[[^\]]+\]\s*)+/, '');
+      solution.loadPgn('[SetUp "1"]\n[FEN "' + initialFen + '"]\n\n' + body, { strict: false });
     }
   } catch (error) {
     throw new Error('A solução contém PGN ou lance ilegal: ' + error.message);
@@ -62,7 +62,7 @@ export function buildEndgameCard(input, existing = null) {
     theme,
     difficulty: ['beginner', 'intermediate', 'advanced'].includes(difficulty) ? difficulty : 'intermediate',
     fen: initialFen,
-    positionKey: initialFen.split(/\\s+/).slice(0, 4).join(' '),
+    positionKey: initialFen.split(/\s+/).slice(0, 4).join(' '),
     solutionPgn,
     solutionMoves: moves,
     solutionComment: String(input.solutionComment ?? '').trim(),
