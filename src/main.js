@@ -22,6 +22,9 @@ import { analyzeStockfishPosition, stopStockfishAnalysis, describeStockfishEvalu
 const $ = selector => document.querySelector(selector);
 const state = { view: 'study', positions: [], studyCards: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, explorerScopeColor: 'single', explorerScopeIds: [], lastRatedReview: null, gameAnalysis: { status: 'idle', busy: false, limit: 50, username: '', targetUsername: '', results: [], error: '' }, stockfish: { status: 'idle', fen: '', label: '', depth: 14, result: null, progress: null, error: '', panelOpen: false, comparisonPositions: null } };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
+let studyBoardMode = (() => { try { return localStorage.getItem('repertorio-study-board-mode') === '3d' ? '3d' : '2d'; } catch { return '2d'; } })();
+let study3dController = null;
+let study3dLoadToken = 0;
 
 function toast(message) {
   const el = $('#toast'); el.textContent = message; el.classList.add('show');
@@ -342,7 +345,46 @@ function startLinePlayback() {
   };
   state.playbackTimer = setTimeout(step, 180);
 }
+function studyBoardMarkup(fen) {
+  const is3d = studyBoardMode === '3d';
+  return '<div class="study-board-mode" role="group" aria-label="Aparência do tabuleiro"><span>Tabuleiro</span>'
+    + '<button type="button" data-board-mode="2d" aria-pressed="'+(!is3d)+'" class="'+(!is3d?'active':'')+'">2D</button>'
+    + '<button type="button" data-board-mode="3d" aria-pressed="'+is3d+'" class="'+(is3d?'active':'')+'">3D</button></div>'
+    + (is3d ? '<div class="study-board-3d" id="study-board-3d" aria-label="Tabuleiro tridimensional"></div>' : boardMarkup(fen));
+}
+function bindStudyBoardMode() {
+  document.querySelectorAll('[data-board-mode]').forEach(button => button.addEventListener('click', () => {
+    const next = button.dataset.boardMode;
+    if ((next !== '2d' && next !== '3d') || next === studyBoardMode) return;
+    studyBoardMode = next;
+    try { localStorage.setItem('repertorio-study-board-mode', next); } catch {}
+    renderStudy();
+  }));
+}
+async function mountStudy3dBoard(fen) {
+  const host = $('#study-board-3d'); if (!host) return;
+  const token = ++study3dLoadToken;
+  try {
+    const module = await import('./three-board.js');
+    if (token !== study3dLoadToken || !$('#study-board-3d')) return;
+    study3dController = await module.mountChessboard3D(host, { fen, flipped: state.boardFlipped, interactive: !state.revealed && !state.isPlayingLine, onMove: move => {
+      if (!state.current || state.revealed || state.isPlayingLine) return;
+      const game = new Chess(state.boardFen ?? state.current.fen);
+      const legal = game.moves({ square: move.from, verbose: true }).find(item => item.to === move.to);
+      if (!legal) { toast('Movimento ilegal. Tente novamente.'); renderStudy(); return; }
+      let promotion = legal.promotion;
+      if (promotion) { promotion = (prompt('Promoção: q (dama), r (torre), b (bispo), n (cavalo)', 'q') ?? 'q').toLowerCase(); if (!['q','r','b','n'].includes(promotion)) { toast('Promoção inválida.'); renderStudy(); return; } }
+      submitMove(game.move({ from: move.from, to: move.to, ...(promotion ? { promotion } : {}) }));
+    }});
+  } catch (error) {
+    if (token !== study3dLoadToken) return;
+    studyBoardMode = '2d'; try { localStorage.setItem('repertorio-study-board-mode', '2d'); } catch {}
+    renderStudy(); toast('Não foi possível carregar o tabuleiro 3D: ' + error.message + '. O modo 2D foi mantido.');
+  }
+}
 function renderStudy() {
+  study3dLoadToken++;
+  study3dController?.destroy(); study3dController = null;
   chooseCard();
   if (!state.current) {
     $('#view-root').innerHTML = `<div class="empty-state"><div class="empty-icon">♞</div><h2>Seu repertório está em dia!</h2><p>Não há posições pendentes para revisar neste momento. Quando chegar o próximo vencimento, o treino aparecerá aqui automaticamente.</p><div class="empty-next-review"><span>PRÓXIMA SESSÃO DE TREINO</span><strong id="next-review-countdown">${escapeHtml(nextReviewLabel())}</strong></div>${state.lastRatedReview ? '<button type="button" class="button button-quiet undo-review-button" id="undo-last-review">↶ Desfazer última avaliação</button>' : ''}<button class="button" id="empty-import">＋ Importar PGN</button></div>`;
@@ -352,8 +394,9 @@ function renderStudy() {
     return;
   }
   const card = state.current;
-  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${formatCardMoveNumbers(card)}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${boardMarkup(state.boardFen ?? card.fen)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button>${card.replayMoves?.length ? '<button class="icon-button" id="play-line" type="button" '+(state.isPlayingLine?'disabled':'')+'>'+(state.isPlayingLine?'▶ Reproduzindo…':'▶ Reproduzir linha até aqui')+'</button>' : ''}<span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div></div></div>`;
-  bindInteractiveBoard();
+  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${formatCardMoveNumbers(card)}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${studyBoardMarkup(state.boardFen ?? card.fen)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button>${card.replayMoves?.length ? '<button class="icon-button" id="play-line" type="button" '+(state.isPlayingLine?'disabled':'')+'>'+(state.isPlayingLine?'▶ Reproduzindo…':'▶ Reproduzir linha até aqui')+'</button>' : ''}<span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div></div></div>`;
+  bindStudyBoardMode();
+  if (studyBoardMode === '3d') mountStudy3dBoard(state.boardFen ?? card.fen); else bindInteractiveBoard();
   $('#flip-board').addEventListener('click',()=>{state.boardFlipped=!state.boardFlipped;renderStudy();});
   $('#play-line')?.addEventListener('click', startLinePlayback);
   renderWorkspaceRails();
