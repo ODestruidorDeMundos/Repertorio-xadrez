@@ -1,9 +1,8 @@
-import { Chess } from 'chess.js';
-import openingData from './data/chess-openings.tsv?raw';
+import openingIndex from './data/openings-index.json';
 
 function positionKey(fen) {
   const fields = String(fen ?? '').split(/\s+/).slice(0, 4);
-  if (fields.length === 4) fields[3] = '-'; // Ignore non-capturable en-passant targets in FENs.
+  if (fields.length === 4) fields[3] = '-';
   return fields.join(' ');
 }
 
@@ -68,26 +67,8 @@ function translateOpeningName(value) {
   return name;
 }
 
-const positionNames = new Map();
-const ecoFamilies = new Map();
-for (const line of openingData.split(/\r?\n/).slice(1)) {
-  if (!line) continue;
-  const [eco, rawName, pgn] = line.split('\t');
-  if (!eco || !rawName || !pgn) continue;
-  if (!ecoFamilies.has(eco)) ecoFamilies.set(eco, rawName.split(':')[0].trim());
-  try {
-    const chess = new Chess();
-    chess.loadPgn(pgn);
-    const key = positionKey(chess.fen());
-    const current = positionNames.get(key);
-    const candidate = { eco, name: translateOpeningName(rawName), plies: chess.history().length };
-    if (!current || candidate.plies > current.plies || (candidate.plies === current.plies && candidate.name.length > current.name.length)) {
-      positionNames.set(key, candidate);
-    }
-  } catch {
-    // Ignore an invalid row in the bundled reference catalogue.
-  }
-}
+const positionNames = new Map(Object.entries(openingIndex.positions ?? {}));
+const ecoFamilies = openingIndex.ecoFamilies ?? {};
 
 /**
  * Identify the deepest named opening position reached in the actual game.
@@ -99,9 +80,9 @@ export function identifyOpening(moves = [], eco = '') {
     const candidate = positionNames.get(positionKey(move.after));
     if (candidate) match = candidate;
   }
-  if (match) return { ...match, source: 'moves' };
+  if (match) return { ...match, name: translateOpeningName(match.name), source: 'moves' };
   const code = String(eco ?? '').trim().toUpperCase();
-  const family = ecoFamilies.get(code);
+  const family = ecoFamilies[code];
   if (family) return { eco: code, name: translateOpeningName(family), plies: 0, source: 'eco' };
   return null;
 }
