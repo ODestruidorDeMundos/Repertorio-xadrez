@@ -102,6 +102,7 @@ jobs:
           node scripts/copy-stockfish.js
           cd ../v7-src
           npx vite build --base=/Repertorio-xadrez/v7.1-preview/
+          node scripts/copy-stockfish.js
           cd ..
           mkdir -p site/v4-preview site/v5-preview site/v6-preview site/v6-lab site/v7.1-preview
           cp -a main-src/dist/. site/
