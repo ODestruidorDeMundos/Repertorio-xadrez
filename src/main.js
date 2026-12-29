@@ -1897,7 +1897,10 @@ async function runCloudSync() {
       describeSync('Posições', details.positions) + ' | ' +
       describeSync('Revisões', details.reviews);
     await loadPositions({ preserveExplorer: true });
-    render();
+    // A sincronização pode atualizar metadados/FSRS sem alterar a posição exibida.
+    // Preserve a cena WebGL no treino 3D; só redesenhe as peças se a FEN realmente mudou.
+    if (state.view === 'study' && studyBoardMode === '3d' && state.current) renderStudy({ preserve3d: true });
+    else render();
   } catch (error) {
     cloudStatus.textContent = 'Falha na sincronização: ' + error.message;
   } finally {
