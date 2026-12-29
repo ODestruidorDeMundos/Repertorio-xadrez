@@ -26,6 +26,7 @@ const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 let studyBoardMode = readStudyBoardMode();
 let study3dController = null;
 let study3dLoadToken = 0;
+let study3dTransitions = [];
 
 function toast(message) {
   const el = $('#toast'); el.textContent = message; el.classList.add('show');
@@ -334,6 +335,7 @@ function startLinePlayback() {
       const chess = new Chess(state.boardFen);
       const move = chess.move({ from: uci.slice(0,2), to: uci.slice(2,4), ...(uci.length > 4 ? { promotion: uci[4] } : {}) });
       if (!move) throw new Error('Lance inválido na sequência');
+      study3dTransitions = [{ fromFen: state.boardFen, move: { from: move.from, to: move.to, promotion: move.promotion } }];
       state.boardFen = chess.fen();
       state.lastPlayedMoves = [move.san];
       state.lastMoveSquares = [move.from, move.to];
@@ -368,7 +370,9 @@ async function mountStudy3dBoard(fen) {
   try {
     const module = await import('./three-board.js');
     if (token !== study3dLoadToken || !$('#study-board-3d')) return;
-    const controller = await module.mountChessboard3D(host, { fen, flipped: state.boardFlipped, interactive: !state.revealed && !state.isPlayingLine, onMove: move => {
+    const transitions = study3dTransitions;
+    study3dTransitions = [];
+    const controller = await module.mountChessboard3D(host, { fen, transitions, flipped: state.boardFlipped, interactive: !state.revealed && !state.isPlayingLine, onMove: move => {
       if (!state.current || state.revealed || state.isPlayingLine) return;
       const game = new Chess(state.boardFen ?? state.current.fen);
       const legal = game.moves({ square: move.from, verbose: true }).find(item => item.to === move.to);
@@ -399,7 +403,7 @@ function renderStudy() {
   const card = state.current;
   $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${formatCardMoveNumbers(card)}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${studyBoardMarkup(state.boardFen ?? card.fen)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button>${card.replayMoves?.length ? '<button class="icon-button" id="play-line" type="button" '+(state.isPlayingLine?'disabled':'')+'>'+(state.isPlayingLine?'▶ Reproduzindo…':'▶ Reproduzir linha até aqui')+'</button>' : ''}<span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div></div></div>`;
   bindStudyBoardMode();
-  if (studyBoardMode === '3d') mountStudy3dBoard(state.boardFen ?? card.fen); else bindInteractiveBoard();
+  if (studyBoardMode === '3d') mountStudy3dBoard(state.boardFen ?? card.fen); else { study3dTransitions = []; bindInteractiveBoard(); }
   $('#flip-board').addEventListener('click',()=>{state.boardFlipped=!state.boardFlipped;renderStudy();});
   $('#play-line')?.addEventListener('click', startLinePlayback);
   renderWorkspaceRails();
@@ -453,12 +457,19 @@ function submitMove(move) {
   state.lastPlayedMoves = [move.san];
   state.lastMoveSquares = [move.from,move.to];
   let replyMessage = 'Não há resposta adversária cadastrada após este lance.';
+  const animationMoves = [{ from: move.from, to: move.to, promotion: move.promotion }];
   const continuation=(card.continuations ?? []).find(item=>item.afterUci===uci);
   if (continuation) {
     const reply=continuation.replyUci;
     const replyMove=playedGame.move({from:reply.slice(0,2),to:reply.slice(2,4),...(reply.length>4?{promotion:reply[4]}:{})});
-    if(replyMove){state.lastPlayedMoves.push(replyMove.san);state.lastMoveSquares=[replyMove.from,replyMove.to];replyMessage='Resposta do adversário reproduzida automaticamente: '+replyMove.san+'.';}
+    if(replyMove){animationMoves.push({ from: replyMove.from, to: replyMove.to, promotion: replyMove.promotion });state.lastPlayedMoves.push(replyMove.san);state.lastMoveSquares=[replyMove.from,replyMove.to];replyMessage='Resposta do adversário reproduzida automaticamente: '+replyMove.san+'.';}
   }
+  const animationGame = new Chess(state.boardFen ?? card.fen);
+  study3dTransitions = animationMoves.map(item => {
+    const fromFen = animationGame.fen();
+    animationGame.move({ from: item.from, to: item.to, ...(item.promotion ? { promotion: item.promotion } : {}) });
+    return { fromFen, move: item };
+  });
   state.boardFen=playedGame.fen();
   state.selectedSquare=null;state.legalTargets=[];
   state.revealed=true;renderStudy();
