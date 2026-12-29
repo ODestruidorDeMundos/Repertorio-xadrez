@@ -42,6 +42,7 @@
             <button class="nav-item" data-view="explorer"><span>⌘</span> Explorar</button>
             <button class="nav-item" data-view="stats"><span>▥</span> Estatísticas <kbd>3</kbd></button>
             <button class="nav-item" data-view="games"><span>♟</span> Partidas</button>
+            <button class="nav-item" data-view="opponent-scout"><span>◎</span> Scout</button>
           </nav>
           <section class="repertoire-rail"><div class="side-label">MEUS REPERTÓRIOS</div><div id="repertoire-list" class="repertoire-list"></div><button class="rail-import" id="rail-import">＋ Importar PGN</button></section>
           <div class="sidebar-bottom">
@@ -61,6 +62,7 @@
       <aside class="workspace-rail" id="workspace-rail" aria-label="Resumo do repertório"></aside>
       </main>
       <input id="pgn-file" type="file" accept=".pgn,.txt,text/plain" hidden />
+      <input id="scout-pgn-file" type="file" accept=".pgn,.txt,text/plain" hidden />
       <div id="toast" role="status" aria-live="polite"></div>
       <footer>FEITO PARA ESTUDAR MELHOR <span>·</span> OFFLINE-FIRST · SINCRONIZAÇÃO OPCIONAL</footer>
     </div>
