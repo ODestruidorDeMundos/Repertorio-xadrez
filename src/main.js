@@ -1657,7 +1657,7 @@ function renderGamesAnalysis() {
   const selectedGameFen = selectedGame
     ? (selectedGamePly > 0 ? selectedGame.moves?.[selectedGamePly - 1]?.after : new Chess().fen()) || new Chess().fen()
     : '';
-  const gameBoardMarkup = selectedGame ? '<section class="card board-card game-review-board"><div class="card-top"><strong>Tabuleiro da partida · ' + escapeHtml(selectedGame.opponent) + '</strong><span class="muted">' + selectedGamePly + ' / ' + (selectedGame.moves?.length ?? 0) + ' lances</span></div>' + auxiliaryBoardControlsMarkup() + (studyBoardMode === '3d' ? '<div class="study-board-3d" id="games-board-3d" aria-label="Tabuleiro da partida em 3D"></div>' : boardMarkup(selectedGameFen, false, false)) + '<div class="board-controls"><button type="button" id="game-board-back" ' + (selectedGamePly <= 0 ? 'disabled' : '') + '>← Lance anterior</button><button type="button" id="game-board-forward" ' + (selectedGamePly >= (selectedGame.moves?.length ?? 0) ? 'disabled' : '') + '>Próximo lance →</button><button type="button" id="game-board-start">⌂ Início</button></div><p class="muted">' + escapeHtml(selectedGamePly ? selectedGame.moves[selectedGamePly - 1]?.san ?? '' : 'Posição inicial') + '</p></section>' : '';
+  const gameBoardMarkup = selectedGame ? '<section class="card board-card game-review-board"><div class="card-top"><strong>Tabuleiro da partida · ' + escapeHtml(selectedGame.opponent) + '</strong><span class="muted">' + selectedGamePly + ' / ' + (selectedGame.moves?.length ?? 0) + ' lances</span></div>' + auxiliaryBoardControlsMarkup() + (studyBoardMode === '3d' ? '<div class="study-board-3d" id="games-board-3d" aria-label="Tabuleiro da partida em 3D"></div>' : boardMarkup(selectedGameFen, false, selectedGamePly > 0)) + '<div class="board-controls"><button type="button" id="game-board-back" ' + (selectedGamePly <= 0 ? 'disabled' : '') + '>← Lance anterior</button><button type="button" id="game-board-forward" ' + (selectedGamePly >= (selectedGame.moves?.length ?? 0) ? 'disabled' : '') + '>Próximo lance →</button><button type="button" id="game-board-start">⌂ Início</button></div><p class="muted">' + escapeHtml(selectedGamePly ? selectedGame.moves[selectedGamePly - 1]?.san ?? '' : 'Posição inicial') + '</p></section>' : '';
   const previousGamesHost = $('#games-board-3d');
   $('#view-root').innerHTML =
     '<section class="card game-analysis-intro"><div class="eyebrow">LICHESS · ANÁLISE DE PARTIDAS</div><h2>Seu repertório na prática.</h2><p>Compare suas partidas recentes com os repertórios ativos. A análise identifica o primeiro lance em que você ou o adversário saiu da preparação.</p>' +
@@ -1686,6 +1686,16 @@ function renderGamesAnalysis() {
     const game = new Chess(move.before);
     const played = game.move({ from: move.uci.slice(0,2), to: move.uci.slice(2,4), ...(move.uci.length > 4 ? { promotion: move.uci[4] } : {}) });
     if (played) playBoardSound(played, game, boardSoundsEnabled);
+    if (studyBoardMode === '3d' && games3dController && played) {
+      const transition = { fromFen: move.before, move: { from: played.from, to: played.to, promotion: played.promotion } };
+      games3dController.playTransitions([transition], move.after).then(() => {
+        if (selectedGameBoardIndex === Number(analysis.results.indexOf(selectedGame))) {
+          selectedGamePly = Math.min(selectedGame.moves.length, selectedGamePly + 1);
+          renderGamesAnalysis();
+        }
+      }).catch(() => toast('Não foi possível animar este lance da partida.'));
+      return;
+    }
     selectedGamePly = Math.min(selectedGame.moves.length, selectedGamePly + 1);
     renderGamesAnalysis();
   });
