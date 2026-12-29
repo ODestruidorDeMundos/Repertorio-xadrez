@@ -42,6 +42,7 @@ import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {Chess} from 'https://cdn.jsdelivr.net/npm/chess.js@1.4.0/+esm';
 import {selectTrainingPositions,classifyTrainingMove,trainingUci} from './training.js';
+import {getLocalGameStatus,groupLocalMoveHistory} from './local-game.js';
 const host=document.querySelector('#scene'),status=document.querySelector('#status');
 const scene=new THREE.Scene();scene.background=new THREE.Color('#20271f');scene.fog=new THREE.Fog('#20271f',15,28);
 const camera=new THREE.PerspectiveCamera(36,1,.1,100);camera.position.set(8.8,10.8,12.8);
@@ -161,12 +162,9 @@ function loadTrainingPosition(){
 }
 function localGameStatus(){
  const el=document.querySelector('#localGameStatus');if(!localGame)return;
- const side=localGame.turn()==='w'?'Brancas':'Negras';
- if(localGame.isCheckmate())el.textContent='Xeque-mate! '+(localGame.turn()==='w'?'Negras':'Brancas')+' venceram.';
- else if(localGame.isDraw())el.textContent='Partida empatada. Você pode iniciar outra ou revisar os lances.';
- else el.textContent=(localGame.isCheck()?'Xeque! ':'')+'Vez das '+side+'.';
- const history=localGame.history();const list=document.querySelector('#localMoveList');list.innerHTML='';
- for(let i=0;i<history.length;i+=2){const li=document.createElement('li');const number=document.createElement('span');number.textContent=(Math.floor(i/2)+1)+'.';li.append(number,document.createTextNode(history[i]+(history[i+1]?'  '+history[i+1]:'')));list.append(li)}
+ el.textContent=getLocalGameStatus(localGame).text;
+ const history=localGame.history({verbose:true});const list=document.querySelector('#localMoveList');list.innerHTML='';
+ for(const row of groupLocalMoveHistory(history)){const li=document.createElement('li');const number=document.createElement('span');number.textContent=row.number+'.';li.append(number,document.createTextNode(row.white+(row.black?'  '+row.black:'')));list.append(li)}
  list.scrollTop=list.scrollHeight;document.querySelector('#undoLocalMove').disabled=history.length===0;
 }
 document.querySelector('#startLocalGame').onclick=()=>{trainingGame=null;trainingTarget=null;trainingLocked=false;localGame=new Chess();localGameActive=true;syncPiecesFromGame(localGame);document.querySelector('#nextTraining').disabled=true;document.querySelector('#trainingStatus').textContent='Partida presencial ativa. O treino de repertório está pausado.';localGameStatus();status.textContent='Partida iniciada. Brancas jogam primeiro.';view('white')};
