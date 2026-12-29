@@ -710,3 +710,44 @@ footer{background:#0d0f11;border-color:#292e33}
 }
 
 .stockfish-advantage{display:block;margin-top:4px;font-weight:600;color:var(--text-secondary,#64748b)}
+
+
+/* Seletor de aparência do tabuleiro no treino diário. */
+.study-board-mode{display:flex;align-items:center;justify-content:flex-end;gap:6px;padding:10px 12px 0;color:var(--muted);font-size:12px}
+.study-board-mode span{margin-right:auto}
+.study-board-mode button{border:1px solid var(--border,var(--line));border-radius:8px;padding:5px 12px;background:var(--surface-2,transparent);color:var(--text);font:inherit;cursor:pointer}
+.study-board-mode button.active{border-color:var(--accent,var(--gold));background:var(--accent-soft,rgba(180,148,91,.16));font-weight:700}
+.study-board-3d{width:100%;aspect-ratio:1;max-height:min(78vw,680px);min-height:300px;position:relative;overflow:hidden;border-radius:10px;touch-action:none;background:#20271f}
+.study-board-3d canvas{display:block;width:100%;height:100%;outline:none}
+
+.study-board-mode button[data-board-sounds]{margin-left:8px;min-width:116px;font-size:11px}
+.study-board-mode button[data-board-sounds].active{border-color:var(--accent,var(--gold));color:var(--text)}
+@media(max-width:560px){.study-board-mode{gap:5px;flex-wrap:wrap}.study-board-mode button[data-board-sounds]{margin-left:0;min-width:104px}}
+
+
+/* Multi-repertoire and real-game statistics. */
+.stats-repertoire-filter { margin-bottom: 18px; }
+.stats-repertoire-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; margin: 14px 0; }
+.stats-repertoire-option { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 10px; cursor: pointer; }
+.stats-repertoire-option input { accent-color: var(--accent, #b8c99a); }
+.stats-repertoire-option span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.stats-repertoire-option small { color: var(--muted); }
+
+
+/* Card move sequence and repertoire gaps found in real games. */
+.study-card-line{display:grid;gap:5px;padding:10px 14px;margin:0 0 10px;border:1px solid var(--line);border-radius:10px;background:var(--surface-2,rgba(128,128,128,.06))}
+.study-card-line span,.game-gap-section>small{font-size:10px;letter-spacing:.08em;color:var(--muted);font-weight:700}
+.study-card-line strong{font-size:13px;line-height:1.6;overflow-wrap:anywhere}
+.game-gaps-panel{margin:18px 0;padding:18px}
+.game-gaps-panel h3{margin:5px 0 6px}
+.game-gaps-panel>p,.game-gap-section>small{display:block;color:var(--muted);font-size:12px;line-height:1.5}
+.game-gap-section{margin-top:18px}
+.game-gap-section>strong{display:block;font-size:14px}
+.game-gap-list{display:grid;gap:8px;margin-top:10px}
+.game-gap-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:11px 12px;border:1px solid var(--line);border-radius:10px}
+.game-gap-row>div{display:grid;gap:4px;min-width:0}
+.game-gap-row>div strong{font-size:14px}
+.game-gap-row>div small{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+.game-gap-row>span{flex:0 0 auto;font-size:10px;color:var(--muted);text-align:right}
+.game-gap-empty{font-size:12px;color:var(--muted);padding:8px 0}
+@media(max-width:560px){.game-gap-row{align-items:flex-start}.game-gap-row>span{max-width:100px}}

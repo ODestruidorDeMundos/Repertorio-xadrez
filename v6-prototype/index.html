@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#171a16">
+<title>V6 — Tabuleiro 3D | Repertório</title>
+<style>
+:root{color-scheme:dark;--bg:#171a16;--panel:#222720;--line:#3a4238;--muted:#a4ad9e;--gold:#c6a66b;--ivory:#e9dfc8}
+*{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 50% 0%,#30392e 0,var(--bg) 65%);color:#f2eee4;font:15px/1.5 Inter,ui-sans-serif,system-ui,sans-serif;min-height:100vh}
+header{max-width:1180px;margin:auto;padding:26px 24px 14px;display:flex;justify-content:space-between;align-items:center;gap:16px}.brand{font-size:15px;letter-spacing:.16em;text-transform:uppercase;color:var(--muted)}.brand b{color:var(--gold);font-size:22px;margin-right:9px}header a{color:var(--muted);text-decoration:none;font-size:13px}
+main{max-width:1180px;margin:auto;padding:12px 24px 32px}.intro{display:flex;justify-content:space-between;align-items:end;gap:20px;margin:8px 0 20px}.eyebrow{font-size:10px;letter-spacing:.2em;color:var(--gold);font-weight:700}h1{font-family:Georgia,serif;font-weight:500;font-size:clamp(30px,5vw,48px);margin:5px 0 6px}.intro p{margin:0;color:var(--muted);max-width:650px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) 250px;gap:16px}.stage{border:1px solid var(--line);border-radius:18px;overflow:hidden;background:linear-gradient(145deg,#242b23,#171c17);box-shadow:0 24px 70px #0006;min-width:0}.stage-top{display:flex;justify-content:space-between;align-items:center;padding:13px 16px;border-bottom:1px solid #ffffff12;color:var(--muted);font-size:12px}.live{color:#a9c39b}.live:before{content:"";display:inline-block;width:7px;height:7px;border-radius:50%;background:#9bb98b;margin-right:8px}
+#scene{height:min(68vw,650px);min-height:390px;position:relative;touch-action:none}#scene canvas{display:block;width:100%;height:100%;outline:none}.hint{position:absolute;bottom:14px;left:50%;transform:translateX(-50%);background:#101510c9;border:1px solid #ffffff20;border-radius:99px;padding:7px 13px;color:#d1d5cb;font-size:11px;white-space:nowrap;pointer-events:none}
+.side{display:flex;flex-direction:column;gap:12px}.card{border:1px solid var(--line);background:#20261f;border-radius:15px;padding:16px}.card h2{font-size:12px;text-transform:uppercase;letter-spacing:.14em;color:var(--gold);margin:0 0 13px}.card p{font-size:13px;color:var(--muted);margin:0 0 12px}.controls{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+button{border:1px solid #505a4c;background:#2c352b;color:#f2eee4;padding:10px 11px;border-radius:9px;font:inherit;font-size:12px;cursor:pointer;transition:.18s}button:hover{border-color:var(--gold);background:#384333}button.primary{background:#b4945b;color:#171a16;border-color:#b4945b;font-weight:700}.status{font-size:13px;color:#e5dcc8;min-height:40px}.legend{display:flex;gap:12px;align-items:center;color:var(--muted);font-size:11px;margin-top:12px}.dot{width:10px;height:10px;border-radius:50%;display:inline-block;margin-right:5px}.dot.white{background:#e6dcc5}.dot.black{background:#292b29;border:1px solid #73786e}
+footer{max-width:1180px;margin:0 auto;padding:0 24px 28px;color:#7f897b;font-size:11px;letter-spacing:.08em}
+#localMoveList{margin:10px 0 0;padding-left:25px;max-height:180px;overflow:auto;color:#d9d1c0;font-size:12px}#localMoveList li{padding:3px 0}#localMoveList li span{color:var(--gold);margin-right:6px}
+@media(max-width:800px){header{padding:18px 15px 10px}main{padding:8px 12px 24px}.intro{display:block}.intro p{font-size:13px}.layout{grid-template-columns:1fr}.side{display:grid;grid-template-columns:1fr 1fr}#scene{height:78vw;min-height:330px;max-height:540px}.stage-top{font-size:11px}.hint{font-size:10px;max-width:90%;text-align:center}footer{padding:0 15px 22px}}
+@media(max-width:440px){.side{grid-template-columns:1fr}.card{padding:13px}}
+</style>
+<script type="importmap">
+{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}
+</script>
+</head>
+<body>
+<header><div class="brand"><b>♞</b> repertório · laboratório</div><a href="../">← Voltar à demonstração</a></header>
+<main>
+<section class="intro"><div><div class="eyebrow">EXPERIMENTO V6 · PRIMEIRO PROTÓTIPO</div><h1>O xadrez ganha profundidade.</h1><p>Um primeiro olhar para o tabuleiro tridimensional: madeira, perspectiva e peças Staunton modeladas em 3D, diretamente no navegador.</p></div></section>
+<div class="layout">
+<section class="stage"><div class="stage-top"><span>CONJUNTO STAUNTON · VISUALIZAÇÃO 3D</span><span class="live">Renderização local</span></div><div id="scene"><div class="hint">Arraste para girar · Scroll ou pinça para aproximar · Arraste uma peça para movê-la</div></div></section>
+<aside class="side">
+<section class="card"><h2>Perspectiva</h2><p>Explore o tabuleiro de diferentes ângulos.</p><div class="controls"><button id="whiteView">Lado das brancas</button><button id="blackView">Lado das negras</button><button id="resetCamera">Ângulo inicial</button><button id="flip">Girar 180°</button></div></section>
+<section class="card"><h2>Treino de repertório · beta</h2><p>Leia seu repertório salvo neste navegador. O treino é somente leitura: não altera cards, FSRS, sincronização ou backups.</p><label for="repertoireSelect">REPERTÓRIO</label><select id="repertoireSelect" style="width:100%;margin:6px 0 10px;padding:10px;border-radius:8px;background:#2c352b;color:#f2eee4;border:1px solid #505a4c"></select><label for="trainColor">TREINAR DE</label><select id="trainColor" style="width:100%;margin:6px 0 10px;padding:10px;border-radius:8px;background:#2c352b;color:#f2eee4;border:1px solid #505a4c"><option value="w">Brancas</option><option value="b">Negras</option></select><div class="controls"><button class="primary" id="loadTraining">Carregar posição</button><button id="nextTraining" disabled>Próxima posição</button></div><p class="status" id="trainingStatus" aria-live="polite" style="margin-top:10px">Conecte um repertório local para começar.</p><div class="legend"><span><i class="dot white"></i>Brancas</span><span><i class="dot black"></i>Negras</span></div></section><section class="card"><h2>Partida presencial · beta</h2><p>Jogue uma partida completa entre duas pessoas no mesmo dispositivo. Regras oficiais, alternância de turnos, xeque, xeque-mate, empates e histórico de lances. Passe o dispositivo ao outro jogador após cada lance.</p><div class="controls"><button class="primary" id="startLocalGame">Nova partida</button><button id="undoLocalMove" disabled>Desfazer lance</button></div><p class="status" id="localGameStatus" aria-live="polite" style="margin-top:10px">Inicie uma partida para jogar com as regras do xadrez.</p><ol id="localMoveList" aria-label="Histórico de lances"></ol></section><section class="card"><h2>Experimente livremente</h2><p class="status" id="status" aria-live="polite">Tabuleiro inicial pronto. Arraste uma peça para outra casa.</p><div class="controls"><button class="primary" id="resetBoard">Posição inicial</button><button id="toggleLabels">Coordenadas: sim</button></div></section>
+<section class="card"><h2>Sobre este protótipo</h2><p>O tabuleiro e todas as peças são construídos em tempo real. O conjunto usa formas Staunton procedurais, materiais coordenados e iluminação em tempo real. Este laboratório ainda não altera repertórios, cartões ou histórico de estudo.</p><p>Peças modeladas proceduralmente para manter proporções, materiais e iluminação consistentes em todo o conjunto.</p></section>
+</aside>
+</div>
+</main>
+<footer>PROTÓTIPO EXPERIMENTAL · V6 · O MODO 2D E OS DADOS DA VERSÃO ESTÁVEL NÃO SÃO ALTERADOS</footer>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {Chess} from 'https://cdn.jsdelivr.net/npm/chess.js@1.4.0/+esm';
+import {selectTrainingPositions,classifyTrainingMove,trainingUci} from './training.js';
+import {getLocalGameStatus,groupLocalMoveHistory} from './local-game.js';
+const host=document.querySelector('#scene'),status=document.querySelector('#status');
+const scene=new THREE.Scene();scene.background=new THREE.Color('#20271f');scene.fog=new THREE.Fog('#20271f',15,28);
+const camera=new THREE.PerspectiveCamera(36,1,.1,100);camera.position.set(8.8,10.8,12.8);
+const renderer=new THREE.WebGLRenderer({antialias:true,alpha:false});renderer.setPixelRatio(Math.min(devicePixelRatio,2));renderer.shadowMap.enabled=true;renderer.shadowMap.type=THREE.PCFSoftShadowMap;renderer.outputColorSpace=THREE.SRGBColorSpace;renderer.toneMapping=THREE.ACESFilmicToneMapping;renderer.toneMappingExposure=1.22;renderer.useLegacyLights=false;host.appendChild(renderer.domElement);
+const controls=new OrbitControls(camera,renderer.domElement);controls.target.set(0,.25,0);controls.enableDamping=true;controls.dampingFactor=.06;controls.minDistance=8;controls.maxDistance=23;controls.maxPolarAngle=Math.PI*.47;controls.minPolarAngle=.18;
+scene.add(new THREE.HemisphereLight(0xfff1dc,0x493a2b,1.55));
+scene.add(new THREE.AmbientLight(0xffffff,.32));
+const key=new THREE.DirectionalLight(0xffe5c4,3.7);key.position.set(-6,13,8);key.castShadow=true;key.shadow.mapSize.set(3072,3072);key.shadow.camera.left=-8;key.shadow.camera.right=8;key.shadow.camera.top=8;key.shadow.camera.bottom=-8;key.shadow.bias=-.00018;key.shadow.normalBias=.025;key.shadow.radius=4;scene.add(key);
+const fill=new THREE.DirectionalLight(0xd9e5f2,1.35);fill.position.set(7,8,-7);scene.add(fill);
+const rim=new THREE.DirectionalLight(0xffc982,1.05);rim.position.set(-2,6,-10);scene.add(rim);
+function grainTexture(base,grain,seed=1){const c=document.createElement('canvas');c.width=512;c.height=512;const x=c.getContext('2d');x.fillStyle=base;x.fillRect(0,0,512,512);let n=seed;const rnd=()=>{n=(n*1664525+1013904223)>>>0;return n/4294967296};for(let i=0;i<190;i++){const y=rnd()*512;x.strokeStyle=grain;x.globalAlpha=.025+rnd()*.09;x.lineWidth=.5+rnd()*2;x.beginPath();x.moveTo(0,y);x.bezierCurveTo(120,y+(rnd()-.5)*18,360,y+(rnd()-.5)*24,512,y+(rnd()-.5)*12);x.stroke()}x.globalAlpha=1;const t=new THREE.CanvasTexture(c);t.colorSpace=THREE.SRGBColorSpace;t.wrapS=t.wrapT=THREE.RepeatWrapping;t.anisotropy=8;return t}
+const oak=grainTexture('#c6a477','#6d472c',12),walnut=grainTexture('#67442f','#d0a06b',27),ivoryGrain=grainTexture('#eee3cc','#b8a98d',41),ebonyGrain=grainTexture('#242522','#a59a7c',63);
+const wood=(c,rough=.48,map=null)=>new THREE.MeshStandardMaterial({color:c,map,roughness:rough,metalness:.015});
+const lightWood=wood('#ffffff',.56,oak),darkWood=wood('#ffffff',.58,walnut),frameMat=wood('#ffffff',.42,walnut),whiteMat=wood('#fffaf0',.24,ivoryGrain),blackMat=wood('#ffffff',.23,ebonyGrain),goldMat=new THREE.MeshStandardMaterial({color:'#c3a16a',metalness:.58,roughness:.3});
+const board=new THREE.Group();scene.add(board);
+const base=new THREE.Mesh(new THREE.BoxGeometry(8.65,.42,8.65),frameMat);base.position.y=-.24;base.castShadow=true;base.receiveShadow=true;board.add(base);
+const top=new THREE.Mesh(new THREE.BoxGeometry(8.18,.12,8.18),wood('#b38a5c'));top.position.y=0;top.receiveShadow=true;board.add(top);
+const squares=new THREE.Group();board.add(squares);
+for(let r=0;r<8;r++)for(let c=0;c<8;c++){const m=new THREE.Mesh(new THREE.BoxGeometry(1,.055,1),((r+c)%2===0)?lightWood:darkWood);m.position.set(c-3.5,.087,r-3.5);m.receiveShadow=true;m.userData.square={r,c};squares.add(m)}
+const edge=new THREE.Mesh(new THREE.BoxGeometry(8.35,.1,8.35),goldMat);edge.position.y=-.04;board.add(edge);
+const labelGroup=new THREE.Group();scene.add(labelGroup);
+const makeText=(txt,x,z,rot=0)=>{const canvas=document.createElement('canvas');canvas.width=128;canvas.height=128;const ctx=canvas.getContext('2d');ctx.clearRect(0,0,128,128);ctx.fillStyle='#e4d4b7';ctx.font='bold 65px Georgia';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(txt,64,66);const tex=new THREE.CanvasTexture(canvas);const mesh=new THREE.Mesh(new THREE.PlaneGeometry(.42,.42),new THREE.MeshBasicMaterial({map:tex,transparent:true,side:THREE.DoubleSide,depthWrite:false}));mesh.rotation.x=-Math.PI/2;mesh.rotation.z=rot;mesh.position.set(x,.02,z);labelGroup.add(mesh)};
+'abcdefgh'.split('').forEach((f,i)=>{makeText(f,i-3.5,4.22);makeText(f,i-3.5,-4.22,Math.PI)});for(let i=0;i<8;i++){makeText(String(8-i),-4.22,i-3.5);makeText(String(8-i),4.22,i-3.5,Math.PI)}
+let labelsOn=true;labelGroup.visible=true;
+let trainingPositions=[],trainingRepertoires=[],trainingGame=null,trainingTarget=null,trainingLocked=false;
+let localGame=null,localGameActive=false;
+const pieces=new THREE.Group();scene.add(pieces);
+const raycaster=new THREE.Raycaster(),pointer=new THREE.Vector2();let selected=null,dragging=false,dragPlane=new THREE.Plane(new THREE.Vector3(0,1,0),-.35),dragPoint=new THREE.Vector3(),pieceMeshes=[];
+const lathe=(profile,mat,segments=48)=>new THREE.Mesh(new THREE.LatheGeometry(profile.map(p=>new THREE.Vector2(p[0],p[1])),segments),mat);
+function addLathe(g,profile,mat,y=0){const m=lathe(profile,mat);m.position.y=y;m.castShadow=true;m.receiveShadow=true;g.add(m);return m}
+function makePiece(type,color){
+ const g=new THREE.Group(),mat=color==='w'?whiteMat:blackMat,accent=color==='w'?goldMat:new THREE.MeshStandardMaterial({color:'#a18a64',metalness:.42,roughness:.34});
+ const add=(geo,m=mat,x=0,y=0,z=0)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);o.castShadow=true;o.receiveShadow=true;g.add(o);return o};
+ const band=(y,r1,r2,h=.035,m=accent)=>add(new THREE.TorusGeometry((r1+r2)/2,h/2,8,40),m,0,y,0);
+ const base=[[0,0],[.205,0],[.27,.035],[.295,.075],[.28,.105],[.235,.135],[.205,.17],[.19,.205],[.145,.245],[.13,.28],[0,.28]];
+ addLathe(g,base,mat);band(.105,.25,.29,.028);band(.205,.17,.20,.022,mat);
+ if(type==='p'){
+  addLathe(g,[[0,.27],[.12,.30],[.145,.36],[.13,.42],[.095,.49],[.085,.56],[.115,.61],[.13,.65],[.105,.69],[0,.70]],mat);
+  const collar=add(new THREE.SphereGeometry(.135,32,24),mat,0,.79,0);collar.scale.set(1,1.03,1);
+ }
+ if(type==='r'){
+  addLathe(g,[[0,.27],[.15,.31],[.17,.38],[.145,.44],[.17,.49],[.205,.54],[.205,.62],[0,.62]],mat);
+  band(.49,.17,.205,.035,accent);
+  add(new THREE.CylinderGeometry(.235,.205,.105,32),mat,0,.665,0);
+  add(new THREE.CylinderGeometry(.205,.205,.055,32),accent,0,.745,0);
+  const crown=new THREE.CylinderGeometry(.215,.215,.16,8,1,false);add(crown,mat,0,.835,0);
+  for(let i=0;i<8;i++){const a=i*Math.PI/4;const block=add(new THREE.BoxGeometry(.105,.16,.115),mat,Math.cos(a)*.174,.91,Math.sin(a)*.174);block.rotation.y=-a;}
+ }
+ if(type==='n'){
+  addLathe(g,[[0,.27],[.15,.31],[.18,.39],[.145,.46],[.11,.52],[.08,.57]],mat);band(.43,.15,.18,.03,accent);
+  const shape=new THREE.Shape();shape.moveTo(-.15,.49);shape.bezierCurveTo(-.22,.67,-.19,.92,-.08,1.02);shape.lineTo(-.13,1.19);shape.lineTo(-.015,1.12);shape.bezierCurveTo(.08,1.17,.18,1.11,.20,1.02);shape.lineTo(.29,.94);shape.lineTo(.12,.90);shape.bezierCurveTo(.17,.79,.12,.68,.08,.61);shape.lineTo(.06,.49);shape.closePath();
+  const neck=add(new THREE.ExtrudeGeometry(shape,{depth:.19,bevelEnabled:true,bevelSegments:3,steps:1,bevelSize:.045,bevelThickness:.045}),mat,0,0,-.095);neck.geometry.computeVertexNormals();
+  const muzzle=add(new THREE.SphereGeometry(.105,20,16),mat,.20,.94,.015);muzzle.scale.set(1.15,.72,.85);
+  const ear=add(new THREE.ConeGeometry(.065,.20,5),mat,-.105,1.19,-.015);ear.rotation.z=-.18;
+  const eyeMat=new THREE.MeshStandardMaterial({color:'#241b14',roughness:.28});
+  add(new THREE.SphereGeometry(.027,12,10),eyeMat,.115,1.045,.105);
+  for(let i=0;i<3;i++){const mane=add(new THREE.SphereGeometry(.055,12,10),mat,-.105+i*.035,.78+i*.10,-.13);mane.scale.set(.8,1.5,.8)}
+ }
+ if(type==='b'){
+  // Corpo alto e ombros marcados: o bispo ganha uma silhueta mais esguia que a do peão.
+  addLathe(g,[[0,.27],[.155,.31],[.18,.39],[.15,.46],[.115,.53],[.105,.62],[.13,.70],[.115,.76],[.085,.82],[.065,.88],[0,.91]],mat);
+  band(.43,.15,.18,.035,accent);
+  // Mitra pontuda, em vez da cabeça esférica compartilhada visualmente com o peão.
+  addLathe(g,[[0,.89],[.075,.91],[.112,.96],[.105,1.02],[.078,1.10],[.045,1.18],[.012,1.24],[0,1.26]],mat);
+  band(.94,.075,.112,.025,accent);
+  // Abertura diagonal frontal, detalhe clássico da mitra episcopal.
+  const slit=add(new THREE.BoxGeometry(.022,.19,.014),accent,0,1.085,.094);
+  slit.rotation.z=-.48;
+  add(new THREE.SphereGeometry(.018,12,8),accent,0,1.255,0);
+ }
+ if(type==='q'||type==='k'){
+  addLathe(g,[[0,.27],[.16,.31],[.19,.39],[.16,.47],[.13,.54],[.145,.62],[.19,.69],[.17,.76],[.13,.81],[0,.82]],mat);band(.48,.15,.18,.035,accent);band(.72,.17,.19,.025,mat);
+  add(new THREE.CylinderGeometry(.145,.11,.12,16),mat,0,.86,0);
+  if(type==='q'){
+   for(let i=0;i<9;i++){const a=i*Math.PI*2/9;add(new THREE.SphereGeometry(.052,20,14),accent,Math.cos(a)*.135,.96,Math.sin(a)*.135)}
+   add(new THREE.SphereGeometry(.09,24,18),accent,0,1.04,0);
+   add(new THREE.TorusGeometry(.105,.012,8,32),mat,0,.99,0);
+  }else{
+   add(new THREE.SphereGeometry(.075,20,16),accent,0,.99,0);
+   add(new THREE.BoxGeometry(.065,.30,.065),accent,0,1.12,0);
+   add(new THREE.BoxGeometry(.25,.065,.07),accent,0,1.15,0);
+   add(new THREE.SphereGeometry(.035,16,12),accent,0,1.29,0);
+  }
+ }
+ g.userData={type,color};return g;
+}
+function squarePos(r,c){return new THREE.Vector3(c-3.5,.14,r-3.5)}
+function addPiece(type,color,r,c){const p=makePiece(type,color);p.position.copy(squarePos(r,c));if(type==='n')p.rotation.y=color==='w'?Math.PI:0;pieces.add(p);pieceMeshes.push(p);return p}
+const initial=[['r','n','b','q','k','b','n','r'],Array(8).fill('p')];
+function setup(){pieces.clear();pieceMeshes=[];for(let c=0;c<8;c++){addPiece(initial[0][c],'b',0,c);addPiece('p','b',1,c);addPiece('p','w',6,c);addPiece(initial[0][c],'w',7,c)}}
+setup();
+
+function syncPiecesFromGame(game){pieces.clear();pieceMeshes=[];const rows=game.board();for(let r=0;r<8;r++)for(let c=0;c<8;c++){const item=rows[r][c];if(item)addPiece(item.type,item.color,r,c)}}
+function fenUci(move){return move.from+move.to+(move.promotion??'')}
+async function readLocalRepertoires(){
+ const statusEl=document.querySelector('#trainingStatus');
+ try{
+  if(!('indexedDB' in window)||typeof indexedDB.databases!=='function')throw new Error('Este navegador não permite verificar a base local com segurança. Atualize o navegador para usar o treino 3D.');
+  const known=await indexedDB.databases();if(!known.some(db=>db.name==='repertorio-xadrez-v3'))throw new Error('Não encontrei dados locais. Abra primeiro a demonstração principal e crie ou importe um repertório neste navegador.');
+  const db=await new Promise((resolve,reject)=>{const req=indexedDB.open('repertorio-xadrez-v3');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
+  const required=['positions','repertoires'];if(!required.every(name=>db.objectStoreNames.contains(name))){db.close();throw new Error('A base local não contém os dados de repertório esperados.');}
+  const tx=db.transaction(required,'readonly');const [positions,repertoires]=await Promise.all(required.map(name=>new Promise((resolve,reject)=>{const req=tx.objectStore(name).getAll();req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})));await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)});db.close();
+  trainingPositions=positions;trainingRepertoires=repertoires.filter(item=>!item.archived);
+  const select=document.querySelector('#repertoireSelect');select.innerHTML=trainingRepertoires.map(item=>'<option value="'+String(item.id).replace(/[&<>"']/g,'')+'">'+String(item.name??'Sem nome').replace(/[&<>"']/g,'')+'</option>').join('');
+  if(!trainingRepertoires.length)throw new Error('Não há repertórios ativos salvos neste navegador.');
+  statusEl.textContent=trainingPositions.length+' posições encontradas. Escolha o repertório e a cor para começar.';
+ }catch(error){statusEl.textContent=error.message;statusEl.style.color='#e7bb82'}
+}
+function loadTrainingPosition(){
+ localGame=null;localGameActive=false;document.querySelector('#localGameStatus').textContent='Treino de repertório ativo. Inicie uma nova partida para jogar livremente com as duas cores.';document.querySelector('#undoLocalMove').disabled=true;document.querySelector('#localMoveList').innerHTML='';
+ const id=document.querySelector('#repertoireSelect').value,color=document.querySelector('#trainColor').value;
+ const candidates=selectTrainingPositions(trainingPositions,id,color);
+ if(!candidates.length){document.querySelector('#trainingStatus').textContent='Não encontrei posições com lances cadastrados para essa cor neste repertório.';return}
+ const chosen=candidates[Math.floor(Math.random()*candidates.length)];
+ try{trainingGame=new Chess(chosen.fen);trainingTarget=chosen;trainingLocked=false;syncPiecesFromGame(trainingGame);view(color==='w'?'white':'black');document.querySelector('#trainingStatus').textContent='Sua vez! Encontre um lance do repertório nesta posição. '+candidates.length+' posição(ões) disponíveis.';document.querySelector('#nextTraining').disabled=true;}
+ catch(error){document.querySelector('#trainingStatus').textContent='Não foi possível carregar esta posição: '+error.message}
+}
+function localGameStatus(){
+ const el=document.querySelector('#localGameStatus');if(!localGame)return;
+ el.textContent=getLocalGameStatus(localGame).text;
+ const history=localGame.history({verbose:true});const list=document.querySelector('#localMoveList');list.innerHTML='';
+ for(const row of groupLocalMoveHistory(history)){const li=document.createElement('li');const number=document.createElement('span');number.textContent=row.number+'.';li.append(number,document.createTextNode(row.white+(row.black?'  '+row.black:'')));list.append(li)}
+ list.scrollTop=list.scrollHeight;document.querySelector('#undoLocalMove').disabled=history.length===0;
+}
+document.querySelector('#startLocalGame').onclick=()=>{trainingGame=null;trainingTarget=null;trainingLocked=false;localGame=new Chess();localGameActive=true;syncPiecesFromGame(localGame);document.querySelector('#nextTraining').disabled=true;document.querySelector('#trainingStatus').textContent='Partida presencial ativa. O treino de repertório está pausado.';localGameStatus();status.textContent='Partida iniciada. Brancas jogam primeiro.';view('white')};
+document.querySelector('#undoLocalMove').onclick=()=>{if(!localGame||!localGame.history().length)return;localGame.undo();syncPiecesFromGame(localGame);localGameStatus();status.textContent='Último lance desfeito.'};
+document.querySelector('#loadTraining').onclick=loadTrainingPosition;document.querySelector('#nextTraining').onclick=loadTrainingPosition;
+readLocalRepertoires();
+
+// Todo o conjunto usa geometria procedural para preservar unidade visual.
+
+
+function resize(){const w=host.clientWidth,h=host.clientHeight;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h,false)}new ResizeObserver(resize).observe(host);resize();
+function setPointer(e){const rect=renderer.domElement.getBoundingClientRect();pointer.x=((e.clientX-rect.left)/rect.width)*2-1;pointer.y=-((e.clientY-rect.top)/rect.height)*2+1;raycaster.setFromCamera(pointer,camera)}
+function pick(e){setPointer(e);const hits=raycaster.intersectObjects(pieceMeshes,true);if(!hits.length)return null;let o=hits[0].object;while(o.parent&&o.parent!==pieces)o=o.parent;return o.parent===pieces?o:null}
+renderer.domElement.addEventListener('pointerdown',e=>{const p=pick(e);if(!p)return;if(localGameActive&&(!localGame||localGame.isGameOver()||p.userData.color!==localGame.turn()))return;if(trainingGame&&(!trainingTarget||trainingLocked||p.userData.color!==trainingGame.turn()))return;selected=p;const file=Math.round(p.position.x+3.5),rank=8-Math.round(p.position.z+3.5);p.userData.fromSquare=String.fromCharCode(97+file)+rank;dragging=true;controls.enabled=false;renderer.domElement.setPointerCapture(e.pointerId);setPointer(e);raycaster.ray.intersectPlane(dragPlane,dragPoint);status.textContent=(p.userData.color==='w'?'Brancas':'Negras')+' · '+({p:'Peão',r:'Torre',n:'Cavalo',b:'Bispo',q:'Dama',k:'Rei'}[p.userData.type])+' selecionado. Solte sobre uma casa.'});
+renderer.domElement.addEventListener('pointermove',e=>{if(!dragging||!selected)return;setPointer(e);const hit=new THREE.Vector3();if(raycaster.ray.intersectPlane(dragPlane,hit)){selected.position.x=THREE.MathUtils.clamp(hit.x,-3.5,3.5);selected.position.z=THREE.MathUtils.clamp(hit.z,-3.5,3.5);selected.position.y=.42}});
+function release(){if(!dragging)return;dragging=false;controls.enabled=true;if(selected){const c=Math.round(selected.position.x+3.5),r=Math.round(selected.position.z+3.5),from=selected.userData.fromSquare,to=String.fromCharCode(97+c)+(8-r);if(localGameActive&&localGame){const legal=localGame.moves({square:from,verbose:true}).find(move=>move.to===to);if(!legal){selected.position.copy(squarePos(8-Number(from[1]),from.charCodeAt(0)-97));status.textContent='Movimento ilegal. As regras do xadrez não permitem esse lance.';selected=null;return}let promotion=legal.promotion;if(promotion){const choice=window.prompt('Escolha a peça para promoção: dama (q), torre (r), bispo (b) ou cavalo (n).','q');if(!choice||!['q','r','b','n'].includes(choice.toLowerCase())){selected.position.copy(squarePos(8-Number(from[1]),from.charCodeAt(0)-97));status.textContent='Promoção cancelada; escolha outro lance.';selected=null;return}promotion=choice.toLowerCase()}const played=localGame.move({from,to,...(promotion?{promotion}:{})});syncPiecesFromGame(localGame);localGameStatus();status.textContent='Lance registrado: '+played.san+'. Passe o dispositivo ao próximo jogador.';selected=null;return}if(trainingGame&&!trainingLocked){const legal=trainingGame.moves({square:from,verbose:true}).find(move=>move.to===to);if(!legal){selected.position.copy(squarePos(7-Number(from[1])+1,from.charCodeAt(0)-97));status.textContent='Movimento ilegal. Tente novamente.';selected=null;return}const uci=trainingUci(legal),accepted=classifyTrainingMove(trainingTarget,uci)==='accepted';if(!accepted){selected.position.copy(squarePos(8-Number(from[1]),from.charCodeAt(0)-97));status.textContent='Esse lance é legal, mas não está cadastrado nesta posição. Tente outra opção do repertório.';document.querySelector('#trainingStatus').textContent='Ainda não! O lance é legal, mas não corresponde às alternativas salvas no repertório.';selected=null;return}trainingGame.move({from,to,...(legal.promotion?{promotion:legal.promotion}:{})});syncPiecesFromGame(trainingGame);trainingLocked=true;document.querySelector('#trainingStatus').textContent='Muito bem! '+legal.san+' está no seu repertório. Esta posição foi concluída; avance quando quiser.';document.querySelector('#nextTraining').disabled=false;selected=null;return}const occupant=pieceMeshes.find(p=>p!==selected&&Math.round(p.position.x+3.5)===c&&Math.round(p.position.z+3.5)===r);if(occupant){pieces.remove(occupant);pieceMeshes=pieceMeshes.filter(p=>p!==occupant)}selected.position.copy(squarePos(r,c));status.textContent='Peça movida para '+to+'. Movimento livre de demonstração.';selected=null}}
+renderer.domElement.addEventListener('pointerup',release);renderer.domElement.addEventListener('pointercancel',release);
+function view(side){const a=side==='black'?Math.PI:0;camera.position.set(Math.sin(a)*15,11,Math.cos(a)*15);controls.target.set(0,.2,0);controls.update()}
+document.querySelector('#whiteView').onclick=()=>view('white');document.querySelector('#blackView').onclick=()=>view('black');document.querySelector('#resetCamera').onclick=()=>{camera.position.set(8.8,10.8,12.8);controls.target.set(0,.25,0);controls.update()};document.querySelector('#flip').onclick=()=>view('black');document.querySelector('#resetBoard').onclick=()=>{trainingGame=null;trainingTarget=null;trainingLocked=false;localGame=null;localGameActive=false;setup();status.textContent='Posição inicial restaurada.';document.querySelector('#trainingStatus').textContent='Modo livre. Carregue uma posição para voltar ao treino.';document.querySelector('#localGameStatus').textContent='Modo livre ativo. Inicie uma partida para jogar com as regras do xadrez.';document.querySelector('#localMoveList').innerHTML='';document.querySelector('#undoLocalMove').disabled=true;document.querySelector('#nextTraining').disabled=true};document.querySelector('#toggleLabels').onclick=e=>{labelsOn=!labelsOn;labelGroup.visible=labelsOn;e.currentTarget.textContent='Coordenadas: '+(labelsOn?'sim':'não')};
+function animate(){requestAnimationFrame(animate);controls.update();renderer.render(scene,camera)}animate();
+</script>
+</body></html>

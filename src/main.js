@@ -8,6 +8,8 @@ import { ensureMoveCards, flattenStudyCards, reviewedMoveCardSnapshot, restoreMo
 import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
 import { buildExplorerGraph, countUniqueExplorerPositions, findExplorerMoveEdges, formatExplorerMoveLabel } from './explorer.js';
 import { buildPerformanceStats } from './performance.js';
+import { buildLichessPerformanceStats } from './lichess-performance.js';
+import { findGameRepertoireGaps } from './game-gaps.js';
 import { beginLichessLogin, completeLichessLogin, signOutLichess, isLichessConnected, fetchLichessAccount, fetchLichessGames } from './lichess.js';
 import { parseLichessPgnGames, analyzeLichessGames } from './game-analysis.js';
 import { getLichessStatsCached, ratingsForMinimum } from './lichess-cache.js';
@@ -18,10 +20,20 @@ import { findSharedTranspositions, mergeSharedMove, classifySharedBlindSpots } f
 import { findExpansionSuggestions, mergeExpansionSuggestion } from './expansion-suggestions.js';
 import { selectExplorerPositions, aggregateExplorerPositions } from './explorer-scope.js';
 import { analyzeStockfishPosition, stopStockfishAnalysis, describeStockfishEvaluation } from './stockfish.js';
+import { readStudyBoardMode, writeStudyBoardMode } from './board-mode.js';
+import { planCardIntro } from './card-intro.js';
+import { readBoardSoundsEnabled, writeBoardSoundsEnabled, playBoardSound } from './board-sounds.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], studyCards: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, explorerScopeColor: 'single', explorerScopeIds: [], lastRatedReview: null, gameAnalysis: { status: 'idle', busy: false, limit: 50, username: '', targetUsername: '', results: [], error: '' }, stockfish: { status: 'idle', fen: '', label: '', depth: 14, result: null, progress: null, error: '', panelOpen: false, comparisonPositions: null } };
+const state = { view: 'study', positions: [], studyCards: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, statsRepertoireIds: null, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, explorerScopeColor: 'single', explorerScopeIds: [], lastRatedReview: null, gameAnalysis: { status: 'idle', busy: false, limit: 50, username: '', targetUsername: '', results: [], error: '' }, stockfish: { status: 'idle', fen: '', label: '', depth: 14, result: null, progress: null, error: '', panelOpen: false, comparisonPositions: null } };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
+let studyBoardMode = readStudyBoardMode();
+let boardSoundsEnabled = readBoardSoundsEnabled();
+let study3dController = null;
+let study3dLoadToken = 0;
+let study3dTransitions = [];
+let studyIntroCardId = null;
+let studyIntroPreviousCard = null;
 
 function toast(message) {
   const el = $('#toast'); el.textContent = message; el.classList.add('show');
@@ -77,6 +89,25 @@ function escapeHtml(value) {
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
   })[char]);
 }
+
+function formatCardMoveSequence(card) {
+  const moves = Array.isArray(card?.replayMoves) ? card.replayMoves : [];
+  if (!moves.length) return '';
+  try {
+    const chess = new Chess(card.replayStartFen || new Chess().fen());
+    const tokens = [];
+    for (const uci of moves) {
+      const move = chess.move({ from: String(uci).slice(0, 2), to: String(uci).slice(2, 4), ...(String(uci).length > 4 ? { promotion: String(uci)[4] } : {}) });
+      if (!move) break;
+      tokens.push((move.color === 'w' ? moveNumberLabel(chess, move) : '') + move.san);
+    }
+    return tokens.join(' ');
+  } catch { return ''; }
+}
+function moveNumberLabel(chessAfterMove, move) {
+  return String(chessAfterMove.moveNumber()) + '. ';
+}
+
 
 function stockfishPanelMarkup(fen, label = 'Posição atual', comparisonPositions = null) {
   if (!fen) return '';
@@ -202,7 +233,7 @@ function annotationLabels(card) {
     return nagLabels[key] ?? { symbol: String(value), label: 'Anotação PGN' };
   }).filter(item => item.symbol);
 }
-function boardMarkup(fen, interactive = true, animateLastMove = true) {
+function boardMarkup(fen, interactive = true, animateLastMove = false) {
   const chess = new Chess(fen);
   const board = chess.board();
   const files = state.boardFlipped ? 'hgfedcba'.split('') : 'abcdefgh'.split('');
@@ -280,7 +311,7 @@ function bindInteractiveBoard() {
   });
   board.querySelectorAll('[data-square]').forEach(square => {
     square.addEventListener('dragstart', event => {
-      if (state.revealed) { event.preventDefault(); return; }
+      if (state.revealed || state.isPlayingLine) { event.preventDefault(); return; }
       state.selectedSquare = square.dataset.square;
       const chess = new Chess(state.boardFen ?? state.current.fen);
       state.legalTargets = chess.moves({ square: state.selectedSquare, verbose: true }).map(move => move.to);
@@ -304,46 +335,146 @@ function bindInteractiveBoard() {
     });
   });
 }
-function startLinePlayback() {
-  const card = state.current;
-  if (!card?.replayMoves?.length || !card.replayStartFen || state.isPlayingLine) return;
-  if (state.playbackTimer) clearTimeout(state.playbackTimer);
-  state.isPlayingLine = true;
-  state.replayIndex = 0;
-  state.boardFen = card.replayStartFen;
-  state.lastPlayedMoves = [];
-  state.lastMoveSquares = [];
-  renderStudy();
-  const step = () => {
-    if (!state.isPlayingLine || state.current?.id !== card.id) return;
-    if (state.replayIndex >= card.replayMoves.length) {
+function scheduleStudyPlayback(card, moves) {
+  const sequence = [...moves];
+  const step = async () => {
+    if (!state.isPlayingLine || state.current?.cardId !== card.cardId) return;
+    if (studyBoardMode === '3d' && !study3dController) {
+      const waitStarted = performance.now();
+      while (!study3dController && performance.now() - waitStarted < 12000) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+        if (!state.isPlayingLine || state.current?.cardId !== card.cardId) return;
+      }
+    }
+    if (state.replayIndex >= sequence.length) {
       state.boardFen = card.fen;
       state.isPlayingLine = false;
       state.playbackTimer = null;
-      renderStudy();
+      if (studyBoardMode === '3d' && study3dController) {
+        study3dController.update({ fen: card.fen, interactive: !state.revealed });
+      } else {
+        renderStudy();
+      }
       const feedback = $('#feedback');
-      if (feedback) feedback.textContent = 'Chegamos ao lance ' + formatCardMoveNumbers(card) + '. Agora tente lembrar o lance do repertório.';
+      if (feedback) feedback.textContent = 'Chegamos à posição ' + formatCardMoveNumbers(card) + '. Agora tente lembrar o lance do repertório.';
       return;
     }
-    const uci = card.replayMoves[state.replayIndex++];
+    const uci = sequence[state.replayIndex++];
     try {
-      const chess = new Chess(state.boardFen);
-      const move = chess.move({ from: uci.slice(0,2), to: uci.slice(2,4), ...(uci.length > 4 ? { promotion: uci[4] } : {}) });
+      const fromFen = state.boardFen;
+      const chess = new Chess(fromFen);
+      const move = chess.move({ from: uci.slice(0,2), to: uci.slice(2,4), ...(uci.length > 4 ? { promotion: uci[4].toLowerCase() } : {}) });
       if (!move) throw new Error('Lance inválido na sequência');
+      playBoardSound(move, chess, boardSoundsEnabled);
+      const transition = { fromFen, move: { from: move.from, to: move.to, promotion: move.promotion } };
+      study3dTransitions = [transition];
       state.boardFen = chess.fen();
       state.lastPlayedMoves = [move.san];
       state.lastMoveSquares = [move.from, move.to];
-      renderStudy();
-      state.playbackTimer = setTimeout(step, 190);
+      if (studyBoardMode === '3d') {
+        if (!study3dController) throw new Error('O tabuleiro 3D ainda está sendo preparado. Tente novamente.');
+        await study3dController.playTransitions([transition], state.boardFen);
+      } else {
+        renderStudy({ animateLastMove: true });
+      }
+      if (!state.isPlayingLine || state.current?.cardId !== card.cardId) return;
+      state.playbackTimer = setTimeout(step, studyBoardMode === '3d' ? 70 : 310);
     } catch (error) {
       state.isPlayingLine = false; state.playbackTimer = null; state.boardFen = card.fen;
-      renderStudy(); toast('Não foi possível reproduzir esta linha: ' + error.message);
+      if (studyBoardMode === '3d' && study3dController) study3dController.update({ fen: card.fen, interactive: !state.revealed });
+      else renderStudy();
+      toast('Não foi possível reproduzir esta linha: ' + error.message);
     }
   };
-  state.playbackTimer = setTimeout(step, 180);
+  state.playbackTimer = setTimeout(step, studyBoardMode === '3d' ? 350 : 90);
 }
-function renderStudy() {
+function startLinePlayback() {
+  const card = state.current;
+  if (!card?.replayMoves?.length || state.isPlayingLine) return;
+  if (state.playbackTimer) clearTimeout(state.playbackTimer);
+  state.isPlayingLine = true;
+  state.replayIndex = 0;
+  state.boardFen = card.replayStartFen ?? new Chess().fen();
+  state.lastPlayedMoves = [];
+  state.lastMoveSquares = [];
+  renderStudy();
+  scheduleStudyPlayback(card, card.replayMoves);
+}
+function studyBoardMarkup(fen, animateLastMove = false) {
+  const is3d = studyBoardMode === '3d';
+  return '<div class="study-board-mode" role="group" aria-label="Aparência do tabuleiro"><span>Tabuleiro</span>'
+    + '<button type="button" data-board-mode="2d" aria-pressed="'+(!is3d)+'" class="'+(!is3d?'active':'')+'">2D</button>'
+    + '<button type="button" data-board-mode="3d" aria-pressed="'+is3d+'" class="'+(is3d?'active':'')+'">3D</button>'
+    + '<button type="button" data-board-sounds aria-pressed="'+boardSoundsEnabled+'" class="'+(boardSoundsEnabled?'active':'')+'" aria-label="'+(boardSoundsEnabled?'Desativar sons':'Ativar sons')+'">Som: '+(boardSoundsEnabled?'ligado':'desligado')+'</button></div>'
+    + (is3d ? '<div class="study-board-3d" id="study-board-3d" aria-label="Tabuleiro tridimensional"></div>' : boardMarkup(fen, true, animateLastMove));
+}
+function bindStudyBoardMode() {
+  document.querySelectorAll('[data-board-mode]').forEach(button => button.addEventListener('click', () => {
+    const next = button.dataset.boardMode;
+    if ((next !== '2d' && next !== '3d') || next === studyBoardMode) return;
+    studyBoardMode = next;
+    writeStudyBoardMode(next);
+    renderStudy();
+  }));
+  document.querySelector('[data-board-sounds]')?.addEventListener('click', event => {
+    boardSoundsEnabled = writeBoardSoundsEnabled(!boardSoundsEnabled);
+    event.currentTarget.setAttribute('aria-pressed', String(boardSoundsEnabled));
+    event.currentTarget.classList.toggle('active', boardSoundsEnabled);
+    event.currentTarget.textContent = 'Som: ' + (boardSoundsEnabled ? 'ligado' : 'desligado');
+    event.currentTarget.setAttribute('aria-label', boardSoundsEnabled ? 'Desativar sons' : 'Ativar sons');
+  });
+}
+async function mountStudy3dBoard(fen) {
+  const host = $('#study-board-3d'); if (!host) return;
+  const token = ++study3dLoadToken;
+  try {
+    const module = await import('./three-board.js');
+    if (token !== study3dLoadToken || !$('#study-board-3d')) return;
+    const transitions = study3dTransitions;
+    study3dTransitions = [];
+    const controller = await module.mountChessboard3D(host, { fen, transitions, flipped: state.boardFlipped, interactive: !state.revealed && !state.isPlayingLine, onMove: move => {
+      if (!state.current || state.revealed || state.isPlayingLine) return;
+      const game = new Chess(state.boardFen ?? state.current.fen);
+      const legal = game.moves({ square: move.from, verbose: true }).find(item => item.to === move.to);
+      if (!legal) { toast('Movimento ilegal. Tente novamente.'); renderStudy(); return; }
+      let promotion = legal.promotion;
+      if (promotion) { promotion = (prompt('Promoção: q (dama), r (torre), b (bispo), n (cavalo)', 'q') ?? 'q').toLowerCase(); if (!['q','r','b','n'].includes(promotion)) { toast('Promoção inválida.'); renderStudy(); return; } }
+      submitMove(game.move({ from: move.from, to: move.to, ...(promotion ? { promotion } : {}) }));
+    }});
+    if (token !== study3dLoadToken || !host.isConnected) controller.destroy();
+    else study3dController = controller;
+  } catch (error) {
+    if (token !== study3dLoadToken) return;
+    studyBoardMode = writeStudyBoardMode('2d');
+    renderStudy(); toast('Não foi possível carregar o tabuleiro 3D: ' + error.message + '. O modo 2D foi mantido.');
+  }
+}
+function destroyStudy3dBoard() {
+  study3dLoadToken++;
+  study3dController?.destroy(); study3dController = null;
+  study3dTransitions = [];
+}
+function renderStudy({ preserve3d = false, animateLastMove = false } = {}) {
+  const preserved3dHost = preserve3d && studyBoardMode === '3d' ? $('#study-board-3d') : null;
+  if (!preserved3dHost) destroyStudy3dBoard();
   chooseCard();
+  let pendingIntro = null;
+  if (state.current && state.current.cardId !== studyIntroCardId) {
+    const card = state.current;
+    pendingIntro = planCardIntro(studyIntroPreviousCard, card);
+    studyIntroCardId = card.cardId;
+    studyIntroPreviousCard = card;
+    if (pendingIntro.moves.length) {
+      state.isPlayingLine = true;
+      state.replayIndex = 0;
+      state.boardFen = pendingIntro.startFen;
+      state.lastPlayedMoves = [];
+      state.lastMoveSquares = [];
+      state.hintArrow = null;
+    } else {
+      state.boardFen = card.fen;
+    }
+  }
   if (!state.current) {
     $('#view-root').innerHTML = `<div class="empty-state"><div class="empty-icon">♞</div><h2>Seu repertório está em dia!</h2><p>Não há posições pendentes para revisar neste momento. Quando chegar o próximo vencimento, o treino aparecerá aqui automaticamente.</p><div class="empty-next-review"><span>PRÓXIMA SESSÃO DE TREINO</span><strong id="next-review-countdown">${escapeHtml(nextReviewLabel())}</strong></div>${state.lastRatedReview ? '<button type="button" class="button button-quiet undo-review-button" id="undo-last-review">↶ Desfazer última avaliação</button>' : ''}<button class="button" id="empty-import">＋ Importar PGN</button></div>`;
     $('#empty-import')?.addEventListener('click', () => $('#pgn-file').click());
@@ -352,11 +483,19 @@ function renderStudy() {
     return;
   }
   const card = state.current;
-  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${formatCardMoveNumbers(card)}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${boardMarkup(state.boardFen ?? card.fen)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button>${card.replayMoves?.length ? '<button class="icon-button" id="play-line" type="button" '+(state.isPlayingLine?'disabled':'')+'>'+(state.isPlayingLine?'▶ Reproduzindo…':'▶ Reproduzir linha até aqui')+'</button>' : ''}<span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div></div></div>`;
-  bindInteractiveBoard();
+  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${formatCardMoveNumbers(card)}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${formatCardMoveSequence(card) ? '<div class="study-card-line"><span>LINHA ATÉ ESTA POSIÇÃO</span><strong>' + escapeHtml(formatCardMoveSequence(card)) + '</strong></div>' : ''}${studyBoardMarkup(state.boardFen ?? card.fen, animateLastMove)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button>${card.replayMoves?.length ? '<button class="icon-button" id="play-line" type="button" '+(state.isPlayingLine?'disabled':'')+'>'+(state.isPlayingLine?'▶ Reproduzindo…':'▶ Reproduzir linha até aqui')+'</button>' : ''}<span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div></div></div>`;
+  bindStudyBoardMode();
+  if (studyBoardMode === '3d') {
+    const nextHost = $('#study-board-3d');
+    if (preserved3dHost && nextHost && study3dController) {
+      nextHost.replaceWith(preserved3dHost);
+      study3dController.update({ fen: state.boardFen ?? card.fen, interactive: !state.revealed && !state.isPlayingLine });
+    } else mountStudy3dBoard(state.boardFen ?? card.fen);
+  } else { study3dTransitions = []; bindInteractiveBoard(); }
   $('#flip-board').addEventListener('click',()=>{state.boardFlipped=!state.boardFlipped;renderStudy();});
   $('#play-line')?.addEventListener('click', startLinePlayback);
   renderWorkspaceRails();
+  if (pendingIntro?.moves.length) scheduleStudyPlayback(card, pendingIntro.moves);
 }
 function checkMove() {
   const card = state.current; if (!card || state.revealed || state.isPlayingLine) return;
@@ -387,7 +526,7 @@ function submitMove(move) {
   if (attempt === 'outside') {
     state.selectedSquare=null;state.legalTargets=[];
     state.hintArrow = expectedMoveUci(card);
-    renderStudy();
+    renderStudy({ preserve3d: studyBoardMode === '3d' });
     $('#feedback').textContent='Esse lance é legal, mas não faz parte do repertório nesta posição. A seta mostra o lance esperado neste card.';
     $('#feedback').style.color='var(--red)';
     return;
@@ -396,26 +535,34 @@ function submitMove(move) {
     state.selectedSquare=null;state.legalTargets=[];state.hintArrow=null;
     const answer = $('#move-answer');
     if (answer) answer.value = '';
-    renderStudy();
+    renderStudy({ preserve3d: studyBoardMode === '3d' });
     $('#feedback').textContent='Esse lance também pertence ao repertório, mas não é o esperado neste card. Há outra alternativa cadastrada para esta posição.';
     $('#feedback').style.color='var(--blue, #2563eb)';
     return;
   }
   state.hintArrow = null;
   const playedGame = new Chess(card.fen);
-  playedGame.move({ from: move.from, to: move.to, promotion: move.promotion });
+  const playedMove = playedGame.move({ from: move.from, to: move.to, promotion: move.promotion });
+  playBoardSound(playedMove, playedGame, boardSoundsEnabled);
   state.lastPlayedMoves = [move.san];
   state.lastMoveSquares = [move.from,move.to];
   let replyMessage = 'Não há resposta adversária cadastrada após este lance.';
+  const animationMoves = [{ from: move.from, to: move.to, promotion: move.promotion }];
   const continuation=(card.continuations ?? []).find(item=>item.afterUci===uci);
   if (continuation) {
     const reply=continuation.replyUci;
     const replyMove=playedGame.move({from:reply.slice(0,2),to:reply.slice(2,4),...(reply.length>4?{promotion:reply[4]}:{})});
-    if(replyMove){state.lastPlayedMoves.push(replyMove.san);state.lastMoveSquares=[replyMove.from,replyMove.to];replyMessage='Resposta do adversário reproduzida automaticamente: '+replyMove.san+'.';}
+    if(replyMove){playBoardSound(replyMove, playedGame, boardSoundsEnabled);animationMoves.push({ from: replyMove.from, to: replyMove.to, promotion: replyMove.promotion });state.lastPlayedMoves.push(replyMove.san);state.lastMoveSquares=[replyMove.from,replyMove.to];replyMessage='Resposta do adversário reproduzida automaticamente: '+replyMove.san+'.';}
   }
+  const animationGame = new Chess(state.boardFen ?? card.fen);
+  study3dTransitions = animationMoves.map(item => {
+    const fromFen = animationGame.fen();
+    animationGame.move({ from: item.from, to: item.to, ...(item.promotion ? { promotion: item.promotion } : {}) });
+    return { fromFen, move: item };
+  });
   state.boardFen=playedGame.fen();
   state.selectedSquare=null;state.legalTargets=[];
-  state.revealed=true;renderStudy();
+  state.revealed=true;renderStudy({ preserve3d: studyBoardMode === '3d', animateLastMove: true });
   $('#feedback').textContent='Correto! '+replyMessage+' Avalie sua recuperação.';
 }
 async function rateCard(value) {
@@ -879,6 +1026,73 @@ function resetExplorerForScopeChange() {
   state.blindSpotStatus = '';
 }
 
+
+// Shared 2D/3D controls for the Explorer and game review screens.
+let explorer3dController = null;
+let explorer3dToken = 0;
+let games3dController = null;
+let games3dToken = 0;
+let selectedGameBoardIndex = -1;
+let selectedGamePly = 0;
+function auxiliaryBoardControlsMarkup() {
+  const is3d = studyBoardMode === '3d';
+  return '<div class="study-board-mode" role="group" aria-label="Aparência do tabuleiro"><span>Tabuleiro</span>'
+    + '<button type="button" data-aux-board-mode="2d" aria-pressed="'+(!is3d)+'" class="'+(!is3d?'active':'')+'">2D</button>'
+    + '<button type="button" data-aux-board-mode="3d" aria-pressed="'+is3d+'" class="'+(is3d?'active':'')+'">3D</button>'
+    + '<button type="button" data-aux-board-sounds aria-pressed="'+boardSoundsEnabled+'" class="'+(boardSoundsEnabled?'active':'')+'">Som: '+(boardSoundsEnabled?'ligado':'desligado')+'</button></div>';
+}
+function bindAuxiliaryBoardControls(root, rerender) {
+  root.querySelectorAll('[data-aux-board-mode]').forEach(button => button.addEventListener('click', () => {
+    const mode = button.dataset.auxBoardMode;
+    if (mode !== '2d' && mode !== '3d' || mode === studyBoardMode) return;
+    studyBoardMode = writeStudyBoardMode(mode);
+    rerender();
+  }));
+  root.querySelector('[data-aux-board-sounds]')?.addEventListener('click', () => {
+    boardSoundsEnabled = writeBoardSoundsEnabled(!boardSoundsEnabled);
+    rerender();
+  });
+}
+function destroyExplorer3d() { explorer3dToken++; explorer3dController?.destroy(); explorer3dController = null; }
+function destroyGames3d() { games3dToken++; games3dController?.destroy(); games3dController = null; }
+async function mountExplorer3d(host, fen, graph) {
+  const token = ++explorer3dToken;
+  try {
+    const module = await import('./three-board.js');
+    if (token !== explorer3dToken || !$('#explorer-board-3d')) return;
+    explorer3dController = await module.mountChessboard3D(host, { fen, flipped: state.explorerFlipped, interactive: true, onMove: move => {
+      if (token !== explorer3dToken) return;
+      const game = new Chess(state.explorerFen);
+      const legal = game.moves({ square: move.from, verbose: true }).find(item => item.to === move.to && (!item.promotion || item.promotion === move.promotion));
+      if (!legal) return;
+      const played = game.move({ from: move.from, to: move.to, ...(legal.promotion ? { promotion: legal.promotion } : {}) });
+      if (!played) return;
+      playBoardSound(played, game, boardSoundsEnabled);
+      const uci = played.from + played.to + (played.promotion ?? '');
+      const matches = findExplorerMoveEdges(graph, state.explorerFen, uci, state.explorerSelectedKey);
+      const nextFen = game.fen();
+      state.explorerFen = nextFen;
+      state.explorerSelectedKey = matches[0]?.target.key ?? null;
+      state.explorerLastMove = [played.from, played.to];
+      state.explorerMatchedEdgeKeys = matches.map(edge => edge.source.key + '|' + edge.uci + '|' + edge.target.key);
+      state.explorerOffBook = matches.length === 0;
+      state.explorerSelectedSquare = null; state.explorerLegalTargets = [];
+      state.explorerHistory = state.explorerHistory.slice(0, state.explorerHistoryIndex + 1);
+      state.explorerHistory.push({ fen: nextFen, key: state.explorerSelectedKey, lastMove: [played.from, played.to], matchedEdgeKeys: [...state.explorerMatchedEdgeKeys], offBook: state.explorerOffBook });
+      state.explorerHistoryIndex = state.explorerHistory.length - 1;
+      renderExplorer();
+    }});
+  } catch (error) { if (token === explorer3dToken) toast('Não foi possível carregar o tabuleiro 3D: ' + error.message); }
+}
+async function mountGames3d(host, fen, flipped) {
+  const token = ++games3dToken;
+  try {
+    const module = await import('./three-board.js');
+    if (token !== games3dToken || !$('#games-board-3d')) return;
+    games3dController = await module.mountChessboard3D(host, { fen, flipped, interactive: false });
+  } catch (error) { if (token === games3dToken) toast('Não foi possível carregar o tabuleiro 3D: ' + error.message); }
+}
+
 function renderExplorer() {
   const explorerPositions = state.explorerScopeColor === 'single'
     ? state.positions
@@ -909,7 +1123,9 @@ function renderExplorer() {
   state.boardFlipped = state.explorerFlipped;
   state.selectedSquare = state.explorerSelectedSquare; state.legalTargets = [...state.explorerLegalTargets]; state.hintArrow = state.explorerBlindSpot?.uci ?? null;
   state.lastMoveSquares = [...state.explorerLastMove];
-  const explorerBoardMarkup = boardMarkup(state.explorerFen, true, state.explorerAnimateMove === true);
+  const explorerBoardMarkup = studyBoardMode === '3d'
+    ? auxiliaryBoardControlsMarkup() + '<div class="study-board-3d" id="explorer-board-3d" aria-label="Tabuleiro tridimensional"></div>'
+    : auxiliaryBoardControlsMarkup() + boardMarkup(state.explorerFen, true, state.explorerAnimateMove === true);
   state.explorerAnimateMove = false;
   state.explorerNodes = [];
   state.explorerEdges = [];
@@ -931,8 +1147,17 @@ function renderExplorer() {
   const explorerTitle = collective
     ? (state.explorerScopeColor === 'w' ? 'Brancas' : 'Negras') + ' · ' + scopedRepertoires.length + ' repertório(s)'
     : active?.name ?? 'Repertório';
+  const previousExplorerHost = $('#explorer-board-3d');
   $('#view-root').innerHTML = scopeMarkup + '<div class="explorer-summary"><span>' + countUniqueExplorerPositions(graph) + ' posições cadastradas</span><span>' + transpositions + ' transposições reconhecidas</span><span>' + graph.roots.length + ' início(s) de partida</span></div>' + blindSpotPanelMarkup(collective) + '<div class="explorer-layout"><section class="card explorer-tree-card"><div class="card-top"><div><div class="eyebrow">ÁRVORE DE VARIANTES</div><strong>' + escapeHtml(explorerTitle) + '</strong></div><button type="button" class="icon-button" id="tree-expand-roots">Expandir uma camada</button></div><div class="explorer-tree-scroll">' + treeMarkup + '</div></section><section class="card board-card explorer-board-card"><div class="card-top"><span class="pill">' + (state.explorerOffBook ? 'FORA DO REPERTÓRIO' : 'POSIÇÃO SELECIONADA') + '</span><button type="button" class="stockfish-quick-toggle" id="stockfish-quick-toggle" aria-label="' + (['loading','analyzing'].includes(state.stockfish.status) ? 'Interromper Stockfish' : 'Ativar Stockfish') + '">' + (['loading','analyzing'].includes(state.stockfish.status) ? '■' : '▶') + ' <span>' + (['loading','analyzing'].includes(state.stockfish.status) ? 'Parar' : state.stockfish.result ? escapeHtml(state.stockfish.result.mate !== null && state.stockfish.result.mate !== undefined ? '#' + Math.abs(state.stockfish.result.mate) : ((state.stockfish.result.scoreCp > 0 ? '+' : '') + (state.stockfish.result.scoreCp / 100).toFixed(2))) : 'Stockfish') + '</span></button><span class="muted">' + escapeHtml(collective ? (state.explorerScopeColor === 'w' ? 'Brancas' : 'Pretas') : active?.color === 'b' ? 'Pretas' : active?.color === 'w' ? 'Brancas' : 'Ambas') + '</span></div>' + explorerBoardMarkup + '<div class="board-controls"><button class="icon-button" id="explorer-back" type="button">← Voltar</button><button class="icon-button" id="explorer-forward" type="button">Avançar →</button><button class="icon-button" id="explorer-flip" type="button">↻ Girar</button><button class="icon-button" id="explorer-start" type="button">⌂ Início</button></div><div class="explorer-move-feedback">' + (state.explorerBlindSpot ? 'Ponto cego: ' + escapeHtml(state.explorerBlindSpot.san) + ' é uma resposta popular que ainda não está cadastrada. A seta marca o lance no tabuleiro.' : (state.explorerOffBook ? 'Esse lance é legal, mas não encontrei uma continuação cadastrada a partir dele. Você pode continuar explorando livremente.' : state.explorerMatchedEdgeKeys.length ? 'Continuação encontrada: as linhas correspondentes estão destacadas na árvore.' : 'Faça um lance no tabuleiro para localizar automaticamente as linhas que continuam.')) + '</div><div id="explorer-position-stats" class="explorer-position-stats"></div><div class="explorer-fen"><span>FEN DA POSIÇÃO</span><code>' + escapeHtml(state.explorerFen) + '</code></div>' + stockfishPanelMarkup(state.explorerFen, 'Explorador', explorerPositions) + (collective ? '' : sharedTranspositionPanelMarkup()) + '</section></div>';
   bindStockfishPanel();
+  bindAuxiliaryBoardControls($('#view-root'), () => renderExplorer());
+  if (studyBoardMode === '3d') {
+    const freshHost = $('#explorer-board-3d');
+    if (previousExplorerHost && explorer3dController) {
+      freshHost?.replaceWith(previousExplorerHost);
+      explorer3dController.update({ fen: state.explorerFen, flipped: state.explorerFlipped, interactive: true });
+    } else if (freshHost) mountExplorer3d(freshHost, state.explorerFen, graph);
+  } else destroyExplorer3d();
   $('#explorer-scope-mode')?.addEventListener('change', event => {
     state.explorerScopeColor = event.target.value;
     state.explorerScopeIds = state.explorerScopeColor === 'single' ? [] : state.repertoires.filter(item => !item.archived && item.color === state.explorerScopeColor).map(item => item.id);
@@ -1100,6 +1325,7 @@ function renderExplorer() {
         if (promotion && !['q','r','b','n'].includes(promotion)) { toast('Promoção inválida.'); return; }
         const move = chess.move({ from: state.explorerSelectedSquare, to: square, ...(promotion ? { promotion } : {}) });
         if (move) {
+          playBoardSound(move, chess, boardSoundsEnabled);
           const uci = move.from + move.to + (move.promotion ?? '');
           const matches = findExplorerMoveEdges(graph, state.explorerFen, uci, state.explorerSelectedKey);
           const nextFen = chess.fen();
@@ -1353,9 +1579,17 @@ function renderRepertoire() {
 }
 async function renderStats() {
   const repertoireId = state.activeRepertoireId;
-  const positions = [...(state.studyCards ?? [])];
+  const availableRepertoires = (state.repertoires ?? []).filter(item => !item.archived);
+  const defaultIds = availableRepertoires.some(item => item.id === repertoireId) ? [repertoireId] : availableRepertoires.map(item => item.id);
+  const selectedIds = Array.isArray(state.statsRepertoireIds)
+    ? state.statsRepertoireIds.filter(id => availableRepertoires.some(item => String(item.id) === String(id)))
+    : defaultIds;
+  const selectedSet = new Set(selectedIds.map(String));
+  const allPositions = state.allPositions ?? state.positions ?? [];
+  const selectedPositions = allPositions.filter(position => selectedSet.has(String(position.repertoireId ?? LEGACY_REPERTOIRE_ID)));
+  const positions = flattenStudyCards(selectedPositions);
   const period = [7, 30, 90].includes(state.statsPeriod) ? state.statsPeriod : 30;
-  $('#view-root').innerHTML = '<div class="empty-state"><div class="empty-icon">▥</div><h2>Preparando seu painel…</h2><p>Reunindo seu histórico de revisões deste repertório.</p></div>';
+  $('#view-root').innerHTML = '<div class="empty-state"><div class="empty-icon">▥</div><h2>Preparando seu painel…</h2><p>Reunindo o histórico dos repertórios selecionados.</p></div>';
   let allReviews;
   try { allReviews = await getAllReviews(); }
   catch (error) {
@@ -1364,6 +1598,10 @@ async function renderStats() {
   }
   if (state.view !== 'stats' || state.activeRepertoireId !== repertoireId) return;
   const stats = buildPerformanceStats(positions, allReviews, { now: new Date(), days: period });
+  const selectedGameResults = state.gameAnalysis.results?.length
+    ? analyzeLichessGames(state.gameAnalysis.results, state.repertoires, allPositions, state.gameAnalysis.username, { repertoireIds: selectedIds })
+    : [];
+  const lichess = buildLichessPerformanceStats(selectedGameResults);
   const ratingTotal = stats.ratings.again + stats.ratings.hard + stats.ratings.good + stats.ratings.easy;
   const percent = value => ratingTotal ? Math.round(value / ratingTotal * 100) : 0;
   const maxDaily = Math.max(1, ...stats.daily.map(item => item.count));
@@ -1378,7 +1616,7 @@ async function renderStats() {
     : '<p class="hint">As aberturas aparecerão aqui conforme você importar e revisar posições.</p>';
   const hardestRows = stats.hardestPositions.length
     ? stats.hardestPositions.map(item => '<div class="performance-list-row"><div><strong>' + escapeHtml(item.opening) + '</strong><small>Posição ' + escapeHtml(item.ply ?? '—') + (item.moveSan ? ' · Lance ' + escapeHtml(item.moveSan) : '') + ' · ' + item.reviews + ' revisões</small></div><span class="performance-lapse">' + item.lapses + ' ' + (item.lapses === 1 ? 'lapso' : 'lapsos') + '</span></div>').join('')
-    : '<p class="hint">Ainda não há lapsos registrados neste repertório. Continue treinando para identificar as posições mais difíceis.</p>';
+    : '<p class="hint">Ainda não há lapsos registrados nos repertórios selecionados.</p>';
   const upcomingRows = [
     ['Vencidas ou disponíveis agora', stats.upcoming.overdue],
     ['Próximos 7 dias', stats.upcoming.next7Days],
@@ -1391,25 +1629,39 @@ async function renderStats() {
   const ratingRows = [['De novo',stats.ratings.again,'again'],['Difícil',stats.ratings.hard,'hard'],['Bom',stats.ratings.good,'good'],['Fácil',stats.ratings.easy,'easy']].map(item =>
     '<div class="rating-distribution-row"><div><span>' + item[0] + '</span><strong>' + item[1] + ' · ' + percent(item[1]) + '%</strong></div><div class="rating-distribution-track"><span class="rating-segment-' + item[2] + '" style="width:' + percent(item[1]) + '%"></span></div></div>'
   ).join('');
+  const repertoireFilters = availableRepertoires.map(item =>
+    '<label class="stats-repertoire-option"><input type="checkbox" data-stats-repertoire="' + escapeHtml(item.id) + '" ' + (selectedSet.has(String(item.id)) ? 'checked' : '') + '><span>' + escapeHtml(item.name) + '</span><small>' + (item.color === 'w' ? 'Brancas' : item.color === 'b' ? 'Negras' : 'Ambos') + '</small></label>'
+  ).join('');
+  const openingPerformanceRows = (items, empty) => items.length
+    ? items.map(item => '<div class="performance-list-row"><div><strong>' + escapeHtml(item.name) + '</strong><small>' + item.games + ' partidas · ' + item.wins + 'V ' + item.draws + 'E ' + item.losses + 'D</small></div><span class="performance-lapse">' + item.scorePercent + '%</span></div>').join('')
+    : '<p class="hint">' + empty + '</p>';
+  const colorRows = lichess.byColor.map(item => '<div class="performance-list-row"><div><strong>' + (item.color === 'w' ? 'Com Brancas' : 'Com Negras') + '</strong><small>' + item.games + ' partidas · ' + item.wins + 'V ' + item.draws + 'E ' + item.losses + 'D</small></div><span class="performance-lapse">' + (item.scorePercent === null ? '—' : item.scorePercent + '%') + '</span></div>').join('');
+  const gameStatsMarkup = lichess.applicableGames
+    ? '<div class="stat-grid performance-kpis"><div class="stat-card"><span>APROVEITAMENTO</span><strong>' + lichess.scorePercent + '%</strong><small>' + lichess.wins + ' vitórias · ' + lichess.draws + ' empates · ' + lichess.losses + ' derrotas</small></div><div class="stat-card"><span>PREPARAÇÃO SEGUIDA</span><strong>' + lichess.coveragePercent + '%</strong><small>' + lichess.covered + ' de ' + lichess.applicableGames + ' partidas comparáveis</small></div><div class="stat-card"><span>ATÉ O PRIMEIRO DESVIO</span><strong>' + (lichess.averageMovesToFirstDeviation ?? '—') + '</strong><small>Média do número do lance, quando houve desvio</small></div><div class="stat-card"><span>SEUS PRÓPRIOS DESVIOS</span><strong>' + lichess.playerDeviations + '</strong><small>Média até seu desvio: ' + (lichess.averageMovesToPlayerDeviation ?? '—') + ' lances</small></div></div><div class="performance-two-columns"><section class="card performance-section"><div class="eyebrow">MELHORES ABERTURAS/DEFESAS</div><h2>Maior aproveitamento</h2><div class="performance-list">' + openingPerformanceRows(lichess.bestOpenings, 'São necessárias pelo menos duas partidas concluídas por abertura.') + '</div></section><section class="card performance-section"><div class="eyebrow">PONTOS A MELHORAR</div><h2>Menor aproveitamento</h2><div class="performance-list">' + openingPerformanceRows(lichess.worstOpenings, 'Ainda não há amostras suficientes para comparar.') + '</div></section></div><section class="card performance-section"><div class="eyebrow">DESEMPENHO POR COR</div><h2>Brancas e Negras</h2><div class="performance-list">' + colorRows + '</div></section><p class="hint">Base: ' + lichess.applicableGames + ' partidas concluídas e comparáveis entre as ' + lichess.totalGames + ' analisadas nesta sessão. Partidas sem repertório correspondente ou sem resultado final ficam fora do aproveitamento. As classificações por abertura exigem ao menos duas partidas concluídas.</p>'
+    : '<section class="card performance-section"><div class="eyebrow">LICHESS · PARTIDAS REAIS</div><h2>Transforme suas partidas em estatísticas</h2><p class="hint">' + (lichess.totalGames ? 'As partidas carregadas ainda não têm resultados concluídos e comparáveis com seus repertórios.' : 'Analise suas partidas na tela Partidas para descobrir seu aproveitamento por abertura, fidelidade à preparação e momento dos desvios.') + '</p><button type="button" class="button" data-stats-open-games>Ir para Partidas</button></section>';
   const html = [
-    '<div class="performance-intro"><div><div class="eyebrow">VISÃO GERAL DO REPERTÓRIO</div><p>Seu progresso é calculado a partir das revisões registradas, sem alterar os agendamentos FSRS.</p></div><div class="performance-period" role="group" aria-label="Período do gráfico">' + periodButtons + '</div></div>',
-    '<div class="stat-grid performance-kpis">',
-    '<div class="stat-card"><span>CARDS DE LANCES</span><strong>' + stats.totalPositions + '</strong><small>' + stats.newPositions + ' novos · ' + stats.reviewedPositions + ' já revisados</small></div>',
-    '<div class="stat-card"><span>REVISÕES REGISTRADAS</span><strong>' + stats.totalReviews + '</strong><small>Histórico deste repertório</small></div>',
-    '<div class="stat-card"><span>RECUPERAÇÃO BEM-SUCEDIDA</span><strong>' + recall + '</strong><small>' + stats.successfulReviews + ' de ' + ratingTotal + ' avaliações sem “De novo”</small></div>',
-    '<div class="stat-card"><span>LAPSOS REGISTRADOS</span><strong>' + positions.reduce((sum, item) => sum + (Number(item.lapses) || 0), 0) + '</strong><small>Cards avaliados como “De novo”</small></div></div>',
-    '<div class="performance-section card"><div class="performance-section-heading"><div><div class="eyebrow">RITMO DE ESTUDO</div><h2>Revisões por dia</h2></div><span class="muted">' + period + ' dias</span></div><div class="performance-chart" role="img" aria-label="Quantidade de revisões por dia nos últimos ' + period + ' dias">' + chart + '</div><p class="hint">Cada barra representa a quantidade de avaliações salvas naquele dia. Dias sem barra tiveram zero revisões.</p></div>',
-    '<div class="performance-two-columns"><section class="card performance-section"><div class="eyebrow">COMO VOCÊ RECUPERA</div><h2>Distribuição das avaliações</h2><div class="rating-distribution">' + ratingRows + '</div><p class="hint">Difícil, Bom e Fácil contam como recuperação bem-sucedida; De novo conta como lapso. Isso descreve suas avaliações, não uma medição independente da memória.</p></section>',
-    '<section class="card performance-section"><div class="eyebrow">CALENDÁRIO FSRS</div><h2>Próximas revisões</h2><div class="performance-list">' + upcomingRows + '</div><p class="hint">O calendário mostra os vencimentos atuais dos cartões, sem recalcular nem modificar os intervalos.</p></section></div>',
-    '<div class="performance-two-columns"><section class="card performance-section"><div class="eyebrow">PONTOS DE ATENÇÃO</div><h2>Cards com mais lapsos</h2><div class="performance-list">' + hardestRows + '</div></section>',
-    '<section class="card performance-section"><div class="eyebrow">VISÃO POR ABERTURA</div><h2>Onde estão os lapsos</h2><div class="performance-list">' + openingRows + '</div></section></div>',
-    '<div class="card performance-section performance-privacy"><div class="eyebrow">DADOS E PRIVACIDADE</div><p class="hint">O histórico fica no IndexedDB deste navegador. O painel apenas lê os dados existentes; exporte um backup para proteger ou transferir seu repertório.</p><div class="performance-actions"><button class="button" id="export-backup">Exportar backup JSON</button><button class="button button-quiet" id="import-backup">Restaurar backup</button><input type="file" id="backup-file" accept=".json,application/json" hidden></div></div>'
+    '<section class="card performance-section stats-repertoire-filter"><div class="performance-section-heading"><div><div class="eyebrow">ESCOPO DAS ESTATÍSTICAS</div><h2>Quais repertórios analisar?</h2></div><span class="muted">' + selectedIds.length + ' selecionado(s)</span></div><div class="stats-repertoire-options">' + (repertoireFilters || '<p class="hint">Nenhum repertório ativo.</p>') + '</div><div class="performance-period"><button type="button" data-stats-select="all">Selecionar todos</button><button type="button" data-stats-select="active">Somente atual</button><button type="button" data-stats-select="none">Limpar seleção</button></div></section>',
+    '<div class="performance-intro"><div><div class="eyebrow">VISÃO GERAL DOS REPERTÓRIOS</div><p>Consolidado de ' + selectedIds.length + ' repertório(s). O histórico FSRS é apenas consultado; os agendamentos não são alterados.</p></div><div class="performance-period" role="group" aria-label="Período do gráfico">' + periodButtons + '</div></div>',
+    '<div class="stat-grid performance-kpis"><div class="stat-card"><span>CARDS DE LANCES</span><strong>' + stats.totalPositions + '</strong><small>' + stats.newPositions + ' novos · ' + stats.reviewedPositions + ' já revisados</small></div><div class="stat-card"><span>REVISÕES REGISTRADAS</span><strong>' + stats.totalReviews + '</strong><small>Histórico dos repertórios selecionados</small></div><div class="stat-card"><span>RECUPERAÇÃO BEM-SUCEDIDA</span><strong>' + recall + '</strong><small>' + stats.successfulReviews + ' de ' + ratingTotal + ' avaliações sem “De novo”</small></div><div class="stat-card"><span>LAPSOS REGISTRADOS</span><strong>' + positions.reduce((sum, item) => sum + (Number(item.lapses) || 0), 0) + '</strong><small>Cards avaliados como “De novo”</small></div></div>',
+    '<div class="performance-section card"><div class="performance-section-heading"><div><div class="eyebrow">RITMO DE ESTUDO</div><h2>Revisões por dia</h2></div><span class="muted">' + period + ' dias</span></div><div class="performance-chart" role="img" aria-label="Quantidade de revisões por dia nos últimos ' + period + ' dias">' + chart + '</div><p class="hint">Cada barra representa a quantidade de avaliações salvas naquele dia.</p></div>',
+    '<div class="performance-two-columns"><section class="card performance-section"><div class="eyebrow">COMO VOCÊ RECUPERA</div><h2>Distribuição das avaliações</h2><div class="rating-distribution">' + ratingRows + '</div><p class="hint">Difícil, Bom e Fácil contam como recuperação bem-sucedida; De novo conta como lapso. Isso descreve suas avaliações, não uma medição independente da memória.</p></section><section class="card performance-section"><div class="eyebrow">CALENDÁRIO FSRS</div><h2>Próximas revisões</h2><div class="performance-list">' + upcomingRows + '</div><p class="hint">Vencimentos atuais, sem recalcular intervalos.</p></section></div>',
+    '<div class="performance-two-columns"><section class="card performance-section"><div class="eyebrow">PONTOS DE ATENÇÃO</div><h2>Cards com mais lapsos</h2><div class="performance-list">' + hardestRows + '</div></section><section class="card performance-section"><div class="eyebrow">VISÃO POR ABERTURA</div><h2>Onde estão os lapsos</h2><div class="performance-list">' + openingRows + '</div></section></div>',
+    '<section class="performance-section"><div class="performance-section-heading"><div><div class="eyebrow">LICHESS · DESEMPENHO NAS PARTIDAS</div><h2>Seu repertório na prática</h2></div><span class="muted">' + (lichess.totalGames ? lichess.totalGames + ' partidas carregadas' : 'Aguardando análise') + '</span></div>' + gameStatsMarkup + '</section>',
+    '<div class="card performance-section performance-privacy"><div class="eyebrow">DADOS E PRIVACIDADE</div><p class="hint">As estatísticas do repertório leem o IndexedDB local. As estatísticas Lichess usam somente as partidas já analisadas na tela Partidas (até 20, 50 ou 100 por consulta); não importam partidas nem alteram cards, FSRS, sincronização ou backups.</p><div class="performance-actions"><button class="button" id="export-backup">Exportar backup JSON</button><button class="button button-quiet" id="import-backup">Restaurar backup</button><input type="file" id="backup-file" accept=".json,application/json" hidden></div></div>'
   ].join('');
   $('#view-root').innerHTML = html;
-  $('#view-root').querySelectorAll('[data-stats-period]').forEach(button => button.addEventListener('click', () => {
-    state.statsPeriod = Number(button.dataset.statsPeriod);
+  $('#view-root').querySelectorAll('[data-stats-period]').forEach(button => button.addEventListener('click', () => { state.statsPeriod = Number(button.dataset.statsPeriod); renderStats(); }));
+  $('#view-root').querySelectorAll('[data-stats-repertoire]').forEach(input => input.addEventListener('change', () => {
+    state.statsRepertoireIds = [...$('#view-root').querySelectorAll('[data-stats-repertoire]:checked')].map(item => item.dataset.statsRepertoire);
     renderStats();
   }));
+  $('#view-root').querySelectorAll('[data-stats-select]').forEach(button => button.addEventListener('click', () => {
+    const mode = button.dataset.statsSelect;
+    state.statsRepertoireIds = mode === 'all' ? availableRepertoires.map(item => item.id)
+      : mode === 'active' ? defaultIds : [];
+    renderStats();
+  }));
+  $('[data-stats-open-games]')?.addEventListener('click', () => { state.view = 'games'; render(); });
   $('#export-backup').addEventListener('click', async()=>{const data=await exportData();downloadBlob(JSON.stringify(data,null,2),'repertorio-backup.json','application/json');});
   $('#import-backup').addEventListener('click',()=>$('#backup-file').click());
   $('#backup-file').addEventListener('change',async e=>{try{if(e.target.files[0]){await importData(JSON.parse(await e.target.files[0].text()));await loadPositions();renderStats();toast('Backup restaurado.');}}catch(err){toast(err.message);}finally{e.target.value='';}});
@@ -1441,13 +1693,32 @@ function renderGamesAnalysis() {
         : '<div class="game-analysis-detail"><span>Não foi possível comparar esta partida com um repertório ativo da cor correspondente.</span></div>';
     const link = item.url ? '<a class="game-analysis-link" href="' + escapeHtml(item.url) + '" target="_blank" rel="noopener noreferrer">Abrir partida ↗</a>' : '';
     const movePicker = item.moves?.length ? '<details class="game-move-picker"><summary>Escolher posição para analisar · ' + item.moves.length + ' lances</summary><div class="game-move-picker-list">' + item.moves.map((move, index) => '<button type="button" data-game-index="' + analysis.results.indexOf(item) + '" data-move-color="' + move.color + '" data-stockfish-game-fen="' + escapeHtml(move.before) + '" data-stockfish-game-label="' + escapeHtml(item.opponent + ' · ' + (move.moveNumber ?? Math.ceil((index + 1) / 2)) + (move.color === 'w' ? '. ' : '... ') + move.san) + '">' + (move.moveNumber ?? Math.ceil((index + 1) / 2)) + (move.color === 'w' ? '. ' : '... ') + escapeHtml(move.san) + '</button>').join('') + '</div></details>' : '';
-    return '<article class="game-analysis-row"><div class="game-analysis-row-top"><div><strong>' + escapeHtml(item.opponent) + '</strong><small>' + escapeHtml(date) + ' · ' + side + ' · ' + escapeHtml(item.result) + '</small></div>' + result + '</div>' + deviation + movePicker + '<div class="game-analysis-row-footer">' + escapeHtml(item.event) + link + '</div></article>';
+    const boardButton = '<button type="button" class="icon-button" data-open-game-board="' + analysis.results.indexOf(item) + '">Ver tabuleiro</button>';
+    return '<article class="game-analysis-row"><div class="game-analysis-row-top"><div><strong>' + escapeHtml(item.opponent) + '</strong><small>' + escapeHtml(date) + ' · ' + side + ' · ' + escapeHtml(item.result) + '</small></div>' + result + '</div>' + deviation + boardButton + movePicker + '<div class="game-analysis-row-footer">' + escapeHtml(item.event) + link + '</div></article>';
   }).join('');
+  const gapReport = analysis.status === 'done'
+    ? findGameRepertoireGaps(analysis.results, state.repertoires, state.allPositions ?? [], analysis.username)
+    : { missingCards: [], noContinuations: [] };
+  const gapRows = (items, label) => items.length
+    ? '<div class="game-gap-list">' + items.slice(0, 12).map(item =>
+        '<article class="game-gap-row"><div><strong>' + escapeHtml(item.moveNumber + (item.color === 'w' ? '. ' : '... ') + item.san) + '</strong><small>' + escapeHtml(item.line.join(' ')) + '</small><small>' + item.games + (item.games === 1 ? ' partida' : ' partidas') + (item.opponents.length ? ' · ' + item.opponents.length + ' adversário(s)' : '') + '</small></div><span>' + label + '</span></article>'
+      ).join('') + '</div>'
+    : '<p class="game-gap-empty">Nenhum caso identificado nesta amostra.</p>';
+  const gapsMarkup = analysis.status === 'done' && analysis.results.length
+    ? '<section class="card game-gaps-panel"><div class="eyebrow">OPORTUNIDADES DE PREPARAÇÃO</div><h3>Lances adversários que merecem atenção</h3><p>As ocorrências são agrupadas por posição e lance. A contagem mostra em quantas partidas da amostra esse cenário apareceu.</p><div class="game-gap-section"><strong>Posições sem card</strong><small>O adversário jogou e não existe uma posição cadastrada para sua resposta.</small>' + gapRows(gapReport.missingCards, 'Sem card') + '</div><div class="game-gap-section"><strong>Cards sem continuação</strong><small>A posição existe no repertório, mas não há lance seu preparado depois da resposta adversária.</small>' + gapRows(gapReport.noContinuations, 'Sem lance seguinte') + '</div></section>'
+    : '';
   const resultsMarkup = analysis.status === 'done'
     ? (analysis.results.length
-      ? '<div class="game-analysis-summary"><div><strong>' + analysis.results.length + '</strong><small>partidas analisadas</small></div><div><strong>' + counts.deviations + '</strong><small>com desvio</small></div><div><strong>' + counts.covered + '</strong><small>seguiram o repertório</small></div><div><strong>' + counts.unavailable + '</strong><small>sem comparação</small></div></div><div class="game-analysis-results">' + rows + '</div>'
+      ? '<div class="game-analysis-summary"><div><strong>' + analysis.results.length + '</strong><small>partidas analisadas</small></div><div><strong>' + counts.deviations + '</strong><small>com desvio</small></div><div><strong>' + counts.covered + '</strong><small>seguiram o repertório</small></div><div><strong>' + counts.unavailable + '</strong><small>sem comparação</small></div></div>' + gapsMarkup + '<div class="game-analysis-results">' + rows + '</div>'
       : '<p class="hint">Nenhuma partida recente de xadrez padrão foi encontrada para esta conta.</p>')
     : '';
+  const selectedGame = analysis.results[selectedGameBoardIndex];
+  if (selectedGame) { state.boardFlipped = selectedGame.playerColor === 'b'; state.lastMoveSquares = selectedGamePly > 0 ? [selectedGame.moves[selectedGamePly - 1]?.uci?.slice(0,2), selectedGame.moves[selectedGamePly - 1]?.uci?.slice(2,4)].filter(Boolean) : []; }
+  const selectedGameFen = selectedGame
+    ? (selectedGamePly > 0 ? selectedGame.moves?.[selectedGamePly - 1]?.after : new Chess().fen()) || new Chess().fen()
+    : '';
+  const gameBoardMarkup = selectedGame ? '<section class="card board-card game-review-board"><div class="card-top"><strong>Tabuleiro da partida · ' + escapeHtml(selectedGame.opponent) + '</strong><span class="muted">' + selectedGamePly + ' / ' + (selectedGame.moves?.length ?? 0) + ' lances</span></div>' + auxiliaryBoardControlsMarkup() + (studyBoardMode === '3d' ? '<div class="study-board-3d" id="games-board-3d" aria-label="Tabuleiro da partida em 3D"></div>' : boardMarkup(selectedGameFen, false, selectedGamePly > 0)) + '<div class="board-controls"><button type="button" id="game-board-back" ' + (selectedGamePly <= 0 ? 'disabled' : '') + '>← Lance anterior</button><button type="button" id="game-board-forward" ' + (selectedGamePly >= (selectedGame.moves?.length ?? 0) ? 'disabled' : '') + '>Próximo lance →</button><button type="button" id="game-board-start">⌂ Início</button></div><p class="muted">' + escapeHtml(selectedGamePly ? selectedGame.moves[selectedGamePly - 1]?.san ?? '' : 'Posição inicial') + '</p></section>' : '';
+  const previousGamesHost = $('#games-board-3d');
   $('#view-root').innerHTML =
     '<section class="card game-analysis-intro"><div class="eyebrow">LICHESS · ANÁLISE DE PARTIDAS</div><h2>Seu repertório na prática.</h2><p>Compare suas partidas recentes com os repertórios ativos. A análise identifica o primeiro lance em que você ou o adversário saiu da preparação.</p>' +
     '<div class="game-analysis-controls game-analysis-account-controls"><label for="game-analysis-username">USUÁRIO DA LICHESS</label><input id="game-analysis-username" type="text" maxlength="30" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Sua conta conectada" value="' + escapeHtml(analysis.targetUsername) + '"><label for="game-analysis-limit">PARTIDAS RECENTES</label><select id="game-analysis-limit"><option value="20" ' + (analysis.limit === 20 ? 'selected' : '') + '>20 partidas</option><option value="50" ' + (analysis.limit === 50 ? 'selected' : '') + '>50 partidas</option><option value="100" ' + (analysis.limit === 100 ? 'selected' : '') + '>100 partidas</option></select><button class="button" id="run-game-analysis" ' + (!connected || analysis.busy ? 'disabled' : '') + '> ' + (analysis.busy ? 'Analisando…' : 'Analisar partidas') + '</button></div>' +
@@ -1456,10 +1727,39 @@ function renderGamesAnalysis() {
     (analysis.username ? '<p class="game-analysis-notice">Partidas de: <strong>' + escapeHtml(analysis.username) + '</strong></p>' : '') +
     (analysis.error ? '<p class="game-analysis-error">' + escapeHtml(analysis.error) + '</p>' : '') +
     '</section>' +
-    (state.stockfish.fen ? stockfishPanelMarkup(state.stockfish.fen, state.stockfish.label, state.stockfish.comparisonPositions) : '') +
+    gameBoardMarkup + (state.stockfish.fen ? stockfishPanelMarkup(state.stockfish.fen, state.stockfish.label, state.stockfish.comparisonPositions) : '') +
     (analysis.busy ? '<div class="empty-state"><div class="empty-icon">♟</div><h2>Analisando suas partidas…</h2><p>Buscando os jogos na Lichess e comparando os lances com seus repertórios.</p></div>' : resultsMarkup) +
     (analysis.status === 'done' && analysis.results.length ? '<p class="game-analysis-footnote">A análise para no primeiro desvio de cada partida. Sair do repertório não significa necessariamente cometer um erro: significa apenas que a partida deixou a preparação cadastrada.</p>' : '');
   bindStockfishPanel();
+  bindAuxiliaryBoardControls($('#view-root'), () => renderGamesAnalysis());
+  if (selectedGame && studyBoardMode === '3d') {
+    const freshHost = $('#games-board-3d');
+    if (previousGamesHost && games3dController) {
+      freshHost?.replaceWith(previousGamesHost);
+      games3dController.update({ fen: selectedGameFen, flipped: selectedGame.playerColor === 'b', interactive: false });
+    } else if (freshHost) mountGames3d(freshHost, selectedGameFen, selectedGame.playerColor === 'b');
+  } else destroyGames3d();
+  $('#game-board-back')?.addEventListener('click', () => { selectedGamePly = Math.max(0, selectedGamePly - 1); renderGamesAnalysis(); });
+  $('#game-board-forward')?.addEventListener('click', () => {
+    const move = selectedGame?.moves?.[selectedGamePly];
+    if (!move) return;
+    const game = new Chess(move.before);
+    const played = game.move({ from: move.uci.slice(0,2), to: move.uci.slice(2,4), ...(move.uci.length > 4 ? { promotion: move.uci[4] } : {}) });
+    if (played) playBoardSound(played, game, boardSoundsEnabled);
+    if (studyBoardMode === '3d' && games3dController && played) {
+      const transition = { fromFen: move.before, move: { from: played.from, to: played.to, promotion: played.promotion } };
+      games3dController.playTransitions([transition], move.after).then(() => {
+        if (selectedGameBoardIndex === Number(analysis.results.indexOf(selectedGame))) {
+          selectedGamePly = Math.min(selectedGame.moves.length, selectedGamePly + 1);
+          renderGamesAnalysis();
+        }
+      }).catch(() => toast('Não foi possível animar este lance da partida.'));
+      return;
+    }
+    selectedGamePly = Math.min(selectedGame.moves.length, selectedGamePly + 1);
+    renderGamesAnalysis();
+  });
+  $('#game-board-start')?.addEventListener('click', () => { selectedGamePly = 0; renderGamesAnalysis(); });
   $('#view-root').querySelectorAll('[data-stockfish-game-fen]').forEach(button => button.addEventListener('click', () => {
     const game = state.gameAnalysis.results[Number(button.dataset.gameIndex)];
     const moveColor = button.dataset.moveColor;
@@ -1471,7 +1771,8 @@ function renderGamesAnalysis() {
       : [];
     runStockfishAnalysis(button.dataset.stockfishGameFen, button.dataset.stockfishGameLabel, comparisonPositions);
   }));
-  $('#game-analysis-username')?.addEventListener('input', event => {
+  $('#view-root').querySelectorAll('[data-open-game-board]').forEach(button => button.addEventListener('click', () => { selectedGameBoardIndex = Number(button.dataset.openGameBoard); selectedGamePly = 0; renderGamesAnalysis(); $('#games-board-3d, #interactive-board')?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }));
+    $('#game-analysis-username')?.addEventListener('input', event => {
     state.gameAnalysis.targetUsername = event.target.value.trim();
   });
   $('#game-analysis-limit')?.addEventListener('change', event => {
@@ -1585,6 +1886,9 @@ function renderWorkspaceRails() {
   }
 }
 function render() {
+  if (state.view !== 'study') destroyStudy3dBoard();
+  if (state.view !== 'explorer') destroyExplorer3d();
+  if (state.view !== 'games') destroyGames3d();
   document.querySelectorAll('.nav-item').forEach(btn=>btn.classList.toggle('active',btn.dataset.view===state.view));
   const config={study:['TREINO DIÁRIO','Hora de jogar.','Recupere as posições do seu repertório.',renderStudy],repertoire:['SEU BANCO DE POSIÇÕES','Seu repertório.','As posições importadas e suas respostas esperadas.',renderRepertoire],explorer:['EXPLORADOR DE REPERTÓRIO','Explore suas variantes.','Navegue pelos lances, comentários e posições transpostas.',renderExplorer],stats:['ACOMPANHAMENTO','Consistência vence.','Acompanhe suas revisões e cuide dos seus dados.',renderStats],games:['ANÁLISE DE PARTIDAS','O repertório na prática.','Compare suas partidas recentes com as linhas que você preparou.',renderGamesAnalysis]}[state.view];
   $('#section-kicker').textContent=config[0];$('#page-title').textContent=config[1];$('#page-subtitle').textContent=config[2];config[3]();
@@ -1785,7 +2089,10 @@ async function runCloudSync() {
       describeSync('Posições', details.positions) + ' | ' +
       describeSync('Revisões', details.reviews);
     await loadPositions({ preserveExplorer: true });
-    render();
+    // A sincronização pode atualizar metadados/FSRS sem alterar a posição exibida.
+    // Preserve a cena WebGL no treino 3D; só redesenhe as peças se a FEN realmente mudou.
+    if (state.view === 'study' && studyBoardMode === '3d' && state.current) renderStudy({ preserve3d: true });
+    else render();
   } catch (error) {
     cloudStatus.textContent = 'Falha na sincronização: ' + error.message;
   } finally {

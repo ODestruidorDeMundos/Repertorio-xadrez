@@ -139,4 +139,22 @@ describe('Lichess game repertoire analysis', () => {
     expect(games[0].id).toBe('standard1');
   });
 
+  it('can scope the comparison to a user-selected subset of repertoires', () => {
+    const game = makeGame('player', ['e4', 'e5', 'Nf3']);
+    const positions = [
+      position('white-main', game.moves[0].before, game.moves[0].uci, 'e4'),
+      position('white-main', game.moves[2].before, game.moves[2].uci, 'Nf3'),
+      position('white-alt', game.moves[0].before, 'd2d4', 'd4')
+    ];
+    const repertoires = [
+      { id: 'white-main', name: 'Principal', color: 'w' },
+      { id: 'white-alt', name: 'Alternativo', color: 'w' }
+    ];
+    const [all] = analyzeLichessGames([game], repertoires, positions, 'player');
+    const [selected] = analyzeLichessGames([game], repertoires, positions, 'player', { repertoireIds: ['white-alt'] });
+    expect(all.status).toBe('covered');
+    expect(selected.status).toBe('deviation');
+    expect(selected.deviation.actor).toBe('player');
+  });
+
 });

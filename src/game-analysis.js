@@ -44,6 +44,8 @@ function gameIdentity(game, playerColor) {
     event: headers.Event ?? 'Partida Lichess',
     opponent: opponent || 'Adversário desconhecido',
     result: playerResult,
+    opening: headers.Opening ?? (headers.ECO ? 'Abertura ' + headers.ECO : 'Sem classificação'),
+    headers,
     playerColor,
     moves: game.moves ?? []
   };
@@ -80,7 +82,8 @@ export function parseLichessPgnGames(source) {
  * Compare the first deviation in each game against every active repertoire
  * applicable to the player's color. The analysis is read-only.
  */
-export function analyzeLichessGames(games, repertoires, positions, username) {
+export function analyzeLichessGames(games, repertoires, positions, username, { repertoireIds = null } = {}) {
+  const selectedIds = Array.isArray(repertoireIds) ? new Set(repertoireIds.map(String)) : null;
   return (games ?? []).map(game => {
     const headers = game.headers ?? {};
     const playerColor = playerColorForGame(headers, username);
@@ -88,7 +91,7 @@ export function analyzeLichessGames(games, repertoires, positions, username) {
     if (!playerColor) return { ...identity, status: 'unknown-player' };
 
     const applicable = (repertoires ?? []).filter(repertoire =>
-      !repertoire.archived && (repertoire.color === playerColor || repertoire.color === 'both')
+      !repertoire.archived && (!selectedIds || selectedIds.has(String(repertoire.id))) && (repertoire.color === playerColor || repertoire.color === 'both')
     );
     if (!applicable.length) return { ...identity, status: 'no-repertoire' };
 

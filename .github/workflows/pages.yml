@@ -1,4 +1,4 @@
-name: Publicar demo estável + prévias V4 e V5
+name: Publicar demo estável + prévias V4, V5 e V6 integrada
 
 on:
   push:
@@ -7,6 +7,7 @@ on:
       - feat/v3-fsrs-trainer
       - feat/v4-atomic-fsrs-review
       - feat/v5-multi-repertoire-explorer
+      - feat/v6-3d-chessboard-prototype
   workflow_dispatch:
 
 permissions:
@@ -43,6 +44,12 @@ jobs:
           ref: feat/v5-multi-repertoire-explorer
           path: v5-src
 
+      - name: Baixar aplicativo candidato da V6
+        uses: actions/checkout@v4
+        with:
+          ref: feat/v6-3d-chessboard-prototype
+          path: v6-src
+
       - name: Configurar GitHub Pages
         uses: actions/configure-pages@v5
 
@@ -56,6 +63,7 @@ jobs:
           npm ci --prefix main-src
           npm ci --prefix v4-src
           npm ci --prefix v5-src
+          npm ci --prefix v6-src
 
       - name: Executar testes da V4
         run: npm test --prefix v4-src
@@ -63,7 +71,10 @@ jobs:
       - name: Executar testes da V5
         run: npm test --prefix v5-src
 
-      - name: Compilar versão estável e prévias V4/V5
+      - name: Executar testes da V6
+        run: npm test --prefix v6-src
+
+      - name: Compilar versão estável e prévias V4/V5/V6
         env:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
@@ -75,11 +86,16 @@ jobs:
           cd ../v5-src
           npx vite build --base=/Repertorio-xadrez/v5-preview/
           node scripts/copy-stockfish.js
+          cd ../v6-src
+          npx vite build --base=/Repertorio-xadrez/v6-preview/
+          node scripts/copy-stockfish.js
           cd ..
-          mkdir -p site/v4-preview site/v5-preview
+          mkdir -p site/v4-preview site/v5-preview site/v6-preview site/v6-lab
           cp -a main-src/dist/. site/
           cp -a v4-src/dist/. site/v4-preview/
           cp -a v5-src/dist/. site/v5-preview/
+          cp -a v6-src/dist/. site/v6-preview/
+          cp -a v6-src/v6-prototype/. site/v6-lab/
 
       - name: Preparar artefato do Pages
         uses: actions/upload-pages-artifact@v3
