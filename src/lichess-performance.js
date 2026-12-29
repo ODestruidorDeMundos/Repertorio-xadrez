@@ -69,7 +69,7 @@ export function buildLichessPerformanceStats(results = []) {
     averageMovesToPlayerDeviation: average(ownDeviationPlies),
     byColor,
     byOpening,
-    bestOpenings: byOpening.filter(item => item.games >= 2 && item.scorePercent !== null).slice(0, 5),
-    worstOpenings: [...byOpening].filter(item => item.games >= 2 && item.scorePercent !== null).sort((a, b) => a.scorePercent - b.scorePercent || b.games - a.games).slice(0, 5)
+    bestOpenings: byOpening.filter(item => item.name !== 'Sem classificação' && item.games >= 2 && item.scorePercent !== null).slice(0, 5),
+    worstOpenings: [...byOpening].filter(item => item.name !== 'Sem classificação' && item.games >= 2 && item.scorePercent !== null).sort((a, b) => a.scorePercent - b.scorePercent || b.games - a.games).slice(0, 5)
   };
 }
