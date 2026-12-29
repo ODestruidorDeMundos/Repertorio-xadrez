@@ -336,7 +336,7 @@ function scheduleStudyPlayback(card, moves) {
       state.lastPlayedMoves = [move.san];
       state.lastMoveSquares = [move.from, move.to];
       renderStudy();
-      state.playbackTimer = setTimeout(step, studyBoardMode === '3d' ? 290 : 145);
+      state.playbackTimer = setTimeout(step, studyBoardMode === '3d' ? 290 : 310);
     } catch (error) {
       state.isPlayingLine = false; state.playbackTimer = null; state.boardFen = card.fen;
       renderStudy(); toast('Não foi possível reproduzir esta linha: ' + error.message);
