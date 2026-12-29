@@ -710,3 +710,12 @@ footer{background:#0d0f11;border-color:#292e33}
 }
 
 .stockfish-advantage{display:block;margin-top:4px;font-weight:600;color:var(--text-secondary,#64748b)}
+
+
+/* Seletor de aparência do tabuleiro no treino diário. */
+.study-board-mode{display:flex;align-items:center;justify-content:flex-end;gap:6px;padding:10px 12px 0;color:var(--muted);font-size:12px}
+.study-board-mode span{margin-right:auto}
+.study-board-mode button{border:1px solid var(--border,var(--line));border-radius:8px;padding:5px 12px;background:var(--surface-2,transparent);color:var(--text);font:inherit;cursor:pointer}
+.study-board-mode button.active{border-color:var(--accent,var(--gold));background:var(--accent-soft,rgba(180,148,91,.16));font-weight:700}
+.study-board-3d{width:100%;aspect-ratio:1;max-height:min(78vw,680px);min-height:300px;position:relative;overflow:hidden;border-radius:10px;touch-action:none;background:#20271f}
+.study-board-3d canvas{display:block;width:100%;height:100%;outline:none}
