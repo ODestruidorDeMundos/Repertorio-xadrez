@@ -37,6 +37,18 @@ describe('game repertoire gaps', () => {
     expect(gaps.noContinuations[0].san).toBe('e5');
   });
 
+  it('recognizes an opponent reply already recorded as a continuation but lacking the next player card', () => {
+    const played = game(['e4', 'e5', 'Nf3']);
+    const positions = [{
+      ...card('start', played.moves[0].before, [{ uci: 'e2e4', san: 'e4' }]),
+      continuations: [{ afterUci: 'e2e4', replyUci: 'e7e5', replySan: 'e5' }]
+    }];
+    const gaps = findGameRepertoireGaps([played], [{ id: 'rep', color: 'w' }], positions, 'me');
+    expect(gaps.missingCards).toHaveLength(0);
+    expect(gaps.noContinuations).toHaveLength(1);
+    expect(gaps.noContinuations[0].san).toBe('e5');
+  });
+
   it('ignores games without matching player color or selected repertoire', () => {
     const played = game(['e4', 'e5', 'Nf3']);
     expect(findGameRepertoireGaps([played], [{ id: 'other', color: 'b' }], [], 'me').missingCards).toHaveLength(0);
