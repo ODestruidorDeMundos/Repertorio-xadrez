@@ -314,13 +314,17 @@ function bindInteractiveBoard() {
 }
 function scheduleStudyPlayback(card, moves) {
   const sequence = [...moves];
-  const step = () => {
+  const step = async () => {
     if (!state.isPlayingLine || state.current?.cardId !== card.cardId) return;
     if (state.replayIndex >= sequence.length) {
       state.boardFen = card.fen;
       state.isPlayingLine = false;
       state.playbackTimer = null;
-      renderStudy();
+      if (studyBoardMode === '3d' && study3dController) {
+        study3dController.update({ fen: card.fen, interactive: !state.revealed });
+      } else {
+        renderStudy();
+      }
       const feedback = $('#feedback');
       if (feedback) feedback.textContent = 'Chegamos à posição ' + formatCardMoveNumbers(card) + '. Agora tente lembrar o lance do repertório.';
       return;
@@ -331,18 +335,27 @@ function scheduleStudyPlayback(card, moves) {
       const chess = new Chess(fromFen);
       const move = chess.move({ from: uci.slice(0,2), to: uci.slice(2,4), ...(uci.length > 4 ? { promotion: uci[4].toLowerCase() } : {}) });
       if (!move) throw new Error('Lance inválido na sequência');
-      study3dTransitions = [{ fromFen, move: { from: move.from, to: move.to, promotion: move.promotion } }];
+      const transition = { fromFen, move: { from: move.from, to: move.to, promotion: move.promotion } };
+      study3dTransitions = [transition];
       state.boardFen = chess.fen();
       state.lastPlayedMoves = [move.san];
       state.lastMoveSquares = [move.from, move.to];
-      renderStudy();
-      state.playbackTimer = setTimeout(step, studyBoardMode === '3d' ? 290 : 310);
+      if (studyBoardMode === '3d') {
+        if (!study3dController) throw new Error('O tabuleiro 3D ainda está sendo preparado. Tente novamente.');
+        await study3dController.playTransitions([transition], state.boardFen);
+      } else {
+        renderStudy();
+      }
+      if (!state.isPlayingLine || state.current?.cardId !== card.cardId) return;
+      state.playbackTimer = setTimeout(step, studyBoardMode === '3d' ? 70 : 310);
     } catch (error) {
       state.isPlayingLine = false; state.playbackTimer = null; state.boardFen = card.fen;
-      renderStudy(); toast('Não foi possível reproduzir esta linha: ' + error.message);
+      if (studyBoardMode === '3d' && study3dController) study3dController.update({ fen: card.fen, interactive: !state.revealed });
+      else renderStudy();
+      toast('Não foi possível reproduzir esta linha: ' + error.message);
     }
   };
-  state.playbackTimer = setTimeout(step, 90);
+  state.playbackTimer = setTimeout(step, studyBoardMode === '3d' ? 350 : 90);
 }
 function startLinePlayback() {
   const card = state.current;
