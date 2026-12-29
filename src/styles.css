@@ -723,3 +723,12 @@ footer{background:#0d0f11;border-color:#292e33}
 .study-board-mode button[data-board-sounds]{margin-left:8px;min-width:116px;font-size:11px}
 .study-board-mode button[data-board-sounds].active{border-color:var(--accent,var(--gold));color:var(--text)}
 @media(max-width:560px){.study-board-mode{gap:5px;flex-wrap:wrap}.study-board-mode button[data-board-sounds]{margin-left:0;min-width:104px}}
+
+
+/* Multi-repertoire and real-game statistics. */
+.stats-repertoire-filter { margin-bottom: 18px; }
+.stats-repertoire-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 8px; margin: 14px 0; }
+.stats-repertoire-option { display: flex; align-items: center; gap: 9px; min-width: 0; padding: 10px 12px; border: 1px solid var(--line, rgba(255,255,255,.12)); border-radius: 10px; cursor: pointer; }
+.stats-repertoire-option input { accent-color: var(--accent, #b8c99a); }
+.stats-repertoire-option span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
+.stats-repertoire-option small { color: var(--muted); }
