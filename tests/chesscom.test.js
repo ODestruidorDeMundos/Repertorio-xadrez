@@ -12,7 +12,7 @@ function pgn(username = 'Target', opponent = 'Rival') {
     '[Result "1-0"]',
     '',
     '1. e4 e5 1-0'
-  ].join('\\n');
+  ].join('\n');
 }
 
 describe('Chess.com public games', () => {
