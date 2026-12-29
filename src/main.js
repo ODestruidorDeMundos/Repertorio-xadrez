@@ -19,6 +19,7 @@ import { findExpansionSuggestions, mergeExpansionSuggestion } from './expansion-
 import { selectExplorerPositions, aggregateExplorerPositions } from './explorer-scope.js';
 import { analyzeStockfishPosition, stopStockfishAnalysis, describeStockfishEvaluation } from './stockfish.js';
 import { readStudyBoardMode, writeStudyBoardMode } from './board-mode.js';
+import { planCardIntro } from './card-intro.js';
 
 const $ = selector => document.querySelector(selector);
 const state = { view: 'study', positions: [], studyCards: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, explorerScopeColor: 'single', explorerScopeIds: [], lastRatedReview: null, gameAnalysis: { status: 'idle', busy: false, limit: 50, username: '', targetUsername: '', results: [], error: '' }, stockfish: { status: 'idle', fen: '', label: '', depth: 14, result: null, progress: null, error: '', panelOpen: false, comparisonPositions: null } };
@@ -27,6 +28,8 @@ let studyBoardMode = readStudyBoardMode();
 let study3dController = null;
 let study3dLoadToken = 0;
 let study3dTransitions = [];
+let studyIntroCardId = null;
+let studyIntroPreviousCard = null;
 
 function toast(message) {
   const el = $('#toast'); el.textContent = message; el.classList.add('show');
@@ -309,44 +312,49 @@ function bindInteractiveBoard() {
     });
   });
 }
-function startLinePlayback() {
-  const card = state.current;
-  if (!card?.replayMoves?.length || !card.replayStartFen || state.isPlayingLine) return;
-  if (state.playbackTimer) clearTimeout(state.playbackTimer);
-  state.isPlayingLine = true;
-  state.replayIndex = 0;
-  state.boardFen = card.replayStartFen;
-  state.lastPlayedMoves = [];
-  state.lastMoveSquares = [];
-  renderStudy();
+function scheduleStudyPlayback(card, moves) {
+  const sequence = [...moves];
   const step = () => {
-    if (!state.isPlayingLine || state.current?.id !== card.id) return;
-    if (state.replayIndex >= card.replayMoves.length) {
+    if (!state.isPlayingLine || state.current?.cardId !== card.cardId) return;
+    if (state.replayIndex >= sequence.length) {
       state.boardFen = card.fen;
       state.isPlayingLine = false;
       state.playbackTimer = null;
       renderStudy();
       const feedback = $('#feedback');
-      if (feedback) feedback.textContent = 'Chegamos ao lance ' + formatCardMoveNumbers(card) + '. Agora tente lembrar o lance do repertório.';
+      if (feedback) feedback.textContent = 'Chegamos à posição ' + formatCardMoveNumbers(card) + '. Agora tente lembrar o lance do repertório.';
       return;
     }
-    const uci = card.replayMoves[state.replayIndex++];
+    const uci = sequence[state.replayIndex++];
     try {
-      const chess = new Chess(state.boardFen);
-      const move = chess.move({ from: uci.slice(0,2), to: uci.slice(2,4), ...(uci.length > 4 ? { promotion: uci[4] } : {}) });
+      const fromFen = state.boardFen;
+      const chess = new Chess(fromFen);
+      const move = chess.move({ from: uci.slice(0,2), to: uci.slice(2,4), ...(uci.length > 4 ? { promotion: uci[4].toLowerCase() } : {}) });
       if (!move) throw new Error('Lance inválido na sequência');
-      study3dTransitions = [{ fromFen: state.boardFen, move: { from: move.from, to: move.to, promotion: move.promotion } }];
+      study3dTransitions = [{ fromFen, move: { from: move.from, to: move.to, promotion: move.promotion } }];
       state.boardFen = chess.fen();
       state.lastPlayedMoves = [move.san];
       state.lastMoveSquares = [move.from, move.to];
       renderStudy();
-      state.playbackTimer = setTimeout(step, 190);
+      state.playbackTimer = setTimeout(step, studyBoardMode === '3d' ? 290 : 145);
     } catch (error) {
       state.isPlayingLine = false; state.playbackTimer = null; state.boardFen = card.fen;
       renderStudy(); toast('Não foi possível reproduzir esta linha: ' + error.message);
     }
   };
-  state.playbackTimer = setTimeout(step, 180);
+  state.playbackTimer = setTimeout(step, 90);
+}
+function startLinePlayback() {
+  const card = state.current;
+  if (!card?.replayMoves?.length || state.isPlayingLine) return;
+  if (state.playbackTimer) clearTimeout(state.playbackTimer);
+  state.isPlayingLine = true;
+  state.replayIndex = 0;
+  state.boardFen = card.replayStartFen ?? new Chess().fen();
+  state.lastPlayedMoves = [];
+  state.lastMoveSquares = [];
+  renderStudy();
+  scheduleStudyPlayback(card, card.replayMoves);
 }
 function studyBoardMarkup(fen) {
   const is3d = studyBoardMode === '3d';
@@ -393,6 +401,23 @@ function renderStudy() {
   study3dLoadToken++;
   study3dController?.destroy(); study3dController = null;
   chooseCard();
+  let pendingIntro = null;
+  if (state.current && state.current.cardId !== studyIntroCardId) {
+    const card = state.current;
+    pendingIntro = planCardIntro(studyIntroPreviousCard, card);
+    studyIntroCardId = card.cardId;
+    studyIntroPreviousCard = card;
+    if (pendingIntro.moves.length) {
+      state.isPlayingLine = true;
+      state.replayIndex = 0;
+      state.boardFen = pendingIntro.startFen;
+      state.lastPlayedMoves = [];
+      state.lastMoveSquares = [];
+      state.hintArrow = null;
+    } else {
+      state.boardFen = card.fen;
+    }
+  }
   if (!state.current) {
     $('#view-root').innerHTML = `<div class="empty-state"><div class="empty-icon">♞</div><h2>Seu repertório está em dia!</h2><p>Não há posições pendentes para revisar neste momento. Quando chegar o próximo vencimento, o treino aparecerá aqui automaticamente.</p><div class="empty-next-review"><span>PRÓXIMA SESSÃO DE TREINO</span><strong id="next-review-countdown">${escapeHtml(nextReviewLabel())}</strong></div>${state.lastRatedReview ? '<button type="button" class="button button-quiet undo-review-button" id="undo-last-review">↶ Desfazer última avaliação</button>' : ''}<button class="button" id="empty-import">＋ Importar PGN</button></div>`;
     $('#empty-import')?.addEventListener('click', () => $('#pgn-file').click());
@@ -407,6 +432,7 @@ function renderStudy() {
   $('#flip-board').addEventListener('click',()=>{state.boardFlipped=!state.boardFlipped;renderStudy();});
   $('#play-line')?.addEventListener('click', startLinePlayback);
   renderWorkspaceRails();
+  if (pendingIntro?.moves.length) scheduleStudyPlayback(card, pendingIntro.moves);
 }
 function checkMove() {
   const card = state.current; if (!card || state.revealed || state.isPlayingLine) return;
