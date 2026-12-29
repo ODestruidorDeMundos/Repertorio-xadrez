@@ -27,7 +27,9 @@ function classifySpeed(headers) {
   if (/bullet/.test(event)) return 'bullet';
   if (/blitz/.test(event)) return 'blitz';
   if (/rapid/.test(event)) return 'rapid';
-  if (/classical|correspondence/.test(event)) return 'classical';
+  if (/daily|correspondence/.test(event)) return 'daily';
+  if (/classical/.test(event)) return 'classical';
+  if (/^1\//.test(String(headers?.TimeControl ?? '').trim())) return 'daily';
 
   const control = String(headers?.TimeControl ?? '').trim();
   const match = control.match(/^(\d+)(?:\+(\d+))?$/);
