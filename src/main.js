@@ -1576,7 +1576,10 @@ async function renderStats() {
   }
   if (state.view !== 'stats' || state.activeRepertoireId !== repertoireId) return;
   const stats = buildPerformanceStats(positions, allReviews, { now: new Date(), days: period });
-  const lichess = buildLichessPerformanceStats(state.gameAnalysis.results ?? []);
+  const selectedGameResults = state.gameAnalysis.results?.length
+    ? analyzeLichessGames(state.gameAnalysis.results, state.repertoires, allPositions, state.gameAnalysis.username, { repertoireIds: selectedIds })
+    : [];
+  const lichess = buildLichessPerformanceStats(selectedGameResults);
   const ratingTotal = stats.ratings.again + stats.ratings.hard + stats.ratings.good + stats.ratings.easy;
   const percent = value => ratingTotal ? Math.round(value / ratingTotal * 100) : 0;
   const maxDaily = Math.max(1, ...stats.daily.map(item => item.count));
