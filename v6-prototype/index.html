@@ -99,10 +99,16 @@ function makePiece(type,color){
   for(let i=0;i<3;i++){const mane=add(new THREE.SphereGeometry(.055,12,10),mat,-.105+i*.035,.78+i*.10,-.13);mane.scale.set(.8,1.5,.8)}
  }
  if(type==='b'){
-  addLathe(g,[[0,.27],[.155,.31],[.18,.39],[.15,.46],[.115,.53],[.095,.64],[.07,.76],[.09,.84],[.07,.91],[0,.94]],mat);band(.43,.15,.18,.035,accent);
-  const cut=add(new THREE.SphereGeometry(.035,16,12),accent,0,.78,.083);cut.scale.set(.5,2.6,.5);
-  add(new THREE.SphereGeometry(.085,24,18),mat,0,.98,0);
-  add(new THREE.TorusGeometry(.105,.012,8,32),accent,0,.96,0);
+  // Corpo alto e ombros marcados: o bispo ganha uma silhueta mais esguia que a do peão.
+  addLathe(g,[[0,.27],[.155,.31],[.18,.39],[.15,.46],[.115,.53],[.105,.62],[.13,.70],[.115,.76],[.085,.82],[.065,.88],[0,.91]],mat);
+  band(.43,.15,.18,.035,accent);
+  // Mitra pontuda, em vez da cabeça esférica compartilhada visualmente com o peão.
+  addLathe(g,[[0,.89],[.075,.91],[.112,.96],[.105,1.02],[.078,1.10],[.045,1.18],[.012,1.24],[0,1.26]],mat);
+  band(.94,.075,.112,.025,accent);
+  // Abertura diagonal frontal, detalhe clássico da mitra episcopal.
+  const slit=add(new THREE.BoxGeometry(.022,.19,.014),accent,0,1.085,.094);
+  slit.rotation.z=-.48;
+  add(new THREE.SphereGeometry(.018,12,8),accent,0,1.255,0);
  }
  if(type==='q'||type==='k'){
   addLathe(g,[[0,.27],[.16,.31],[.19,.39],[.16,.47],[.13,.54],[.145,.62],[.19,.69],[.17,.76],[.13,.81],[0,.82]],mat);band(.48,.15,.18,.035,accent);band(.72,.17,.19,.025,mat);
