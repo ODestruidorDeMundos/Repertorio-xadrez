@@ -111,6 +111,7 @@ export async function mountChessboard3D(host, options = {}) {
   draw(currentFen);
   async function animateTransitions(transitions, finalFen) {
     if (!Array.isArray(transitions) || !transitions.length) { draw(finalFen); return; }
+    const canInteractAfterAnimation = options.interactive!==false;
     interactive = false;
     const game = new Chess(transitions[0].fromFen);
     const animateRoots = async roots => {
@@ -129,7 +130,8 @@ export async function mountChessboard3D(host, options = {}) {
       const move = game.move({from:entry.move.from,to:entry.move.to,...(entry.move.promotion?{promotion:entry.move.promotion}:{})});
       if (!move) continue;
       const moving = pieceRoots.find(root=>root.userData.square===move.from);
-      const captured = pieceRoots.find(root=>root.userData.square===move.to);
+      const captureSquare = move.flags.includes('e') ? move.to[0] + (Number(move.to[1]) + (move.color==='w'?-1:1)) : move.to;
+      const captured = pieceRoots.find(root=>root.userData.square===captureSquare);
       const roots = [];
       if (moving) roots.push({root:moving,to:squarePosition(move.to)});
       if (captured && captured!==moving) { pieces.remove(captured); pieceRoots.splice(pieceRoots.indexOf(captured),1); }
@@ -143,7 +145,7 @@ export async function mountChessboard3D(host, options = {}) {
       draw(game.fen());
     }
     draw(finalFen);
-    interactive = options.interactive!==false;
+    interactive = canInteractAfterAnimation;
   }
   if (options.transitions?.length) animateTransitions(options.transitions, options.fen).catch(()=>draw(options.fen));
   const raycaster=new THREE.Raycaster(), pointer=new THREE.Vector2();
