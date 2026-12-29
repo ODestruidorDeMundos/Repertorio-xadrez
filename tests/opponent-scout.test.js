@@ -31,7 +31,7 @@ describe('opponent scout profile', () => {
     expect(profile.byColor[0].games).toBe(2);
     expect(profile.byColor[0].wins).toBe(1);
     expect(profile.byColor[0].losses).toBe(1);
-    expect(profile.byColor[0].openings[0].name).toBe('Siciliana');
+    expect(profile.byColor[0].openings[0].name).toBe('Defesa Siciliana');
     expect(profile.byColor[1].wins).toBe(1);
     expect(profile.bySpeed.find(item => item.speed === 'rapid').games).toBe(3);
   });
@@ -43,7 +43,7 @@ describe('opponent scout profile', () => {
       makeGame('Target', 'w', 'Siciliana', '*', '2026.12.22')
     ];
     const profile = buildOpponentProfile(games, 'Target');
-    const sicilian = profile.byColor[0].openings.find(item => item.name === 'Siciliana');
+    const sicilian = profile.byColor[0].openings.find(item => item.name === 'Defesa Siciliana');
     expect(sicilian.games).toBe(2);
     expect(sicilian.frequency).toBe(67);
     expect(sicilian.latestDate).toBe('2026-12-22T00:00:00.000Z');
