@@ -96,7 +96,7 @@ export async function mountChessboard3D(host, options = {}) {
     const file=square.charCodeAt(0)-97, rank=Number(square[1])-1;
     return new THREE.Vector3(file-3.5,.08,7-rank-3.5);
   }
-  let currentFen=options.fen, flipped=Boolean(options.flipped), interactive=options.interactive!==false;
+  let currentFen=options.transitions?.[0]?.fromFen ?? options.fen, flipped=Boolean(options.flipped), interactive=options.interactive!==false;
   function draw(fen) {
     currentFen=fen; pieces.clear();pieceRoots.length=0;
     const game=new Chess(fen), rows=game.board();
@@ -109,6 +109,43 @@ export async function mountChessboard3D(host, options = {}) {
     }
   }
   draw(currentFen);
+  async function animateTransitions(transitions, finalFen) {
+    if (!Array.isArray(transitions) || !transitions.length) { draw(finalFen); return; }
+    interactive = false;
+    const game = new Chess(transitions[0].fromFen);
+    const animateRoots = async roots => {
+      const duration = 240, starts = roots.map(item => ({ root:item.root, from:item.root.position.clone(), to:item.to }));
+      await new Promise(resolve => {
+        const start = performance.now();
+        const tick = now => {
+          const t = Math.min(1, (now-start)/duration), eased = 1-Math.pow(1-t,3);
+          for (const item of starts) item.root.position.lerpVectors(item.from,item.to,eased);
+          if (t < 1) requestAnimationFrame(tick); else resolve();
+        };
+        requestAnimationFrame(tick);
+      });
+    };
+    for (const entry of transitions) {
+      const move = game.move({from:entry.move.from,to:entry.move.to,...(entry.move.promotion?{promotion:entry.move.promotion}:{})});
+      if (!move) continue;
+      const moving = pieceRoots.find(root=>root.userData.square===move.from);
+      const captured = pieceRoots.find(root=>root.userData.square===move.to);
+      const roots = [];
+      if (moving) roots.push({root:moving,to:squarePosition(move.to)});
+      if (captured && captured!==moving) { pieces.remove(captured); pieceRoots.splice(pieceRoots.indexOf(captured),1); }
+      if (move.flags.includes('k') || move.flags.includes('q')) {
+        const rank=move.color==='w'?'1':'8', rookFrom=move.flags.includes('k')?'h'+rank:'a'+rank;
+        const rookTo=move.flags.includes('k')?'f'+rank:'d'+rank;
+        const rook=pieceRoots.find(root=>root.userData.square===rookFrom);
+        if (rook) roots.push({root:rook,to:squarePosition(rookTo)});
+      }
+      if (roots.length) await animateRoots(roots);
+      draw(game.fen());
+    }
+    draw(finalFen);
+    interactive = options.interactive!==false;
+  }
+  if (options.transitions?.length) animateTransitions(options.transitions, options.fen).catch(()=>draw(options.fen));
   const raycaster=new THREE.Raycaster(), pointer=new THREE.Vector2();
   let selected=null, from=null, dragging=false;
   const plane=new THREE.Plane(new THREE.Vector3(0,1,0),-.42);
