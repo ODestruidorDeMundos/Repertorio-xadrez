@@ -18,11 +18,12 @@ import { findSharedTranspositions, mergeSharedMove, classifySharedBlindSpots } f
 import { findExpansionSuggestions, mergeExpansionSuggestion } from './expansion-suggestions.js';
 import { selectExplorerPositions, aggregateExplorerPositions } from './explorer-scope.js';
 import { analyzeStockfishPosition, stopStockfishAnalysis, describeStockfishEvaluation } from './stockfish.js';
+import { readStudyBoardMode, writeStudyBoardMode } from './board-mode.js';
 
 const $ = selector => document.querySelector(selector);
 const state = { view: 'study', positions: [], studyCards: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, explorerScopeColor: 'single', explorerScopeIds: [], lastRatedReview: null, gameAnalysis: { status: 'idle', busy: false, limit: 50, username: '', targetUsername: '', results: [], error: '' }, stockfish: { status: 'idle', fen: '', label: '', depth: 14, result: null, progress: null, error: '', panelOpen: false, comparisonPositions: null } };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
-let studyBoardMode = (() => { try { return localStorage.getItem('repertorio-study-board-mode') === '3d' ? '3d' : '2d'; } catch { return '2d'; } })();
+let studyBoardMode = readStudyBoardMode();
 let study3dController = null;
 let study3dLoadToken = 0;
 
@@ -357,7 +358,7 @@ function bindStudyBoardMode() {
     const next = button.dataset.boardMode;
     if ((next !== '2d' && next !== '3d') || next === studyBoardMode) return;
     studyBoardMode = next;
-    try { localStorage.setItem('repertorio-study-board-mode', next); } catch {}
+    writeStudyBoardMode(next);
     renderStudy();
   }));
 }
@@ -378,7 +379,7 @@ async function mountStudy3dBoard(fen) {
     }});
   } catch (error) {
     if (token !== study3dLoadToken) return;
-    studyBoardMode = '2d'; try { localStorage.setItem('repertorio-study-board-mode', '2d'); } catch {}
+    studyBoardMode = writeStudyBoardMode('2d');
     renderStudy(); toast('Não foi possível carregar o tabuleiro 3D: ' + error.message + '. O modo 2D foi mantido.');
   }
 }
