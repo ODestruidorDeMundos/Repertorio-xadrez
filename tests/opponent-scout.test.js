@@ -5,7 +5,7 @@ import { buildOpponentProfile, parseOpponentPgnGames } from '../src/opponent-sco
 function makeGame(username, color, opening, result, date, event = 'Rated Rapid game') {
   const chess = new Chess();
   chess.move('e4');
-  chess.move('e5');
+  chess.move(opening === 'Siciliana' ? 'c5' : opening === 'Francesa' ? 'e6' : 'e5');
   return {
     headers: {
       White: color === 'w' ? username : 'Rival',
@@ -112,7 +112,7 @@ describe('opponent PGN parser', () => {
       '[Result "1-0"]',
       '[Opening "Sicilian Defense"]',
       '',
-      '1. e4 e5 1-0',
+      '1. e4 c5 1-0',
       '',
       '[Event "Rated Blitz game"]',
       '[Site "https://www.chess.com/game/live/123456"]',
@@ -128,7 +128,7 @@ describe('opponent PGN parser', () => {
     expect(games).toHaveLength(2);
     expect(games[0].id).toBe('abc123');
     expect(games[0].url).toBe('https://lichess.org/abc123');
-    expect(games[0].opening).toBe('Sicilian Defense');
+    expect(games[0].opening).toBe('Defesa Siciliana');
     expect(games[1].url).toContain('chess.com');
     expect(games[1].speed).toBe('blitz');
   });
