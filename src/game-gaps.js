@@ -34,6 +34,19 @@ export function findGameRepertoireGaps(games = [], repertoires = [], positions =
     positionMap.set(color, map);
   }
 
+  const knownReplies = new Set();
+  for (const position of positions) {
+    const repertoireId = String(position.repertoireId ?? 'legacy-default');
+    if (![...applicableByColor.values()].some(ids => ids.has(repertoireId))) continue;
+    const fen = position.fen ?? position.positionKey;
+    if (!fen) continue;
+    let key;
+    try { key = normalizeFen(fen); } catch { continue; }
+    for (const reply of position.continuations ?? []) {
+      if (reply.afterUci && reply.replyUci) knownReplies.add([key, reply.afterUci, reply.replyUci].join('|'));
+    }
+  }
+
   const groups = new Map();
   for (const game of games) {
     const headers = game.headers ?? {};
@@ -49,7 +62,13 @@ export function findGameRepertoireGaps(games = [], repertoires = [], positions =
       let key;
       try { key = normalizeFen(opponentMove.after); } catch { continue; }
       const card = byFen.get(key);
-      const kind = !card ? 'missing-card' : card.moves.size ? null : 'no-continuation';
+      const previousMove = moves[index - 1];
+      const knownReply = previousMove && (() => {
+        try { return knownReplies.has([normalizeFen(previousMove.before), previousMove.uci, opponentMove.uci].join('|')); }
+        catch { return false; }
+      })();
+      const kind = !card ? (knownReply ? 'no-continuation' : 'missing-card')
+        : card.moves.size ? null : 'no-continuation';
       if (!kind) continue;
       const groupKey = [kind, key, opponentMove.uci].join('|');
       const item = groups.get(groupKey) ?? {
