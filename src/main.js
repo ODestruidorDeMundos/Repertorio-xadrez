@@ -368,7 +368,7 @@ async function mountStudy3dBoard(fen) {
   try {
     const module = await import('./three-board.js');
     if (token !== study3dLoadToken || !$('#study-board-3d')) return;
-    study3dController = await module.mountChessboard3D(host, { fen, flipped: state.boardFlipped, interactive: !state.revealed && !state.isPlayingLine, onMove: move => {
+    const controller = await module.mountChessboard3D(host, { fen, flipped: state.boardFlipped, interactive: !state.revealed && !state.isPlayingLine, onMove: move => {
       if (!state.current || state.revealed || state.isPlayingLine) return;
       const game = new Chess(state.boardFen ?? state.current.fen);
       const legal = game.moves({ square: move.from, verbose: true }).find(item => item.to === move.to);
@@ -377,6 +377,8 @@ async function mountStudy3dBoard(fen) {
       if (promotion) { promotion = (prompt('Promoção: q (dama), r (torre), b (bispo), n (cavalo)', 'q') ?? 'q').toLowerCase(); if (!['q','r','b','n'].includes(promotion)) { toast('Promoção inválida.'); renderStudy(); return; } }
       submitMove(game.move({ from: move.from, to: move.to, ...(promotion ? { promotion } : {}) }));
     }});
+    if (token !== study3dLoadToken || !host.isConnected) controller.destroy();
+    else study3dController = controller;
   } catch (error) {
     if (token !== study3dLoadToken) return;
     studyBoardMode = writeStudyBoardMode('2d');
