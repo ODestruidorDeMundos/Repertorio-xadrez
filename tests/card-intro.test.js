@@ -32,7 +32,7 @@ describe('reprodução incremental da preparação', () => {
   });
 
   it('reproduz a linha inteira quando a posição inicial é diferente', () => {
-    const customRoot = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+    const customRoot = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
     const next = { replayStartFen: customRoot, replayMoves: firstPath };
     const plan = planCardIntro(firstCard, next);
     expect(plan.sharedPly).toBe(0);
