@@ -1564,7 +1564,7 @@ function renderEndgames() {
       values.mirrorEnabled = form.get('mirrorEnabled') === 'on';
       try {
         const card = buildEndgameCard(values, editing);
-        if (!editing) card.schedule = await newScheduleCard();
+        if (!card.schedule) card.schedule = await newScheduleCard();
         await putPosition(card);
         await loadPositions();
         state.endgameMode = 'list';
