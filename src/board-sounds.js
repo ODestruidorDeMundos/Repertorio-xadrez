@@ -32,7 +32,7 @@ export function getBoardSoundKind(move, game) {
 
 let audioContext = null;
 
-function tone(context, frequency, delay, duration, volume = 0.035, type = 'sine') {
+function tone(context, frequency, delay, duration, volume = 0.06, type = 'sine') {
   const oscillator = context.createOscillator();
   const gain = context.createGain();
   const start = context.currentTime + delay;
@@ -48,12 +48,12 @@ function tone(context, frequency, delay, duration, volume = 0.035, type = 'sine'
 }
 
 const patterns = {
-  move: [[520, 0, 0.055, 0.018, 'triangle']],
-  capture: [[260, 0, 0.09, 0.045, 'triangle'], [390, 0.035, 0.07, 0.025, 'sine']],
-  castle: [[440, 0, 0.055, 0.022, 'triangle'], [590, 0.075, 0.07, 0.022, 'triangle']],
-  promotion: [[520, 0, 0.09, 0.025, 'sine'], [690, 0.085, 0.1, 0.03, 'sine'], [880, 0.18, 0.14, 0.03, 'sine']],
-  check: [[740, 0, 0.12, 0.035, 'square'], [980, 0.12, 0.16, 0.035, 'square']],
-  checkmate: [[660, 0, 0.16, 0.04, 'sine'], [520, 0.16, 0.18, 0.04, 'sine'], [330, 0.34, 0.32, 0.045, 'sine']]
+  move: [[520, 0, 0.065, 0.045, 'triangle']],
+  capture: [[260, 0, 0.11, 0.10, 'triangle'], [390, 0.035, 0.085, 0.065, 'sine']],
+  castle: [[440, 0, 0.07, 0.055, 'triangle'], [590, 0.075, 0.085, 0.055, 'triangle']],
+  promotion: [[520, 0, 0.11, 0.065, 'sine'], [690, 0.085, 0.12, 0.075, 'sine'], [880, 0.18, 0.16, 0.08, 'sine']],
+  check: [[740, 0, 0.14, 0.085, 'square'], [980, 0.12, 0.18, 0.085, 'square']],
+  checkmate: [[660, 0, 0.18, 0.095, 'sine'], [520, 0.18, 0.2, 0.095, 'sine'], [330, 0.4, 0.36, 0.11, 'sine']]
 };
 
 export function playBoardSound(move, game, enabled = readBoardSoundsEnabled()) {
