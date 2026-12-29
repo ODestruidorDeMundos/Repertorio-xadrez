@@ -1003,6 +1003,73 @@ function resetExplorerForScopeChange() {
   state.blindSpotStatus = '';
 }
 
+
+// Shared 2D/3D controls for the Explorer and game review screens.
+let explorer3dController = null;
+let explorer3dToken = 0;
+let games3dController = null;
+let games3dToken = 0;
+let selectedGameBoardIndex = -1;
+let selectedGamePly = 0;
+function auxiliaryBoardControlsMarkup() {
+  const is3d = studyBoardMode === '3d';
+  return '<div class="study-board-mode" role="group" aria-label="Aparência do tabuleiro"><span>Tabuleiro</span>'
+    + '<button type="button" data-aux-board-mode="2d" aria-pressed="'+(!is3d)+'" class="'+(!is3d?'active':'')+'">2D</button>'
+    + '<button type="button" data-aux-board-mode="3d" aria-pressed="'+is3d+'" class="'+(is3d?'active':'')+'">3D</button>'
+    + '<button type="button" data-aux-board-sounds aria-pressed="'+boardSoundsEnabled+'" class="'+(boardSoundsEnabled?'active':'')+'">Som: '+(boardSoundsEnabled?'ligado':'desligado')+'</button></div>';
+}
+function bindAuxiliaryBoardControls(root, rerender) {
+  root.querySelectorAll('[data-aux-board-mode]').forEach(button => button.addEventListener('click', () => {
+    const mode = button.dataset.auxBoardMode;
+    if (mode !== '2d' && mode !== '3d' || mode === studyBoardMode) return;
+    studyBoardMode = writeStudyBoardMode(mode);
+    rerender();
+  }));
+  root.querySelector('[data-aux-board-sounds]')?.addEventListener('click', () => {
+    boardSoundsEnabled = writeBoardSoundsEnabled(!boardSoundsEnabled);
+    rerender();
+  });
+}
+function destroyExplorer3d() { explorer3dToken++; explorer3dController?.destroy(); explorer3dController = null; }
+function destroyGames3d() { games3dToken++; games3dController?.destroy(); games3dController = null; }
+async function mountExplorer3d(host, fen, graph) {
+  const token = ++explorer3dToken;
+  try {
+    const module = await import('./three-board.js');
+    if (token !== explorer3dToken || !$('#explorer-board-3d')) return;
+    explorer3dController = await module.mountChessboard3D(host, { fen, flipped: state.explorerFlipped, interactive: true, onMove: move => {
+      if (token !== explorer3dToken) return;
+      const game = new Chess(state.explorerFen);
+      const legal = game.moves({ square: move.from, verbose: true }).find(item => item.to === move.to && (!item.promotion || item.promotion === move.promotion));
+      if (!legal) return;
+      const played = game.move({ from: move.from, to: move.to, ...(legal.promotion ? { promotion: legal.promotion } : {}) });
+      if (!played) return;
+      playBoardSound(played, game, boardSoundsEnabled);
+      const uci = played.from + played.to + (played.promotion ?? '');
+      const matches = findExplorerMoveEdges(graph, state.explorerFen, uci, state.explorerSelectedKey);
+      const nextFen = game.fen();
+      state.explorerFen = nextFen;
+      state.explorerSelectedKey = matches[0]?.target.key ?? null;
+      state.explorerLastMove = [played.from, played.to];
+      state.explorerMatchedEdgeKeys = matches.map(edge => edge.source.key + '|' + edge.uci + '|' + edge.target.key);
+      state.explorerOffBook = matches.length === 0;
+      state.explorerSelectedSquare = null; state.explorerLegalTargets = [];
+      state.explorerHistory = state.explorerHistory.slice(0, state.explorerHistoryIndex + 1);
+      state.explorerHistory.push({ fen: nextFen, key: state.explorerSelectedKey, lastMove: [played.from, played.to], matchedEdgeKeys: [...state.explorerMatchedEdgeKeys], offBook: state.explorerOffBook });
+      state.explorerHistoryIndex = state.explorerHistory.length - 1;
+      renderExplorer();
+    }});
+  } catch (error) { if (token === explorer3dToken) toast('Não foi possível carregar o tabuleiro 3D: ' + error.message); }
+}
+async function mountGames3d(host, fen) {
+  const token = ++games3dToken;
+  try {
+    const module = await import('./three-board.js');
+    if (token !== games3dToken || !$('#games-board-3d')) return;
+    games3dController = await module.mountChessboard3D(host, { fen, interactive: false });
+  } catch (error) { if (token === games3dToken) toast('Não foi possível carregar o tabuleiro 3D: ' + error.message); }
+}
+
 function renderExplorer() {
   const explorerPositions = state.explorerScopeColor === 'single'
     ? state.positions
@@ -1033,7 +1100,9 @@ function renderExplorer() {
   state.boardFlipped = state.explorerFlipped;
   state.selectedSquare = state.explorerSelectedSquare; state.legalTargets = [...state.explorerLegalTargets]; state.hintArrow = state.explorerBlindSpot?.uci ?? null;
   state.lastMoveSquares = [...state.explorerLastMove];
-  const explorerBoardMarkup = boardMarkup(state.explorerFen, true, state.explorerAnimateMove === true);
+  const explorerBoardMarkup = studyBoardMode === '3d'
+    ? auxiliaryBoardControlsMarkup() + '<div class="study-board-3d" id="explorer-board-3d" aria-label="Tabuleiro tridimensional"></div>'
+    : auxiliaryBoardControlsMarkup() + boardMarkup(state.explorerFen, true, state.explorerAnimateMove === true);
   state.explorerAnimateMove = false;
   state.explorerNodes = [];
   state.explorerEdges = [];
@@ -1055,8 +1124,17 @@ function renderExplorer() {
   const explorerTitle = collective
     ? (state.explorerScopeColor === 'w' ? 'Brancas' : 'Negras') + ' · ' + scopedRepertoires.length + ' repertório(s)'
     : active?.name ?? 'Repertório';
+  const previousExplorerHost = $('#explorer-board-3d');
   $('#view-root').innerHTML = scopeMarkup + '<div class="explorer-summary"><span>' + countUniqueExplorerPositions(graph) + ' posições cadastradas</span><span>' + transpositions + ' transposições reconhecidas</span><span>' + graph.roots.length + ' início(s) de partida</span></div>' + blindSpotPanelMarkup(collective) + '<div class="explorer-layout"><section class="card explorer-tree-card"><div class="card-top"><div><div class="eyebrow">ÁRVORE DE VARIANTES</div><strong>' + escapeHtml(explorerTitle) + '</strong></div><button type="button" class="icon-button" id="tree-expand-roots">Expandir uma camada</button></div><div class="explorer-tree-scroll">' + treeMarkup + '</div></section><section class="card board-card explorer-board-card"><div class="card-top"><span class="pill">' + (state.explorerOffBook ? 'FORA DO REPERTÓRIO' : 'POSIÇÃO SELECIONADA') + '</span><button type="button" class="stockfish-quick-toggle" id="stockfish-quick-toggle" aria-label="' + (['loading','analyzing'].includes(state.stockfish.status) ? 'Interromper Stockfish' : 'Ativar Stockfish') + '">' + (['loading','analyzing'].includes(state.stockfish.status) ? '■' : '▶') + ' <span>' + (['loading','analyzing'].includes(state.stockfish.status) ? 'Parar' : state.stockfish.result ? escapeHtml(state.stockfish.result.mate !== null && state.stockfish.result.mate !== undefined ? '#' + Math.abs(state.stockfish.result.mate) : ((state.stockfish.result.scoreCp > 0 ? '+' : '') + (state.stockfish.result.scoreCp / 100).toFixed(2))) : 'Stockfish') + '</span></button><span class="muted">' + escapeHtml(collective ? (state.explorerScopeColor === 'w' ? 'Brancas' : 'Pretas') : active?.color === 'b' ? 'Pretas' : active?.color === 'w' ? 'Brancas' : 'Ambas') + '</span></div>' + explorerBoardMarkup + '<div class="board-controls"><button class="icon-button" id="explorer-back" type="button">← Voltar</button><button class="icon-button" id="explorer-forward" type="button">Avançar →</button><button class="icon-button" id="explorer-flip" type="button">↻ Girar</button><button class="icon-button" id="explorer-start" type="button">⌂ Início</button></div><div class="explorer-move-feedback">' + (state.explorerBlindSpot ? 'Ponto cego: ' + escapeHtml(state.explorerBlindSpot.san) + ' é uma resposta popular que ainda não está cadastrada. A seta marca o lance no tabuleiro.' : (state.explorerOffBook ? 'Esse lance é legal, mas não encontrei uma continuação cadastrada a partir dele. Você pode continuar explorando livremente.' : state.explorerMatchedEdgeKeys.length ? 'Continuação encontrada: as linhas correspondentes estão destacadas na árvore.' : 'Faça um lance no tabuleiro para localizar automaticamente as linhas que continuam.')) + '</div><div id="explorer-position-stats" class="explorer-position-stats"></div><div class="explorer-fen"><span>FEN DA POSIÇÃO</span><code>' + escapeHtml(state.explorerFen) + '</code></div>' + stockfishPanelMarkup(state.explorerFen, 'Explorador', explorerPositions) + (collective ? '' : sharedTranspositionPanelMarkup()) + '</section></div>';
   bindStockfishPanel();
+  bindAuxiliaryBoardControls($('#view-root'), () => renderExplorer());
+  if (studyBoardMode === '3d') {
+    const freshHost = $('#explorer-board-3d');
+    if (previousExplorerHost && explorer3dController) {
+      freshHost?.replaceWith(previousExplorerHost);
+      explorer3dController.update({ fen: state.explorerFen, flipped: state.explorerFlipped, interactive: true });
+    } else if (freshHost) mountExplorer3d(freshHost, state.explorerFen, graph);
+  } else destroyExplorer3d();
   $('#explorer-scope-mode')?.addEventListener('change', event => {
     state.explorerScopeColor = event.target.value;
     state.explorerScopeIds = state.explorerScopeColor === 'single' ? [] : state.repertoires.filter(item => !item.archived && item.color === state.explorerScopeColor).map(item => item.id);
@@ -1224,6 +1302,7 @@ function renderExplorer() {
         if (promotion && !['q','r','b','n'].includes(promotion)) { toast('Promoção inválida.'); return; }
         const move = chess.move({ from: state.explorerSelectedSquare, to: square, ...(promotion ? { promotion } : {}) });
         if (move) {
+          playBoardSound(move, chess, boardSoundsEnabled);
           const uci = move.from + move.to + (move.promotion ?? '');
           const matches = findExplorerMoveEdges(graph, state.explorerFen, uci, state.explorerSelectedKey);
           const nextFen = chess.fen();
@@ -1565,13 +1644,20 @@ function renderGamesAnalysis() {
         : '<div class="game-analysis-detail"><span>Não foi possível comparar esta partida com um repertório ativo da cor correspondente.</span></div>';
     const link = item.url ? '<a class="game-analysis-link" href="' + escapeHtml(item.url) + '" target="_blank" rel="noopener noreferrer">Abrir partida ↗</a>' : '';
     const movePicker = item.moves?.length ? '<details class="game-move-picker"><summary>Escolher posição para analisar · ' + item.moves.length + ' lances</summary><div class="game-move-picker-list">' + item.moves.map((move, index) => '<button type="button" data-game-index="' + analysis.results.indexOf(item) + '" data-move-color="' + move.color + '" data-stockfish-game-fen="' + escapeHtml(move.before) + '" data-stockfish-game-label="' + escapeHtml(item.opponent + ' · ' + (move.moveNumber ?? Math.ceil((index + 1) / 2)) + (move.color === 'w' ? '. ' : '... ') + move.san) + '">' + (move.moveNumber ?? Math.ceil((index + 1) / 2)) + (move.color === 'w' ? '. ' : '... ') + escapeHtml(move.san) + '</button>').join('') + '</div></details>' : '';
-    return '<article class="game-analysis-row"><div class="game-analysis-row-top"><div><strong>' + escapeHtml(item.opponent) + '</strong><small>' + escapeHtml(date) + ' · ' + side + ' · ' + escapeHtml(item.result) + '</small></div>' + result + '</div>' + deviation + movePicker + '<div class="game-analysis-row-footer">' + escapeHtml(item.event) + link + '</div></article>';
+    const boardButton = '<button type="button" class="icon-button" data-open-game-board="' + analysis.results.indexOf(item) + '">Ver tabuleiro</button>';
+    return '<article class="game-analysis-row"><div class="game-analysis-row-top"><div><strong>' + escapeHtml(item.opponent) + '</strong><small>' + escapeHtml(date) + ' · ' + side + ' · ' + escapeHtml(item.result) + '</small></div>' + result + '</div>' + deviation + boardButton + movePicker + '<div class="game-analysis-row-footer"> + escapeHtml(item.event) + link + '</div></article>';
   }).join('');
   const resultsMarkup = analysis.status === 'done'
     ? (analysis.results.length
       ? '<div class="game-analysis-summary"><div><strong>' + analysis.results.length + '</strong><small>partidas analisadas</small></div><div><strong>' + counts.deviations + '</strong><small>com desvio</small></div><div><strong>' + counts.covered + '</strong><small>seguiram o repertório</small></div><div><strong>' + counts.unavailable + '</strong><small>sem comparação</small></div></div><div class="game-analysis-results">' + rows + '</div>'
       : '<p class="hint">Nenhuma partida recente de xadrez padrão foi encontrada para esta conta.</p>')
     : '';
+  const selectedGame = analysis.results[selectedGameBoardIndex];
+  const selectedGameFen = selectedGame
+    ? (selectedGamePly > 0 ? selectedGame.moves?.[selectedGamePly - 1]?.after : new Chess().fen()) || new Chess().fen()
+    : '';
+  const gameBoardMarkup = selectedGame ? '<section class="card board-card game-review-board"><div class="card-top"><strong>Tabuleiro da partida · ' + escapeHtml(selectedGame.opponent) + '</strong><span class="muted">' + selectedGamePly + ' / ' + (selectedGame.moves?.length ?? 0) + ' lances</span></div>' + auxiliaryBoardControlsMarkup() + (studyBoardMode === '3d' ? '<div class="study-board-3d" id="games-board-3d" aria-label="Tabuleiro da partida em 3D"></div>' : boardMarkup(selectedGameFen, false, false)) + '<div class="board-controls"><button type="button" id="game-board-back" ' + (selectedGamePly <= 0 ? 'disabled' : '') + '>← Lance anterior</button><button type="button" id="game-board-forward" ' + (selectedGamePly >= (selectedGame.moves?.length ?? 0) ? 'disabled' : '') + '>Próximo lance →</button><button type="button" id="game-board-start">⌂ Início</button></div><p class="muted">' + escapeHtml(selectedGamePly ? selectedGame.moves[selectedGamePly - 1]?.san ?? '' : 'Posição inicial') + '</p></section>' : '';
+  const previousGamesHost = $('#games-board-3d');
   $('#view-root').innerHTML =
     '<section class="card game-analysis-intro"><div class="eyebrow">LICHESS · ANÁLISE DE PARTIDAS</div><h2>Seu repertório na prática.</h2><p>Compare suas partidas recentes com os repertórios ativos. A análise identifica o primeiro lance em que você ou o adversário saiu da preparação.</p>' +
     '<div class="game-analysis-controls game-analysis-account-controls"><label for="game-analysis-username">USUÁRIO DA LICHESS</label><input id="game-analysis-username" type="text" maxlength="30" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="Sua conta conectada" value="' + escapeHtml(analysis.targetUsername) + '"><label for="game-analysis-limit">PARTIDAS RECENTES</label><select id="game-analysis-limit"><option value="20" ' + (analysis.limit === 20 ? 'selected' : '') + '>20 partidas</option><option value="50" ' + (analysis.limit === 50 ? 'selected' : '') + '>50 partidas</option><option value="100" ' + (analysis.limit === 100 ? 'selected' : '') + '>100 partidas</option></select><button class="button" id="run-game-analysis" ' + (!connected || analysis.busy ? 'disabled' : '') + '> ' + (analysis.busy ? 'Analisando…' : 'Analisar partidas') + '</button></div>' +
@@ -1580,10 +1666,29 @@ function renderGamesAnalysis() {
     (analysis.username ? '<p class="game-analysis-notice">Partidas de: <strong>' + escapeHtml(analysis.username) + '</strong></p>' : '') +
     (analysis.error ? '<p class="game-analysis-error">' + escapeHtml(analysis.error) + '</p>' : '') +
     '</section>' +
-    (state.stockfish.fen ? stockfishPanelMarkup(state.stockfish.fen, state.stockfish.label, state.stockfish.comparisonPositions) : '') +
+    gameBoardMarkup + (state.stockfish.fen ? stockfishPanelMarkup(state.stockfish.fen, state.stockfish.label, state.stockfish.comparisonPositions) : '') +
     (analysis.busy ? '<div class="empty-state"><div class="empty-icon">♟</div><h2>Analisando suas partidas…</h2><p>Buscando os jogos na Lichess e comparando os lances com seus repertórios.</p></div>' : resultsMarkup) +
     (analysis.status === 'done' && analysis.results.length ? '<p class="game-analysis-footnote">A análise para no primeiro desvio de cada partida. Sair do repertório não significa necessariamente cometer um erro: significa apenas que a partida deixou a preparação cadastrada.</p>' : '');
   bindStockfishPanel();
+  bindAuxiliaryBoardControls($('#view-root'), () => renderGamesAnalysis());
+  if (selectedGame && studyBoardMode === '3d') {
+    const freshHost = $('#games-board-3d');
+    if (previousGamesHost && games3dController) {
+      freshHost?.replaceWith(previousGamesHost);
+      games3dController.update({ fen: selectedGameFen, interactive: false });
+    } else if (freshHost) mountGames3d(freshHost, selectedGameFen);
+  } else destroyGames3d();
+  $('#game-board-back')?.addEventListener('click', () => { selectedGamePly = Math.max(0, selectedGamePly - 1); renderGamesAnalysis(); });
+  $('#game-board-forward')?.addEventListener('click', () => {
+    const move = selectedGame?.moves?.[selectedGamePly];
+    if (!move) return;
+    const game = new Chess(move.before);
+    const played = game.move({ from: move.uci.slice(0,2), to: move.uci.slice(2,4), ...(move.uci.length > 4 ? { promotion: move.uci[4] } : {}) });
+    if (played) playBoardSound(played, game, boardSoundsEnabled);
+    selectedGamePly = Math.min(selectedGame.moves.length, selectedGamePly + 1);
+    renderGamesAnalysis();
+  });
+  $('#game-board-start')?.addEventListener('click', () => { selectedGamePly = 0; renderGamesAnalysis(); });
   $('#view-root').querySelectorAll('[data-stockfish-game-fen]').forEach(button => button.addEventListener('click', () => {
     const game = state.gameAnalysis.results[Number(button.dataset.gameIndex)];
     const moveColor = button.dataset.moveColor;
@@ -1595,7 +1700,8 @@ function renderGamesAnalysis() {
       : [];
     runStockfishAnalysis(button.dataset.stockfishGameFen, button.dataset.stockfishGameLabel, comparisonPositions);
   }));
-  $('#game-analysis-username')?.addEventListener('input', event => {
+  $('#view-root').querySelectorAll('[data-open-game-board]').forEach(button => button.addEventListener('click', () => { selectedGameBoardIndex = Number(button.dataset.openGameBoard); selectedGamePly = 0; renderGamesAnalysis(); $('#games-board-3d, #interactive-board')?.scrollIntoView({ block: 'center', behavior: 'smooth' }); }));
+    $('#game-analysis-username')?.addEventListener('input', event => {
     state.gameAnalysis.targetUsername = event.target.value.trim();
   });
   $('#game-analysis-limit')?.addEventListener('change', event => {
