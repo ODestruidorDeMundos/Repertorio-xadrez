@@ -63,6 +63,7 @@ jobs:
           npm ci --prefix main-src
           npm ci --prefix v4-src
           npm ci --prefix v5-src
+          npm ci --prefix v6-src
 
       - name: Executar testes da V4
         run: npm test --prefix v4-src
@@ -70,7 +71,10 @@ jobs:
       - name: Executar testes da V5
         run: npm test --prefix v5-src
 
-      - name: Compilar versão estável e prévias V4/V5
+      - name: Executar testes da V6
+        run: npm test --prefix v6-src
+
+      - name: Compilar versão estável e prévias V4/V5/V6
         env:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_PUBLISHABLE_KEY: ${{ vars.VITE_SUPABASE_PUBLISHABLE_KEY }}
