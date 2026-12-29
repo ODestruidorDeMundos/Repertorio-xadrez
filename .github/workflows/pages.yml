@@ -1,4 +1,4 @@
-name: Publicar demo estável + prévias V4 e V5
+name: Publicar demo estável + prévias V4, V5 e V6
 
 on:
   push:
@@ -7,6 +7,7 @@ on:
       - feat/v3-fsrs-trainer
       - feat/v4-atomic-fsrs-review
       - feat/v5-multi-repertoire-explorer
+      - feat/v6-3d-chessboard-prototype
   workflow_dispatch:
 
 permissions:
@@ -43,6 +44,12 @@ jobs:
           ref: feat/v5-multi-repertoire-explorer
           path: v5-src
 
+      - name: Baixar protótipo isolado da V6
+        uses: actions/checkout@v4
+        with:
+          ref: feat/v6-3d-chessboard-prototype
+          path: v6-src
+
       - name: Configurar GitHub Pages
         uses: actions/configure-pages@v5
 
@@ -76,10 +83,11 @@ jobs:
           npx vite build --base=/Repertorio-xadrez/v5-preview/
           node scripts/copy-stockfish.js
           cd ..
-          mkdir -p site/v4-preview site/v5-preview
+          mkdir -p site/v4-preview site/v5-preview site/v6-preview
           cp -a main-src/dist/. site/
           cp -a v4-src/dist/. site/v4-preview/
           cp -a v5-src/dist/. site/v5-preview/
+          cp -a v6-src/v6-prototype/. site/v6-preview/
 
       - name: Preparar artefato do Pages
         uses: actions/upload-pages-artifact@v3
