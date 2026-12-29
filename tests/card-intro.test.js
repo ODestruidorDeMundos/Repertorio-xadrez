@@ -4,7 +4,7 @@ import { planCardIntro } from '../src/card-intro.js';
 
 const root = new Chess().fen();
 const firstPath = ['e2e4', 'e7e5', 'f2f4', 'e5f4'];
-const firstCard = { replayStartFen: root, replayMoves: firstPath };
+const firstCard = { replayStartFen: root, replayMoves: firstPath, moveUci: 'g1f3' };
 
 describe('reprodução incremental da preparação', () => {
   it('reproduz a linha inteira no primeiro card', () => {
@@ -17,10 +17,10 @@ describe('reprodução incremental da preparação', () => {
   it('reproduz somente os lances novos no card seguinte', () => {
     const next = { replayStartFen: root, replayMoves: [...firstPath, 'g1f3', 'g7g5'] };
     const plan = planCardIntro(firstCard, next);
-    expect(plan.moves).toEqual(['g1f3', 'g7g5']);
-    expect(plan.sharedPly).toBe(4);
+    expect(plan.moves).toEqual(['g7g5']);
+    expect(plan.sharedPly).toBe(5);
     const expected = new Chess();
-    for (const uci of firstPath) expected.move({ from: uci.slice(0,2), to: uci.slice(2,4) });
+    for (const uci of [...firstPath, 'g1f3']) expected.move({ from: uci.slice(0,2), to: uci.slice(2,4) });
     expect(plan.startFen).toBe(expected.fen());
   });
 
