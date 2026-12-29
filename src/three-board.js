@@ -96,9 +96,13 @@ export async function mountChessboard3D(host, options = {}) {
     const file=square.charCodeAt(0)-97, rank=Number(square[1])-1;
     return new THREE.Vector3(file-3.5,.08,7-rank-3.5);
   }
-  let currentFen=options.transitions?.[0]?.fromFen ?? options.fen, flipped=Boolean(options.flipped), interactive=options.interactive!==false;
+  let currentFen=options.transitions?.[0]?.fromFen ?? options.fen, flipped=Boolean(options.flipped), interactive=options.interactive!==false, disposed=false;
   function draw(fen) {
-    currentFen=fen; pieces.clear();pieceRoots.length=0;
+    if (disposed) return;
+    currentFen=fen;
+    // Piece meshes are rebuilt on every position update; release their GPU geometry first.
+    pieces.traverse(object => object.geometry?.dispose());
+    pieces.clear();pieceRoots.length=0;
     const game=new Chess(fen), rows=game.board();
     for(let r=0;r<8;r++) for(let c=0;c<8;c++) {
       const item=rows[r][c];if(!item)continue;
@@ -110,6 +114,7 @@ export async function mountChessboard3D(host, options = {}) {
   }
   draw(currentFen);
   async function animateTransitions(transitions, finalFen) {
+    if (disposed) return;
     if (!Array.isArray(transitions) || !transitions.length) { draw(finalFen); return; }
     const canInteractAfterAnimation = options.interactive!==false;
     interactive = false;
@@ -119,6 +124,7 @@ export async function mountChessboard3D(host, options = {}) {
       await new Promise(resolve => {
         const start = performance.now();
         const tick = now => {
+          if (disposed) { resolve(); return; }
           const t = Math.min(1, (now-start)/duration), eased = 1-Math.pow(1-t,3);
           for (const item of starts) item.root.position.lerpVectors(item.from,item.to,eased);
           if (t < 1) requestAnimationFrame(tick); else resolve();
@@ -142,10 +148,10 @@ export async function mountChessboard3D(host, options = {}) {
         if (rook) roots.push({root:rook,to:squarePosition(rookTo)});
       }
       if (roots.length) await animateRoots(roots);
+      if (disposed) return;
       draw(game.fen());
     }
-    draw(finalFen);
-    interactive = canInteractAfterAnimation;
+    if (!disposed) { draw(finalFen); interactive = canInteractAfterAnimation; }
   }
   if (options.transitions?.length) animateTransitions(options.transitions, options.fen).catch(()=>draw(options.fen));
   const raycaster=new THREE.Raycaster(), pointer=new THREE.Vector2();
@@ -199,8 +205,8 @@ export async function mountChessboard3D(host, options = {}) {
   function setView(){camera.position.set(flipped?-7.8:7.8,9.5,flipped?-10.5:10.5);controls.target.set(0,.15,0);controls.update();}
   setView();
   return {
-    update(next={}){if(next.fen && next.fen!==currentFen)draw(next.fen);if(typeof next.flipped==='boolean'&&next.flipped!==flipped){flipped=next.flipped;setView();}if(typeof next.interactive==='boolean')interactive=next.interactive;},
-    playTransitions(transitions, finalFen){return animateTransitions(transitions, finalFen);},
-    destroy(){alive=false;cancelAnimationFrame(frame);observer.disconnect();controls.dispose();renderer.domElement.removeEventListener('pointerdown',pointerDown);renderer.domElement.removeEventListener('pointermove',pointerMove);renderer.domElement.removeEventListener('pointerup',pointerUp);renderer.domElement.removeEventListener('pointercancel',pointerUp);renderer.dispose();host.replaceChildren();}
+    update(next={}){if(disposed)return;if(next.fen && next.fen!==currentFen)draw(next.fen);if(typeof next.flipped==='boolean'&&next.flipped!==flipped){flipped=next.flipped;setView();}if(typeof next.interactive==='boolean')interactive=next.interactive;},
+    playTransitions(transitions, finalFen){return disposed ? Promise.resolve() : animateTransitions(transitions, finalFen);},
+    destroy(){if(disposed)return;disposed=true;alive=false;cancelAnimationFrame(frame);observer.disconnect();controls.dispose();renderer.domElement.removeEventListener('pointerdown',pointerDown);renderer.domElement.removeEventListener('pointermove',pointerMove);renderer.domElement.removeEventListener('pointerup',pointerUp);renderer.domElement.removeEventListener('pointercancel',pointerUp);const geometries=new Set(),materials=new Set();scene.traverse(object=>{if(object.geometry)geometries.add(object.geometry);const list=Array.isArray(object.material)?object.material:[object.material];for(const material of list)if(material)materials.add(material);});for(const geometry of geometries)geometry.dispose();for(const material of materials)material.dispose();renderer.dispose();host.replaceChildren();}
   };
 }
