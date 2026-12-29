@@ -13,3 +13,7 @@ Não há modelos 3D externos de peças nem dependência de licença de terceiros
 - O tabuleiro, a iluminação, as sombras e a câmera também são criados em tempo de execução.
 
 A V6 continua isolada na branch de protótipo e não altera os dados nem a experiência estável da V5.
+
+## Treino 3D (V6.2)
+
+O modo de treino lê, em transação IndexedDB somente leitura, os repertórios e posições já salvos pela demonstração principal (`repertorio-xadrez-v3`). Não cria stores, não grava posições e não altera FSRS, revisões, sincronização ou backups. A lógica de seleção e validação de lances fica em `training.js`, com testes automatizados em `tests/v6-training.test.js`.
