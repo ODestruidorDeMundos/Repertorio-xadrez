@@ -449,12 +449,14 @@ async function mountStudy3dBoard(fen) {
     renderStudy(); toast('Não foi possível carregar o tabuleiro 3D: ' + error.message + '. O modo 2D foi mantido.');
   }
 }
+function destroyStudy3dBoard() {
+  study3dLoadToken++;
+  study3dController?.destroy(); study3dController = null;
+  study3dTransitions = [];
+}
 function renderStudy({ preserve3d = false, animateLastMove = false } = {}) {
   const preserved3dHost = preserve3d && studyBoardMode === '3d' ? $('#study-board-3d') : null;
-  if (!preserved3dHost) {
-    study3dLoadToken++;
-    study3dController?.destroy(); study3dController = null;
-  }
+  if (!preserved3dHost) destroyStudy3dBoard();
   chooseCard();
   let pendingIntro = null;
   if (state.current && state.current.cardId !== studyIntroCardId) {
@@ -1884,6 +1886,7 @@ function renderWorkspaceRails() {
   }
 }
 function render() {
+  if (state.view !== 'study') destroyStudy3dBoard();
   if (state.view !== 'explorer') destroyExplorer3d();
   if (state.view !== 'games') destroyGames3d();
   document.querySelectorAll('.nav-item').forEach(btn=>btn.classList.toggle('active',btn.dataset.view===state.view));
