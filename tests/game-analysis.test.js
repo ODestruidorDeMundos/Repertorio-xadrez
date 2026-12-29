@@ -143,6 +143,7 @@ describe('Lichess game repertoire analysis', () => {
     const game = makeGame('player', ['e4', 'e5', 'Nf3']);
     const positions = [
       position('white-main', game.moves[0].before, game.moves[0].uci, 'e4'),
+      position('white-main', game.moves[2].before, game.moves[2].uci, 'Nf3'),
       position('white-alt', game.moves[0].before, 'd2d4', 'd4')
     ];
     const repertoires = [
