@@ -108,7 +108,7 @@ export function parseOpponentPgnGames(source) {
         ? new URL(url).pathname.split('/').filter(Boolean)[0] ?? null
         : null;
       games.push({
-        id: lichessId ?? site || null,
+        id: (lichessId ?? site) || null,
         url,
         headers,
         moves,
