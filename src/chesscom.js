@@ -13,11 +13,11 @@ function checkedTag(pgn, key, value) {
   const line = '[' + key + ' "' + safe + '"]';
   const pattern = new RegExp('^\\[' + key + '\\s+"[^"]*"\\]$', 'mi');
   if (pattern.test(pgn)) return pgn.replace(pattern, line);
-  const firstLineEnd = pgn.indexOf('\\n');
-  if (firstLineEnd >= 0 && /^\\[[A-Za-z]+\\s+"/.test(pgn.slice(0, firstLineEnd))) {
-    return pgn.slice(0, firstLineEnd + 1) + line + '\\n' + pgn.slice(firstLineEnd + 1);
+  const firstLineEnd = pgn.indexOf('\n');
+  if (firstLineEnd >= 0 && /^\[[A-Za-z]+\s+"/.test(pgn.slice(0, firstLineEnd))) {
+    return pgn.slice(0, firstLineEnd + 1) + line + '\n' + pgn.slice(firstLineEnd + 1);
   }
-  return line + '\\n' + pgn;
+  return line + '\n' + pgn;
 }
 
 function prepareGamePgn(game) {
@@ -90,5 +90,5 @@ export async function fetchChessComGames(username, { max = 100 } = {}) {
     if (collected.length >= limit) break;
   }
   if (!collected.length) throw new Error('Nenhuma partida pública Standard com PGN foi encontrada nos últimos 24 meses disponíveis.');
-  return collected.join('\\n\\n');
+  return collected.join('\n\n');
 }
