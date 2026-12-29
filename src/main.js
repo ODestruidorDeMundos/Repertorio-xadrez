@@ -20,11 +20,13 @@ import { selectExplorerPositions, aggregateExplorerPositions } from './explorer-
 import { analyzeStockfishPosition, stopStockfishAnalysis, describeStockfishEvaluation } from './stockfish.js';
 import { readStudyBoardMode, writeStudyBoardMode } from './board-mode.js';
 import { planCardIntro } from './card-intro.js';
+import { readBoardSoundsEnabled, writeBoardSoundsEnabled, playBoardSound } from './board-sounds.js';
 
 const $ = selector => document.querySelector(selector);
 const state = { view: 'study', positions: [], studyCards: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, explorerScopeColor: 'single', explorerScopeIds: [], lastRatedReview: null, gameAnalysis: { status: 'idle', busy: false, limit: 50, username: '', targetUsername: '', results: [], error: '' }, stockfish: { status: 'idle', fen: '', label: '', depth: 14, result: null, progress: null, error: '', panelOpen: false, comparisonPositions: null } };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 let studyBoardMode = readStudyBoardMode();
+let boardSoundsEnabled = readBoardSoundsEnabled();
 let study3dController = null;
 let study3dLoadToken = 0;
 let study3dTransitions = [];
@@ -342,6 +344,7 @@ function scheduleStudyPlayback(card, moves) {
       const chess = new Chess(fromFen);
       const move = chess.move({ from: uci.slice(0,2), to: uci.slice(2,4), ...(uci.length > 4 ? { promotion: uci[4].toLowerCase() } : {}) });
       if (!move) throw new Error('Lance inválido na sequência');
+      playBoardSound(move, chess, boardSoundsEnabled);
       const transition = { fromFen, move: { from: move.from, to: move.to, promotion: move.promotion } };
       study3dTransitions = [transition];
       state.boardFen = chess.fen();
@@ -380,7 +383,8 @@ function studyBoardMarkup(fen, animateLastMove = false) {
   const is3d = studyBoardMode === '3d';
   return '<div class="study-board-mode" role="group" aria-label="Aparência do tabuleiro"><span>Tabuleiro</span>'
     + '<button type="button" data-board-mode="2d" aria-pressed="'+(!is3d)+'" class="'+(!is3d?'active':'')+'">2D</button>'
-    + '<button type="button" data-board-mode="3d" aria-pressed="'+is3d+'" class="'+(is3d?'active':'')+'">3D</button></div>'
+    + '<button type="button" data-board-mode="3d" aria-pressed="'+is3d+'" class="'+(is3d?'active':'')+'">3D</button>'
+    + '<button type="button" data-board-sounds aria-pressed="'+boardSoundsEnabled+'" class="'+(boardSoundsEnabled?'active':'')+'" aria-label="'+(boardSoundsEnabled?'Desativar sons':'Ativar sons')+'">Som: '+(boardSoundsEnabled?'ligado':'desligado')+'</button></div>'
     + (is3d ? '<div class="study-board-3d" id="study-board-3d" aria-label="Tabuleiro tridimensional"></div>' : boardMarkup(fen, true, animateLastMove));
 }
 function bindStudyBoardMode() {
@@ -391,6 +395,13 @@ function bindStudyBoardMode() {
     writeStudyBoardMode(next);
     renderStudy();
   }));
+  document.querySelector('[data-board-sounds]')?.addEventListener('click', event => {
+    boardSoundsEnabled = writeBoardSoundsEnabled(!boardSoundsEnabled);
+    event.currentTarget.setAttribute('aria-pressed', String(boardSoundsEnabled));
+    event.currentTarget.classList.toggle('active', boardSoundsEnabled);
+    event.currentTarget.textContent = 'Som: ' + (boardSoundsEnabled ? 'ligado' : 'desligado');
+    event.currentTarget.setAttribute('aria-label', boardSoundsEnabled ? 'Desativar sons' : 'Ativar sons');
+  });
 }
 async function mountStudy3dBoard(fen) {
   const host = $('#study-board-3d'); if (!host) return;
@@ -508,7 +519,8 @@ function submitMove(move) {
   }
   state.hintArrow = null;
   const playedGame = new Chess(card.fen);
-  playedGame.move({ from: move.from, to: move.to, promotion: move.promotion });
+  const playedMove = playedGame.move({ from: move.from, to: move.to, promotion: move.promotion });
+  playBoardSound(playedMove, playedGame, boardSoundsEnabled);
   state.lastPlayedMoves = [move.san];
   state.lastMoveSquares = [move.from,move.to];
   let replyMessage = 'Não há resposta adversária cadastrada após este lance.';
@@ -517,7 +529,7 @@ function submitMove(move) {
   if (continuation) {
     const reply=continuation.replyUci;
     const replyMove=playedGame.move({from:reply.slice(0,2),to:reply.slice(2,4),...(reply.length>4?{promotion:reply[4]}:{})});
-    if(replyMove){animationMoves.push({ from: replyMove.from, to: replyMove.to, promotion: replyMove.promotion });state.lastPlayedMoves.push(replyMove.san);state.lastMoveSquares=[replyMove.from,replyMove.to];replyMessage='Resposta do adversário reproduzida automaticamente: '+replyMove.san+'.';}
+    if(replyMove){playBoardSound(replyMove, playedGame, boardSoundsEnabled);animationMoves.push({ from: replyMove.from, to: replyMove.to, promotion: replyMove.promotion });state.lastPlayedMoves.push(replyMove.san);state.lastMoveSquares=[replyMove.from,replyMove.to];replyMessage='Resposta do adversário reproduzida automaticamente: '+replyMove.san+'.';}
   }
   const animationGame = new Chess(state.boardFen ?? card.fen);
   study3dTransitions = animationMoves.map(item => {
