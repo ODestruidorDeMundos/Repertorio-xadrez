@@ -33,6 +33,7 @@ describe('opponent scout profile', () => {
     expect(profile.byColor[0].losses).toBe(1);
     expect(profile.byColor[0].openings[0].name).toBe('Siciliana');
     expect(profile.byColor[1].wins).toBe(1);
+    expect(profile.bySpeed.find(item => item.speed === 'rapid').games).toBe(3);
   });
 
   it('reports opening frequency, recency and sample size together', () => {
