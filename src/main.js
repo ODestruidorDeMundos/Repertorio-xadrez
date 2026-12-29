@@ -45,9 +45,11 @@ function toast(message) {
 function refreshCounts() {
   const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
   const cards = state.studyCards ?? [];
-  const due = cards.filter(card => (active?.color === 'both' || !active?.color || card.color === active.color) && isDue(card.schedule)).length;
+  const endgames = state.endgameCards ?? [];
+  const due = cards.filter(card => (active?.color === 'both' || !active?.color || card.color === active.color) && isDue(card.schedule)).length
+    + endgames.filter(card => isDue(card.schedule)).length;
   $('#due-count').textContent = due;
-  const eligible = cards.filter(card => active?.color === 'both' || !active?.color || card.color === active.color);
+  const eligible = [...cards.filter(card => active?.color === 'both' || !active?.color || card.color === active.color), ...endgames];
   const done = eligible.filter(card => card.reps > 0).length;
   $('#daily-progress').style.width = eligible.length ? `${Math.min(100, done / eligible.length * 100)}%` : '0%';
 }
