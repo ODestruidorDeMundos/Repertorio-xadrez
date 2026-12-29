@@ -200,6 +200,7 @@ export async function mountChessboard3D(host, options = {}) {
   setView();
   return {
     update(next={}){if(next.fen)draw(next.fen);if(typeof next.flipped==='boolean'&&next.flipped!==flipped){flipped=next.flipped;setView();}if(typeof next.interactive==='boolean')interactive=next.interactive;},
+    playTransitions(transitions, finalFen){return animateTransitions(transitions, finalFen);},
     destroy(){alive=false;cancelAnimationFrame(frame);observer.disconnect();controls.dispose();renderer.domElement.removeEventListener('pointerdown',pointerDown);renderer.domElement.removeEventListener('pointermove',pointerMove);renderer.domElement.removeEventListener('pointerup',pointerUp);renderer.domElement.removeEventListener('pointercancel',pointerUp);renderer.dispose();host.replaceChildren();}
   };
 }
