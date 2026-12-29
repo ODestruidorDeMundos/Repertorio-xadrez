@@ -1,20 +1,15 @@
-# Créditos dos modelos 3D — V6
+# Créditos e recursos 3D — V6
 
-## Cavalos Staunton
+## Peças Staunton
 
-O protótipo pode carregar dois modelos GLB de cavalos Staunton da biblioteca Innerscene:
+Todas as peças do protótipo são construídas proceduralmente no próprio código de `v6-prototype/index.html`, usando geometrias do Three.js. Isso inclui cavalos, torres, bispos, dama, rei e peões.
 
-- Cavalo branco (boxwood): https://www.innerscene.com/tools/library/3d-parts/chess-knight-staunton-white-08522f41
-- Cavalo preto (ébano): https://www.innerscene.com/tools/library/3d-parts/chess-knight-staunton-black-9f733047
+Não há modelos 3D externos de peças nem dependência de licença de terceiros para esses elementos. A geometria procedural permite manter escala, encaixe nas casas, materiais e iluminação coerentes entre todas as peças.
 
-**Licença declarada na página de cada modelo:** CC0 1.0 Universal (dedicação ao domínio público). As páginas identificam os modelos como criações originais da Innerscene, com uso, modificação e redistribuição permitidos, inclusive comercialmente.
+## Demais recursos
 
-Os modelos são carregados em formato GLB pela URL de download da biblioteca. Se o serviço externo estiver indisponível ou não permitir o carregamento no navegador, o protótipo mantém automaticamente os cavalos procedurais como fallback.
+- Three.js e OrbitControls são carregados pela CDN jsDelivr, conforme o import map de `v6-prototype/index.html`.
+- Texturas de madeira e materiais das peças são gerados proceduralmente no navegador.
+- O tabuleiro, a iluminação, as sombras e a câmera também são criados em tempo de execução.
 
-## Demais elementos
-
-O tabuleiro, materiais, iluminação, câmera e demais peças continuam sendo construídos proceduralmente no código do protótipo. Three.js e seus módulos são carregados pela CDN jsDelivr, conforme o import map de `v6-prototype/index.html`.
-
-## Observação
-
-Este arquivo registra a origem e a licença declarada dos modelos usados no experimento. A V6 continua isolada na branch de protótipo e não altera os dados nem a experiência estável da V5.
+A V6 continua isolada na branch de protótipo e não altera os dados nem a experiência estável da V5.
