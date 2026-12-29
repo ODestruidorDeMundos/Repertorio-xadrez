@@ -18,6 +18,10 @@ export function planCardIntro(previous, next) {
   if (!nextMoves.length) return { startFen: nextStartFen, moves: [], sharedPly: 0 };
 
   const previousMoves = normalizePath(previous?.replayMoves);
+  const previousAnswer = typeof previous?.moveUci === 'string' && /^[a-h][1-8][a-h][1-8][qrbn]?$/i.test(previous.moveUci)
+    ? previous.moveUci.toLowerCase()
+    : null;
+  if (previousAnswer) previousMoves.push(previousAnswer);
   const sameRoot = Boolean(previous && (previous.replayStartFen || INITIAL_FEN) === nextStartFen);
   let sharedPly = 0;
   if (sameRoot) {
