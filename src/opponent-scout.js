@@ -189,12 +189,25 @@ export function buildOpponentProfile(games = [], username = '', { speeds = null 
     };
   });
 
+  const bySpeed = [...new Set(analyzed.map(game => game.speed))].sort().map(speed => {
+    const speedGames = analyzed.filter(game => game.speed === speed);
+    return {
+      speed,
+      ...summarize(speedGames),
+      byColor: ['w', 'b'].map(color => ({
+        color,
+        ...summarize(speedGames.filter(game => game.playerColor === color))
+      }))
+    };
+  });
+
   return {
     username: String(username).trim(),
     totalGames: analyzed.length,
     latestDate: analyzed.find(item => item.date)?.date ?? null,
     sample: sampleAssessment(analyzed.length),
     byColor,
+    bySpeed,
     games: analyzed
   };
 }
