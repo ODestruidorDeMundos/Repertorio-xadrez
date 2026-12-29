@@ -105,7 +105,7 @@ function formatCardMoveSequence(card) {
   } catch { return ''; }
 }
 function moveNumberLabel(chessAfterMove, move) {
-  return String(chessAfterMove.moveNumber() - 1) + '. ';
+  return String(chessAfterMove.moveNumber()) + '. ';
 }
 
 
