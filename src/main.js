@@ -316,6 +316,13 @@ function scheduleStudyPlayback(card, moves) {
   const sequence = [...moves];
   const step = async () => {
     if (!state.isPlayingLine || state.current?.cardId !== card.cardId) return;
+    if (studyBoardMode === '3d' && !study3dController) {
+      const waitStarted = performance.now();
+      while (!study3dController && performance.now() - waitStarted < 12000) {
+        await new Promise(resolve => setTimeout(resolve, 50));
+        if (!state.isPlayingLine || state.current?.cardId !== card.cardId) return;
+      }
+    }
     if (state.replayIndex >= sequence.length) {
       state.boardFen = card.fen;
       state.isPlayingLine = false;
