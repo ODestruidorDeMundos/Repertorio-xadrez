@@ -8,6 +8,7 @@ import { ensureMoveCards, flattenStudyCards, reviewedMoveCardSnapshot, restoreMo
 import { normalizeFen, parsePgnCollection, mergePosition, repertoirePositionKey } from './pgn.js';
 import { buildExplorerGraph, countUniqueExplorerPositions, findExplorerMoveEdges, formatExplorerMoveLabel } from './explorer.js';
 import { buildPerformanceStats } from './performance.js';
+import { buildLichessPerformanceStats } from './lichess-performance.js';
 import { beginLichessLogin, completeLichessLogin, signOutLichess, isLichessConnected, fetchLichessAccount, fetchLichessGames } from './lichess.js';
 import { parseLichessPgnGames, analyzeLichessGames } from './game-analysis.js';
 import { getLichessStatsCached, ratingsForMinimum } from './lichess-cache.js';
@@ -23,7 +24,7 @@ import { planCardIntro } from './card-intro.js';
 import { readBoardSoundsEnabled, writeBoardSoundsEnabled, playBoardSound } from './board-sounds.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], studyCards: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, explorerScopeColor: 'single', explorerScopeIds: [], lastRatedReview: null, gameAnalysis: { status: 'idle', busy: false, limit: 50, username: '', targetUsername: '', results: [], error: '' }, stockfish: { status: 'idle', fen: '', label: '', depth: 14, result: null, progress: null, error: '', panelOpen: false, comparisonPositions: null } };
+const state = { view: 'study', positions: [], studyCards: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, statsRepertoireIds: null, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, explorerScopeColor: 'single', explorerScopeIds: [], lastRatedReview: null, gameAnalysis: { status: 'idle', busy: false, limit: 50, username: '', targetUsername: '', results: [], error: '' }, stockfish: { status: 'idle', fen: '', label: '', depth: 14, result: null, progress: null, error: '', panelOpen: false, comparisonPositions: null } };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 let studyBoardMode = readStudyBoardMode();
 let boardSoundsEnabled = readBoardSoundsEnabled();
@@ -1556,9 +1557,17 @@ function renderRepertoire() {
 }
 async function renderStats() {
   const repertoireId = state.activeRepertoireId;
-  const positions = [...(state.studyCards ?? [])];
+  const availableRepertoires = (state.repertoires ?? []).filter(item => !item.archived);
+  const defaultIds = availableRepertoires.some(item => item.id === repertoireId) ? [repertoireId] : availableRepertoires.map(item => item.id);
+  const selectedIds = Array.isArray(state.statsRepertoireIds)
+    ? state.statsRepertoireIds.filter(id => availableRepertoires.some(item => String(item.id) === String(id)))
+    : defaultIds;
+  const selectedSet = new Set(selectedIds.map(String));
+  const allPositions = state.allPositions ?? state.positions ?? [];
+  const selectedPositions = allPositions.filter(position => selectedSet.has(String(position.repertoireId ?? LEGACY_REPERTOIRE_ID)));
+  const positions = flattenStudyCards(selectedPositions);
   const period = [7, 30, 90].includes(state.statsPeriod) ? state.statsPeriod : 30;
-  $('#view-root').innerHTML = '<div class="empty-state"><div class="empty-icon">▥</div><h2>Preparando seu painel…</h2><p>Reunindo seu histórico de revisões deste repertório.</p></div>';
+  $('#view-root').innerHTML = '<div class="empty-state"><div class="empty-icon">▥</div><h2>Preparando seu painel…</h2><p>Reunindo o histórico dos repertórios selecionados.</p></div>';
   let allReviews;
   try { allReviews = await getAllReviews(); }
   catch (error) {
@@ -1567,6 +1576,7 @@ async function renderStats() {
   }
   if (state.view !== 'stats' || state.activeRepertoireId !== repertoireId) return;
   const stats = buildPerformanceStats(positions, allReviews, { now: new Date(), days: period });
+  const lichess = buildLichessPerformanceStats(state.gameAnalysis.results ?? []);
   const ratingTotal = stats.ratings.again + stats.ratings.hard + stats.ratings.good + stats.ratings.easy;
   const percent = value => ratingTotal ? Math.round(value / ratingTotal * 100) : 0;
   const maxDaily = Math.max(1, ...stats.daily.map(item => item.count));
@@ -1581,7 +1591,7 @@ async function renderStats() {
     : '<p class="hint">As aberturas aparecerão aqui conforme você importar e revisar posições.</p>';
   const hardestRows = stats.hardestPositions.length
     ? stats.hardestPositions.map(item => '<div class="performance-list-row"><div><strong>' + escapeHtml(item.opening) + '</strong><small>Posição ' + escapeHtml(item.ply ?? '—') + (item.moveSan ? ' · Lance ' + escapeHtml(item.moveSan) : '') + ' · ' + item.reviews + ' revisões</small></div><span class="performance-lapse">' + item.lapses + ' ' + (item.lapses === 1 ? 'lapso' : 'lapsos') + '</span></div>').join('')
-    : '<p class="hint">Ainda não há lapsos registrados neste repertório. Continue treinando para identificar as posições mais difíceis.</p>';
+    : '<p class="hint">Ainda não há lapsos registrados nos repertórios selecionados.</p>';
   const upcomingRows = [
     ['Vencidas ou disponíveis agora', stats.upcoming.overdue],
     ['Próximos 7 dias', stats.upcoming.next7Days],
@@ -1594,25 +1604,39 @@ async function renderStats() {
   const ratingRows = [['De novo',stats.ratings.again,'again'],['Difícil',stats.ratings.hard,'hard'],['Bom',stats.ratings.good,'good'],['Fácil',stats.ratings.easy,'easy']].map(item =>
     '<div class="rating-distribution-row"><div><span>' + item[0] + '</span><strong>' + item[1] + ' · ' + percent(item[1]) + '%</strong></div><div class="rating-distribution-track"><span class="rating-segment-' + item[2] + '" style="width:' + percent(item[1]) + '%"></span></div></div>'
   ).join('');
+  const repertoireFilters = availableRepertoires.map(item =>
+    '<label class="stats-repertoire-option"><input type="checkbox" data-stats-repertoire="' + escapeHtml(item.id) + '" ' + (selectedSet.has(String(item.id)) ? 'checked' : '') + '><span>' + escapeHtml(item.name) + '</span><small>' + (item.color === 'w' ? 'Brancas' : item.color === 'b' ? 'Negras' : 'Ambos') + '</small></label>'
+  ).join('');
+  const openingPerformanceRows = (items, empty) => items.length
+    ? items.map(item => '<div class="performance-list-row"><div><strong>' + escapeHtml(item.name) + '</strong><small>' + item.games + ' partidas · ' + item.wins + 'V ' + item.draws + 'E ' + item.losses + 'D</small></div><span class="performance-lapse">' + item.scorePercent + '%</span></div>').join('')
+    : '<p class="hint">' + empty + '</p>';
+  const colorRows = lichess.byColor.map(item => '<div class="performance-list-row"><div><strong>' + (item.color === 'w' ? 'Com Brancas' : 'Com Negras') + '</strong><small>' + item.games + ' partidas · ' + item.wins + 'V ' + item.draws + 'E ' + item.losses + 'D</small></div><span class="performance-lapse">' + (item.scorePercent === null ? '—' : item.scorePercent + '%') + '</span></div>').join('');
+  const gameStatsMarkup = lichess.applicableGames
+    ? '<div class="stat-grid performance-kpis"><div class="stat-card"><span>APROVEITAMENTO</span><strong>' + lichess.scorePercent + '%</strong><small>' + lichess.wins + ' vitórias · ' + lichess.draws + ' empates · ' + lichess.losses + ' derrotas</small></div><div class="stat-card"><span>PREPARAÇÃO SEGUIDA</span><strong>' + lichess.coveragePercent + '%</strong><small>' + lichess.covered + ' de ' + lichess.applicableGames + ' partidas comparáveis</small></div><div class="stat-card"><span>ATÉ O PRIMEIRO DESVIO</span><strong>' + (lichess.averageMovesToFirstDeviation ?? '—') + '</strong><small>Média do número do lance, quando houve desvio</small></div><div class="stat-card"><span>SEUS PRÓPRIOS DESVIOS</span><strong>' + lichess.playerDeviations + '</strong><small>Média até seu desvio: ' + (lichess.averageMovesToPlayerDeviation ?? '—') + ' lances</small></div></div><div class="performance-two-columns"><section class="card performance-section"><div class="eyebrow">MELHORES ABERTURAS/DEFESAS</div><h2>Maior aproveitamento</h2><div class="performance-list">' + openingPerformanceRows(lichess.bestOpenings, 'São necessárias pelo menos duas partidas concluídas por abertura.') + '</div></section><section class="card performance-section"><div class="eyebrow">PONTOS A MELHORAR</div><h2>Menor aproveitamento</h2><div class="performance-list">' + openingPerformanceRows(lichess.worstOpenings, 'Ainda não há amostras suficientes para comparar.') + '</div></section></div><section class="card performance-section"><div class="eyebrow">DESEMPENHO POR COR</div><h2>Brancas e Negras</h2><div class="performance-list">' + colorRows + '</div></section><p class="hint">Base: ' + lichess.applicableGames + ' partidas concluídas e comparáveis entre as ' + lichess.totalGames + ' analisadas nesta sessão. Partidas sem repertório correspondente ou sem resultado final ficam fora do aproveitamento. As classificações por abertura exigem ao menos duas partidas concluídas.</p>'
+    : '<section class="card performance-section"><div class="eyebrow">LICHESS · PARTIDAS REAIS</div><h2>Transforme suas partidas em estatísticas</h2><p class="hint">' + (lichess.totalGames ? 'As partidas carregadas ainda não têm resultados concluídos e comparáveis com seus repertórios.' : 'Analise suas partidas na tela Partidas para descobrir seu aproveitamento por abertura, fidelidade à preparação e momento dos desvios.') + '</p><button type="button" class="button" data-stats-open-games>Ir para Partidas</button></section>';
   const html = [
-    '<div class="performance-intro"><div><div class="eyebrow">VISÃO GERAL DO REPERTÓRIO</div><p>Seu progresso é calculado a partir das revisões registradas, sem alterar os agendamentos FSRS.</p></div><div class="performance-period" role="group" aria-label="Período do gráfico">' + periodButtons + '</div></div>',
-    '<div class="stat-grid performance-kpis">',
-    '<div class="stat-card"><span>CARDS DE LANCES</span><strong>' + stats.totalPositions + '</strong><small>' + stats.newPositions + ' novos · ' + stats.reviewedPositions + ' já revisados</small></div>',
-    '<div class="stat-card"><span>REVISÕES REGISTRADAS</span><strong>' + stats.totalReviews + '</strong><small>Histórico deste repertório</small></div>',
-    '<div class="stat-card"><span>RECUPERAÇÃO BEM-SUCEDIDA</span><strong>' + recall + '</strong><small>' + stats.successfulReviews + ' de ' + ratingTotal + ' avaliações sem “De novo”</small></div>',
-    '<div class="stat-card"><span>LAPSOS REGISTRADOS</span><strong>' + positions.reduce((sum, item) => sum + (Number(item.lapses) || 0), 0) + '</strong><small>Cards avaliados como “De novo”</small></div></div>',
-    '<div class="performance-section card"><div class="performance-section-heading"><div><div class="eyebrow">RITMO DE ESTUDO</div><h2>Revisões por dia</h2></div><span class="muted">' + period + ' dias</span></div><div class="performance-chart" role="img" aria-label="Quantidade de revisões por dia nos últimos ' + period + ' dias">' + chart + '</div><p class="hint">Cada barra representa a quantidade de avaliações salvas naquele dia. Dias sem barra tiveram zero revisões.</p></div>',
-    '<div class="performance-two-columns"><section class="card performance-section"><div class="eyebrow">COMO VOCÊ RECUPERA</div><h2>Distribuição das avaliações</h2><div class="rating-distribution">' + ratingRows + '</div><p class="hint">Difícil, Bom e Fácil contam como recuperação bem-sucedida; De novo conta como lapso. Isso descreve suas avaliações, não uma medição independente da memória.</p></section>',
-    '<section class="card performance-section"><div class="eyebrow">CALENDÁRIO FSRS</div><h2>Próximas revisões</h2><div class="performance-list">' + upcomingRows + '</div><p class="hint">O calendário mostra os vencimentos atuais dos cartões, sem recalcular nem modificar os intervalos.</p></section></div>',
-    '<div class="performance-two-columns"><section class="card performance-section"><div class="eyebrow">PONTOS DE ATENÇÃO</div><h2>Cards com mais lapsos</h2><div class="performance-list">' + hardestRows + '</div></section>',
-    '<section class="card performance-section"><div class="eyebrow">VISÃO POR ABERTURA</div><h2>Onde estão os lapsos</h2><div class="performance-list">' + openingRows + '</div></section></div>',
-    '<div class="card performance-section performance-privacy"><div class="eyebrow">DADOS E PRIVACIDADE</div><p class="hint">O histórico fica no IndexedDB deste navegador. O painel apenas lê os dados existentes; exporte um backup para proteger ou transferir seu repertório.</p><div class="performance-actions"><button class="button" id="export-backup">Exportar backup JSON</button><button class="button button-quiet" id="import-backup">Restaurar backup</button><input type="file" id="backup-file" accept=".json,application/json" hidden></div></div>'
+    '<section class="card performance-section stats-repertoire-filter"><div class="performance-section-heading"><div><div class="eyebrow">ESCOPO DAS ESTATÍSTICAS</div><h2>Quais repertórios analisar?</h2></div><span class="muted">' + selectedIds.length + ' selecionado(s)</span></div><div class="stats-repertoire-options">' + (repertoireFilters || '<p class="hint">Nenhum repertório ativo.</p>') + '</div><div class="performance-period"><button type="button" data-stats-select="all">Selecionar todos</button><button type="button" data-stats-select="active">Somente atual</button><button type="button" data-stats-select="none">Limpar seleção</button></div></section>',
+    '<div class="performance-intro"><div><div class="eyebrow">VISÃO GERAL DOS REPERTÓRIOS</div><p>Consolidado de ' + selectedIds.length + ' repertório(s). O histórico FSRS é apenas consultado; os agendamentos não são alterados.</p></div><div class="performance-period" role="group" aria-label="Período do gráfico">' + periodButtons + '</div></div>',
+    '<div class="stat-grid performance-kpis"><div class="stat-card"><span>CARDS DE LANCES</span><strong>' + stats.totalPositions + '</strong><small>' + stats.newPositions + ' novos · ' + stats.reviewedPositions + ' já revisados</small></div><div class="stat-card"><span>REVISÕES REGISTRADAS</span><strong>' + stats.totalReviews + '</strong><small>Histórico dos repertórios selecionados</small></div><div class="stat-card"><span>RECUPERAÇÃO BEM-SUCEDIDA</span><strong>' + recall + '</strong><small>' + stats.successfulReviews + ' de ' + ratingTotal + ' avaliações sem “De novo”</small></div><div class="stat-card"><span>LAPSOS REGISTRADOS</span><strong>' + positions.reduce((sum, item) => sum + (Number(item.lapses) || 0), 0) + '</strong><small>Cards avaliados como “De novo”</small></div></div>',
+    '<div class="performance-section card"><div class="performance-section-heading"><div><div class="eyebrow">RITMO DE ESTUDO</div><h2>Revisões por dia</h2></div><span class="muted">' + period + ' dias</span></div><div class="performance-chart" role="img" aria-label="Quantidade de revisões por dia nos últimos ' + period + ' dias">' + chart + '</div><p class="hint">Cada barra representa a quantidade de avaliações salvas naquele dia.</p></div>',
+    '<div class="performance-two-columns"><section class="card performance-section"><div class="eyebrow">COMO VOCÊ RECUPERA</div><h2>Distribuição das avaliações</h2><div class="rating-distribution">' + ratingRows + '</div><p class="hint">Difícil, Bom e Fácil contam como recuperação bem-sucedida; De novo conta como lapso. Isso descreve suas avaliações, não uma medição independente da memória.</p></section><section class="card performance-section"><div class="eyebrow">CALENDÁRIO FSRS</div><h2>Próximas revisões</h2><div class="performance-list">' + upcomingRows + '</div><p class="hint">Vencimentos atuais, sem recalcular intervalos.</p></section></div>',
+    '<div class="performance-two-columns"><section class="card performance-section"><div class="eyebrow">PONTOS DE ATENÇÃO</div><h2>Cards com mais lapsos</h2><div class="performance-list">' + hardestRows + '</div></section><section class="card performance-section"><div class="eyebrow">VISÃO POR ABERTURA</div><h2>Onde estão os lapsos</h2><div class="performance-list">' + openingRows + '</div></section></div>',
+    '<section class="performance-section"><div class="performance-section-heading"><div><div class="eyebrow">LICHESS · DESEMPENHO NAS PARTIDAS</div><h2>Seu repertório na prática</h2></div><span class="muted">' + (lichess.totalGames ? lichess.totalGames + ' partidas carregadas' : 'Aguardando análise') + '</span></div>' + gameStatsMarkup + '</section>',
+    '<div class="card performance-section performance-privacy"><div class="eyebrow">DADOS E PRIVACIDADE</div><p class="hint">As estatísticas do repertório leem o IndexedDB local. As estatísticas Lichess usam somente as partidas já analisadas na tela Partidas (até 20, 50 ou 100 por consulta); não importam partidas nem alteram cards, FSRS, sincronização ou backups.</p><div class="performance-actions"><button class="button" id="export-backup">Exportar backup JSON</button><button class="button button-quiet" id="import-backup">Restaurar backup</button><input type="file" id="backup-file" accept=".json,application/json" hidden></div></div>'
   ].join('');
   $('#view-root').innerHTML = html;
-  $('#view-root').querySelectorAll('[data-stats-period]').forEach(button => button.addEventListener('click', () => {
-    state.statsPeriod = Number(button.dataset.statsPeriod);
+  $('#view-root').querySelectorAll('[data-stats-period]').forEach(button => button.addEventListener('click', () => { state.statsPeriod = Number(button.dataset.statsPeriod); renderStats(); }));
+  $('#view-root').querySelectorAll('[data-stats-repertoire]').forEach(input => input.addEventListener('change', () => {
+    state.statsRepertoireIds = [...$('#view-root').querySelectorAll('[data-stats-repertoire]:checked')].map(item => item.dataset.statsRepertoire);
     renderStats();
   }));
+  $('#view-root').querySelectorAll('[data-stats-select]').forEach(button => button.addEventListener('click', () => {
+    const mode = button.dataset.statsSelect;
+    state.statsRepertoireIds = mode === 'all' ? availableRepertoires.map(item => item.id)
+      : mode === 'active' ? defaultIds : [];
+    renderStats();
+  }));
+  $('[data-stats-open-games]')?.addEventListener('click', () => { state.view = 'games'; render(); });
   $('#export-backup').addEventListener('click', async()=>{const data=await exportData();downloadBlob(JSON.stringify(data,null,2),'repertorio-backup.json','application/json');});
   $('#import-backup').addEventListener('click',()=>$('#backup-file').click());
   $('#backup-file').addEventListener('change',async e=>{try{if(e.target.files[0]){await importData(JSON.parse(await e.target.files[0].text()));await loadPositions();renderStats();toast('Backup restaurado.');}}catch(err){toast(err.message);}finally{e.target.value='';}});
