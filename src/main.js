@@ -10,7 +10,8 @@ import { buildExplorerGraph, countUniqueExplorerPositions, findExplorerMoveEdges
 import { buildPerformanceStats } from './performance.js';
 import { buildLichessPerformanceStats } from './lichess-performance.js';
 import { findGameRepertoireGaps } from './game-gaps.js';
-import { beginLichessLogin, completeLichessLogin, signOutLichess, isLichessConnected, fetchLichessAccount, fetchLichessGames } from './lichess.js';
+import { beginLichessLogin, completeLichessLogin, signOutLichess, isLichessConnected, fetchLichessAccount, fetchLichessGames, fetchPublicLichessGames } from './lichess.js';
+import { parseOpponentPgnGames, buildOpponentProfile } from './opponent-scout.js';
 import { parseLichessPgnGames, analyzeLichessGames } from './game-analysis.js';
 import { getLichessStatsCached, ratingsForMinimum } from './lichess-cache.js';
 import { scanBlindSpots, formatProbability } from './blind-spots.js';
@@ -25,7 +26,7 @@ import { planCardIntro } from './card-intro.js';
 import { readBoardSoundsEnabled, writeBoardSoundsEnabled, playBoardSound } from './board-sounds.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], studyCards: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, statsRepertoireIds: null, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, explorerScopeColor: 'single', explorerScopeIds: [], lastRatedReview: null, gameAnalysis: { status: 'idle', busy: false, limit: 50, username: '', targetUsername: '', results: [], error: '' }, stockfish: { status: 'idle', fen: '', label: '', depth: 14, result: null, progress: null, error: '', panelOpen: false, comparisonPositions: null } };
+const state = { view: 'study', positions: [], studyCards: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, statsRepertoireIds: null, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, explorerScopeColor: 'single', explorerScopeIds: [], lastRatedReview: null, gameAnalysis: { status: 'idle', busy: false, limit: 50, username: '', targetUsername: '', results: [], error: '' }, opponentScout: { username: '', max: 100, speed: 'all', status: 'idle', games: [], profile: null, source: '', error: '' }, stockfish: { status: 'idle', fen: '', label: '', depth: 14, result: null, progress: null, error: '', panelOpen: false, comparisonPositions: null } };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 let studyBoardMode = readStudyBoardMode();
 let boardSoundsEnabled = readBoardSoundsEnabled();
@@ -1666,6 +1667,47 @@ async function renderStats() {
   $('#import-backup').addEventListener('click',()=>$('#backup-file').click());
   $('#backup-file').addEventListener('change',async e=>{try{if(e.target.files[0]){await importData(JSON.parse(await e.target.files[0].text()));await loadPositions();renderStats();toast('Backup restaurado.');}}catch(err){toast(err.message);}finally{e.target.value='';}});
 }
+
+function renderOpponentScout() {
+  const scout = state.opponentScout;
+  const profile = scout.profile;
+  const formatDate = value => value ? new Date(value).toLocaleDateString('pt-BR') : 'Data não informada';
+  const outcomeLabel = value => value === 'win' ? 'Vitória' : value === 'draw' ? 'Empate' : value === 'loss' ? 'Derrota' : 'Sem resultado';
+  const colorPanel = item => {
+    const colorName = item.color === 'w' ? 'Adversário de Brancas' : 'Adversário de Negras';
+    const rows = item.openings.length ? item.openings.map(opening =>
+      '<tr><td><strong>' + escapeHtml(opening.name) + '</strong><small>' + opening.games + ' partida(s) · ' + opening.sample.label + '</small></td><td>' + opening.frequency + '%</td><td>' + (opening.scorePercent === null ? '—' : opening.scorePercent + '%') + '<small>' + opening.wins + 'V · ' + opening.draws + 'E · ' + opening.losses + 'D</small></td><td>' + escapeHtml(formatDate(opening.latestDate)) + '</td></tr>'
+    ).join('') : '<tr><td colspan="4">Nenhuma partida encontrada para esta cor.</td></tr>';
+    return '<section class="card scout-color-panel"><div class="scout-color-heading"><div><span class="eyebrow">' + colorName.toUpperCase() + '</span><h3>' + item.games + ' partidas</h3></div><span class="scout-sample">' + item.sample.label + '</span></div><p class="scout-sample-note">' + escapeHtml(item.sample.note) + '</p><div class="scout-summary-strip"><span><strong>' + (item.scorePercent === null ? '—' : item.scorePercent + '%') + '</strong><small>Pontuação</small></span><span><strong>' + item.wins + ' / ' + item.draws + ' / ' + item.losses + '</strong><small>Vitórias / empates / derrotas</small></span><span><strong>' + escapeHtml(formatDate(item.latestDate)) + '</strong><small>Partida mais recente</small></span></div><div class="scout-table-wrap"><table class="scout-table"><thead><tr><th>Abertura</th><th>Freq.</th><th>Pontuação</th><th>Recência</th></tr></thead><tbody>' + rows + '</tbody></table></div></section>';
+  };
+  const games = profile?.games ?? [];
+  const recent = games.slice(0, 20).map(game =>
+    '<article class="scout-game-row"><div><strong>' + escapeHtml(game.opponent) + '</strong><small>' + escapeHtml(formatDate(game.date)) + ' · ' + (game.playerColor === 'w' ? 'Brancas' : 'Negras') + ' · ' + escapeHtml(game.speed) + ' · ' + escapeHtml(outcomeLabel(game.outcome)) + '</small><small>' + escapeHtml(game.opening) + '</small></div>' + (game.url ? '<a href="' + escapeHtml(game.url) + '" target="_blank" rel="noopener noreferrer">Abrir ↗</a>' : '<span>Sem link</span>') + '</article>'
+  ).join('');
+  const resultMarkup = profile ? '<div class="scout-profile-heading"><div><span class="eyebrow">PERFIL ANALISADO</span><h2>' + escapeHtml(profile.username) + '</h2><p>' + profile.totalGames + ' partidas · fonte: ' + escapeHtml(scout.source) + ' · última partida: ' + escapeHtml(formatDate(profile.latestDate)) + '</p></div><span class="scout-sample">' + profile.sample.label + '</span></div><p class="scout-sample-note">' + escapeHtml(profile.sample.note) + ' Os resultados descrevem somente a amostra importada.</p><div class="scout-color-grid">' + profile.byColor.map(colorPanel).join('') + '</div><section class="card scout-games-panel"><div class="eyebrow">PARTIDAS DE ORIGEM</div><h3>Partidas mais recentes</h3><p>Links e metadados que permitem conferir a origem das estatísticas.</p>' + (recent || '<p>Nenhuma partida disponível.</p>') + '</section>' : '<section class="card scout-empty"><div class="empty-icon">◎</div><h2>Conheça o próximo adversário.</h2><p>Informe o username Lichess para consultar partidas públicas ou importe um PGN exportado de qualquer plataforma. A análise acontece em memória e não altera seus repertórios, cards ou FSRS.</p></section>';
+  $('#view-root').innerHTML = '<div class="scout-page"><section class="card scout-controls-card"><div class="eyebrow">PREPARAÇÃO INDIVIDUAL</div><h2>Scout de adversários</h2><p>Perfil de abertura separado por cor, com frequência, recência, resultados e tamanho da amostra.</p><div class="scout-controls"><label>Username do adversário<input id="scout-username" maxlength="30" autocomplete="off" placeholder="Ex.: jogador123" value="' + escapeHtml(scout.username) + '"></label><label>Quantidade de partidas<select id="scout-max"><option value="20"' + (scout.max === 20 ? ' selected' : '') + '>20</option><option value="50"' + (scout.max === 50 ? ' selected' : '') + '>50</option><option value="100"' + (scout.max === 100 ? ' selected' : '') + '>100</option><option value="200"' + (scout.max === 200 ? ' selected' : '') + '>200</option><option value="300"' + (scout.max === 300 ? ' selected' : '') + '>300</option></select></label><label>Ritmo<select id="scout-speed"><option value="all"' + (scout.speed === 'all' ? ' selected' : '') + '>Todos, separados no relatório</option><option value="bullet"' + (scout.speed === 'bullet' ? ' selected' : '') + '>Bullet</option><option value="blitz"' + (scout.speed === 'blitz' ? ' selected' : '') + '>Blitz</option><option value="rapid"' + (scout.speed === 'rapid' ? ' selected' : '') + '>Rápidas</option><option value="classical"' + (scout.speed === 'classical' ? ' selected' : '') + '>Clássicas</option></select></label><div class="scout-actions"><button class="button" id="scout-fetch" ' + (scout.status === 'loading' ? 'disabled' : '') + '>' + (scout.status === 'loading' ? 'Consultando…' : 'Buscar partidas Lichess') + '</button><button class="button button-quiet" id="scout-import">Importar PGN</button></div></div><p class="scout-privacy">Somente partidas públicas. Não é necessário conectar sua conta Lichess. O PGN importado não é salvo no banco do aplicativo.</p>' + (scout.error ? '<p class="scout-error">' + escapeHtml(scout.error) + '</p>' : '') + '</section>' + resultMarkup + '</div>';
+  $('#scout-fetch')?.addEventListener('click', async () => {
+    const username = $('#scout-username').value.trim();
+    const max = Number($('#scout-max').value);
+    scout.username = username; scout.max = max; scout.speed = $('#scout-speed').value;
+    scout.error = ''; scout.status = 'loading'; renderOpponentScout();
+    try {
+      const pgn = await fetchPublicLichessGames(username, { max });
+      const imported = parseOpponentPgnGames(pgn);
+      if (!imported.length) throw new Error('A Lichess não retornou partidas Standard com lances para esse perfil.');
+      scout.games = imported; scout.source = 'Lichess público'; scout.profile = buildOpponentProfile(imported, username, { speeds: scout.speed === 'all' ? null : [scout.speed] });
+      scout.status = 'done';
+    } catch (error) { scout.status = 'error'; scout.error = error.message; }
+    renderOpponentScout();
+  });
+  $('#scout-import')?.addEventListener('click', () => $('#scout-pgn-file').click());
+  $('#scout-speed')?.addEventListener('change', event => {
+    scout.speed = event.target.value;
+    if (scout.games.length && scout.username) scout.profile = buildOpponentProfile(scout.games, scout.username, { speeds: scout.speed === 'all' ? null : [scout.speed] });
+    renderOpponentScout();
+  });
+}
+
 function renderGamesAnalysis() {
   const analysis = state.gameAnalysis;
   const connected = isLichessConnected();
@@ -1890,7 +1932,7 @@ function render() {
   if (state.view !== 'explorer') destroyExplorer3d();
   if (state.view !== 'games') destroyGames3d();
   document.querySelectorAll('.nav-item').forEach(btn=>btn.classList.toggle('active',btn.dataset.view===state.view));
-  const config={study:['TREINO DIÁRIO','Hora de jogar.','Recupere as posições do seu repertório.',renderStudy],repertoire:['SEU BANCO DE POSIÇÕES','Seu repertório.','As posições importadas e suas respostas esperadas.',renderRepertoire],explorer:['EXPLORADOR DE REPERTÓRIO','Explore suas variantes.','Navegue pelos lances, comentários e posições transpostas.',renderExplorer],stats:['ACOMPANHAMENTO','Consistência vence.','Acompanhe suas revisões e cuide dos seus dados.',renderStats],games:['ANÁLISE DE PARTIDAS','O repertório na prática.','Compare suas partidas recentes com as linhas que você preparou.',renderGamesAnalysis]}[state.view];
+  const config={study:['TREINO DIÁRIO','Hora de jogar.','Recupere as posições do seu repertório.',renderStudy],repertoire:['SEU BANCO DE POSIÇÕES','Seu repertório.','As posições importadas e suas respostas esperadas.',renderRepertoire],explorer:['EXPLORADOR DE REPERTÓRIO','Explore suas variantes.','Navegue pelos lances, comentários e posições transpostas.',renderExplorer],stats:['ACOMPANHAMENTO','Consistência vence.','Acompanhe suas revisões e cuide dos seus dados.',renderStats],games:['ANÁLISE DE PARTIDAS','O repertório na prática.','Compare suas partidas recentes com as linhas que você preparou.',renderGamesAnalysis],'opponent-scout':['PREPARAÇÃO COMPETITIVA','Conheça seu adversário.','Investigue tendências reais antes do confronto.',renderOpponentScout]}[state.view];
   $('#section-kicker').textContent=config[0];$('#page-title').textContent=config[1];$('#page-subtitle').textContent=config[2];config[3]();
   renderWorkspaceRails();
 }
@@ -1986,6 +2028,27 @@ $('#repertoire-list')?.addEventListener('click', async event => {
   render();
 });
 $('#pgn-file').addEventListener('change',async e=>{try{if(e.target.files[0])await importPgnFile(e.target.files[0]);}catch(err){toast(`Erro no PGN: ${err.message}`);}finally{e.target.value='';}});
+$('#scout-pgn-file').addEventListener('change', async event => {
+  const file = event.target.files?.[0];
+  try {
+    if (!file) return;
+    const username = $('#scout-username')?.value.trim() || state.opponentScout.username;
+    if (!/^[a-zA-Z0-9_-]{2,30}$/.test(username)) throw new Error('Informe primeiro o username do adversário (2 a 30 caracteres).');
+    const parsed = parseOpponentPgnGames(await file.text());
+    if (!parsed.length) throw new Error('Nenhuma partida Standard válida foi encontrada no PGN.');
+    const scout = state.opponentScout;
+    scout.username = username;
+    scout.speed = $('#scout-speed')?.value ?? scout.speed;
+    scout.games = parsed;
+    scout.source = 'PGN: ' + file.name;
+    scout.profile = buildOpponentProfile(parsed, username, { speeds: scout.speed === 'all' ? null : [scout.speed] });
+    scout.status = 'done'; scout.error = '';
+    state.view = 'opponent-scout'; render();
+  } catch (error) {
+    state.opponentScout.error = error.message;
+    state.view = 'opponent-scout'; render();
+  } finally { event.target.value = ''; }
+});
 document.addEventListener('keydown', e => {
   const ratingKey = ({ Digit1: '1', Digit2: '2', Digit3: '3', Digit4: '4', Numpad1: '1', Numpad2: '2', Numpad3: '3', Numpad4: '4' })[e.code] ?? e.key;
   if (e.altKey || e.ctrlKey || e.metaKey) return;
