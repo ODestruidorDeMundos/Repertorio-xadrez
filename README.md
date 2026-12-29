@@ -56,6 +56,10 @@ npm run build
 - O arrastar de peças está implementado para mouse/desktop; em telas touch, use selecionar a peça e tocar na casa de destino.
 - A promoção ainda usa uma caixa de diálogo simples do navegador.
 - Ainda precisamos validar visualmente o tabuleiro em navegadores e dispositivos reais e ampliar os testes com PGNs exportados por diferentes programas.
+- Biblioteca pessoal de finais: criação e edição de cards com FEN, pergunta, tema, dificuldade, solução PGN validada e comentários.
+- Estudo de finais no tabuleiro 3D, navegação lance a lance, perspectiva girável e opção de posição espelhada.
+- Revisões dos finais agendadas pelo mesmo FSRS-7, com histórico salvo no IndexedDB e incluído nos backups/sincronização existentes.
+
 - Stockfish/análise de engine e Chess960 não estão implementados.
 - A equivalência de transposição é conservadora: considera peças, lado a jogar, direitos de roque e en passant; não modela semântica de repetição ou regra dos 50 lances.
 
