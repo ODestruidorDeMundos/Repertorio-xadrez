@@ -1061,12 +1061,12 @@ async function mountExplorer3d(host, fen, graph) {
     }});
   } catch (error) { if (token === explorer3dToken) toast('Não foi possível carregar o tabuleiro 3D: ' + error.message); }
 }
-async function mountGames3d(host, fen) {
+async function mountGames3d(host, fen, flipped) {
   const token = ++games3dToken;
   try {
     const module = await import('./three-board.js');
     if (token !== games3dToken || !$('#games-board-3d')) return;
-    games3dController = await module.mountChessboard3D(host, { fen, interactive: false });
+    games3dController = await module.mountChessboard3D(host, { fen, flipped, interactive: false });
   } catch (error) { if (token === games3dToken) toast('Não foi possível carregar o tabuleiro 3D: ' + error.message); }
 }
 
@@ -1653,6 +1653,7 @@ function renderGamesAnalysis() {
       : '<p class="hint">Nenhuma partida recente de xadrez padrão foi encontrada para esta conta.</p>')
     : '';
   const selectedGame = analysis.results[selectedGameBoardIndex];
+  if (selectedGame) { state.boardFlipped = selectedGame.playerColor === 'b'; state.lastMoveSquares = selectedGamePly > 0 ? [selectedGame.moves[selectedGamePly - 1]?.uci?.slice(0,2), selectedGame.moves[selectedGamePly - 1]?.uci?.slice(2,4)].filter(Boolean) : []; }
   const selectedGameFen = selectedGame
     ? (selectedGamePly > 0 ? selectedGame.moves?.[selectedGamePly - 1]?.after : new Chess().fen()) || new Chess().fen()
     : '';
@@ -1675,8 +1676,8 @@ function renderGamesAnalysis() {
     const freshHost = $('#games-board-3d');
     if (previousGamesHost && games3dController) {
       freshHost?.replaceWith(previousGamesHost);
-      games3dController.update({ fen: selectedGameFen, interactive: false });
-    } else if (freshHost) mountGames3d(freshHost, selectedGameFen);
+      games3dController.update({ fen: selectedGameFen, flipped: selectedGame.playerColor === 'b', interactive: false });
+    } else if (freshHost) mountGames3d(freshHost, selectedGameFen, selectedGame.playerColor === 'b');
   } else destroyGames3d();
   $('#game-board-back')?.addEventListener('click', () => { selectedGamePly = Math.max(0, selectedGamePly - 1); renderGamesAnalysis(); });
   $('#game-board-forward')?.addEventListener('click', () => {
@@ -1815,6 +1816,8 @@ function renderWorkspaceRails() {
   }
 }
 function render() {
+  if (state.view !== 'explorer') destroyExplorer3d();
+  if (state.view !== 'games') destroyGames3d();
   document.querySelectorAll('.nav-item').forEach(btn=>btn.classList.toggle('active',btn.dataset.view===state.view));
   const config={study:['TREINO DIÁRIO','Hora de jogar.','Recupere as posições do seu repertório.',renderStudy],repertoire:['SEU BANCO DE POSIÇÕES','Seu repertório.','As posições importadas e suas respostas esperadas.',renderRepertoire],explorer:['EXPLORADOR DE REPERTÓRIO','Explore suas variantes.','Navegue pelos lances, comentários e posições transpostas.',renderExplorer],stats:['ACOMPANHAMENTO','Consistência vence.','Acompanhe suas revisões e cuide dos seus dados.',renderStats],games:['ANÁLISE DE PARTIDAS','O repertório na prática.','Compare suas partidas recentes com as linhas que você preparou.',renderGamesAnalysis]}[state.view];
   $('#section-kicker').textContent=config[0];$('#page-title').textContent=config[1];$('#page-subtitle').textContent=config[2];config[3]();
