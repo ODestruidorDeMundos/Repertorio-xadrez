@@ -719,3 +719,7 @@ footer{background:#0d0f11;border-color:#292e33}
 .study-board-mode button.active{border-color:var(--accent,var(--gold));background:var(--accent-soft,rgba(180,148,91,.16));font-weight:700}
 .study-board-3d{width:100%;aspect-ratio:1;max-height:min(78vw,680px);min-height:300px;position:relative;overflow:hidden;border-radius:10px;touch-action:none;background:#20271f}
 .study-board-3d canvas{display:block;width:100%;height:100%;outline:none}
+
+.study-board-mode button[data-board-sounds]{margin-left:8px;min-width:116px;font-size:11px}
+.study-board-mode button[data-board-sounds].active{border-color:var(--accent,var(--gold));color:var(--text)}
+@media(max-width:560px){.study-board-mode{gap:5px;flex-wrap:wrap}.study-board-mode button[data-board-sounds]{margin-left:0;min-width:104px}}
