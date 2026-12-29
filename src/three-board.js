@@ -145,9 +145,7 @@ export async function mountChessboard3D(host, options = {}) {
     const game=new Chess(currentFen);
     const legal=game.moves({square:from,verbose:true}).find(move=>move.to===to);
     if(!legal){draw(currentFen);return;}
-    let promotion=legal.promotion;
-    if(promotion){promotion=(window.prompt('Promoção: q (dama), r (torre), b (bispo), n (cavalo)','q')||'q').toLowerCase();if(!['q','r','b','n'].includes(promotion)){draw(currentFen);return;}}
-    const move=game.move({from,to,...(promotion?{promotion}:{})});
+    const move=game.move({from,to,...(legal.promotion?{promotion:legal.promotion}:{})});
     options.onMove?.(move);
   }
   renderer.domElement.addEventListener('pointerdown',pointerDown);
