@@ -19,12 +19,13 @@ describe('Chess.com public games', () => {
   it('downloads recent monthly archives sequentially and preserves source URLs', async () => {
     const fetchMock = vi.fn()
       .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ archives: ['https://api.chess.com/pub/player/Target/games/2026/10', 'https://api.chess.com/pub/player/Target/games/2026/11'] }) })
-      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ games: [{ rules: 'chess', pgn: pgn(), url: 'https://www.chess.com/game/live/111', time_class: 'blitz', time_control: '180+2', end_time: 1794000000 }] }) });
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ games: [{ rules: 'chess', pgn: pgn(), url: 'https://www.chess.com/game/live/111', time_class: 'blitz', time_control: '180+2', end_time: 1794000000 }] }) })
+      .mockResolvedValueOnce({ ok: true, status: 200, json: async () => ({ games: [{ rules: 'chess', pgn: pgn('Target', 'Rival2'), url: 'https://www.chess.com/game/live/110', time_class: 'rapid', time_control: '600+5', end_time: 1793000000 }] }) });
     vi.stubGlobal('fetch', fetchMock);
     const result = await fetchChessComGames('Target', { max: 20 });
     const games = parseOpponentPgnGames(result);
-    expect(fetchMock).toHaveBeenCalledTimes(2);
-    expect(games).toHaveLength(1);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(games).toHaveLength(2);
     expect(games[0].url).toBe('https://www.chess.com/game/live/111');
     expect(games[0].speed).toBe('blitz');
     expect(games[0].headers.White).toBe('Target');
