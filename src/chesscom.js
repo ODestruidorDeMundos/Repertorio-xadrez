@@ -12,7 +12,12 @@ function checkedTag(pgn, key, value) {
   const safe = String(value ?? '').replaceAll('\\', '\\\\').replaceAll('"', '\\"').replace(/[\r\n]/g, ' ');
   const line = '[' + key + ' "' + safe + '"]';
   const pattern = new RegExp('^\\[' + key + '\\s+"[^"]*"\\]$', 'mi');
-  return pattern.test(pgn) ? pgn.replace(pattern, line) : line + '\\n' + pgn;
+  if (pattern.test(pgn)) return pgn.replace(pattern, line);
+  const firstLineEnd = pgn.indexOf('\\n');
+  if (firstLineEnd >= 0 && /^\\[[A-Za-z]+\\s+"/.test(pgn.slice(0, firstLineEnd))) {
+    return pgn.slice(0, firstLineEnd + 1) + line + '\\n' + pgn.slice(firstLineEnd + 1);
+  }
+  return line + '\\n' + pgn;
 }
 
 function prepareGamePgn(game) {
