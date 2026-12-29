@@ -33,7 +33,10 @@ export function buildEndgameCard(input, existing = null) {
   const initialFen = start.fen();
   const solution = new Chess(initialFen);
   try {
-    if (solutionPgn) solution.loadPgn(solutionPgn, { strict: false });
+    if (solutionPgn) {
+      const body = solutionPgn.replace(/^\\s*(?:\\[[^\\]]+\\]\\s*)+/, '');
+      solution.loadPgn('[SetUp "1"]\\n[FEN "' + initialFen + '"]\\n\\n' + body, { strict: false });
+    }
   } catch (error) {
     throw new Error('A solução contém PGN ou lance ilegal: ' + error.message);
   }
