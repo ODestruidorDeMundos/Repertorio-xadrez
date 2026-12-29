@@ -131,8 +131,8 @@ function fenUci(move){return move.from+move.to+(move.promotion??'')}
 async function readLocalRepertoires(){
  const statusEl=document.querySelector('#trainingStatus');
  try{
-  if(!('indexedDB' in window))throw new Error('IndexedDB não está disponível neste navegador.');
-  if(indexedDB.databases){const known=await indexedDB.databases();if(!known.some(db=>db.name==='repertorio-xadrez-v3'))throw new Error('Não encontrei dados locais. Abra primeiro a demonstração principal e crie ou importe um repertório neste navegador.');}
+  if(!('indexedDB' in window)||typeof indexedDB.databases!=='function')throw new Error('Este navegador não permite verificar a base local com segurança. Atualize o navegador para usar o treino 3D.');
+  const known=await indexedDB.databases();if(!known.some(db=>db.name==='repertorio-xadrez-v3'))throw new Error('Não encontrei dados locais. Abra primeiro a demonstração principal e crie ou importe um repertório neste navegador.');
   const db=await new Promise((resolve,reject)=>{const req=indexedDB.open('repertorio-xadrez-v3');req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error);});
   const required=['positions','repertoires'];if(!required.every(name=>db.objectStoreNames.contains(name))){db.close();throw new Error('A base local não contém os dados de repertório esperados.');}
   const tx=db.transaction(required,'readonly');const [positions,repertoires]=await Promise.all(required.map(name=>new Promise((resolve,reject)=>{const req=tx.objectStore(name).getAll();req.onsuccess=()=>resolve(req.result);req.onerror=()=>reject(req.error)})));await new Promise((resolve,reject)=>{tx.oncomplete=resolve;tx.onerror=()=>reject(tx.error);tx.onabort=()=>reject(tx.error)});db.close();
