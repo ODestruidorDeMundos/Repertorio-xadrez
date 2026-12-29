@@ -210,7 +210,7 @@ function annotationLabels(card) {
     return nagLabels[key] ?? { symbol: String(value), label: 'Anotação PGN' };
   }).filter(item => item.symbol);
 }
-function boardMarkup(fen, interactive = true, animateLastMove = true) {
+function boardMarkup(fen, interactive = true, animateLastMove = false) {
   const chess = new Chess(fen);
   const board = chess.board();
   const files = state.boardFlipped ? 'hgfedcba'.split('') : 'abcdefgh'.split('');
@@ -351,7 +351,7 @@ function scheduleStudyPlayback(card, moves) {
         if (!study3dController) throw new Error('O tabuleiro 3D ainda está sendo preparado. Tente novamente.');
         await study3dController.playTransitions([transition], state.boardFen);
       } else {
-        renderStudy();
+        renderStudy({ animateLastMove: true });
       }
       if (!state.isPlayingLine || state.current?.cardId !== card.cardId) return;
       state.playbackTimer = setTimeout(step, studyBoardMode === '3d' ? 70 : 310);
@@ -376,12 +376,12 @@ function startLinePlayback() {
   renderStudy();
   scheduleStudyPlayback(card, card.replayMoves);
 }
-function studyBoardMarkup(fen) {
+function studyBoardMarkup(fen, animateLastMove = false) {
   const is3d = studyBoardMode === '3d';
   return '<div class="study-board-mode" role="group" aria-label="Aparência do tabuleiro"><span>Tabuleiro</span>'
     + '<button type="button" data-board-mode="2d" aria-pressed="'+(!is3d)+'" class="'+(!is3d?'active':'')+'">2D</button>'
     + '<button type="button" data-board-mode="3d" aria-pressed="'+is3d+'" class="'+(is3d?'active':'')+'">3D</button></div>'
-    + (is3d ? '<div class="study-board-3d" id="study-board-3d" aria-label="Tabuleiro tridimensional"></div>' : boardMarkup(fen));
+    + (is3d ? '<div class="study-board-3d" id="study-board-3d" aria-label="Tabuleiro tridimensional"></div>' : boardMarkup(fen, true, animateLastMove));
 }
 function bindStudyBoardMode() {
   document.querySelectorAll('[data-board-mode]').forEach(button => button.addEventListener('click', () => {
@@ -417,9 +417,12 @@ async function mountStudy3dBoard(fen) {
     renderStudy(); toast('Não foi possível carregar o tabuleiro 3D: ' + error.message + '. O modo 2D foi mantido.');
   }
 }
-function renderStudy() {
-  study3dLoadToken++;
-  study3dController?.destroy(); study3dController = null;
+function renderStudy({ preserve3d = false, animateLastMove = false } = {}) {
+  const preserved3dHost = preserve3d && studyBoardMode === '3d' ? $('#study-board-3d') : null;
+  if (!preserved3dHost) {
+    study3dLoadToken++;
+    study3dController?.destroy(); study3dController = null;
+  }
   chooseCard();
   let pendingIntro = null;
   if (state.current && state.current.cardId !== studyIntroCardId) {
@@ -446,9 +449,15 @@ function renderStudy() {
     return;
   }
   const card = state.current;
-  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${formatCardMoveNumbers(card)}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${studyBoardMarkup(state.boardFen ?? card.fen)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button>${card.replayMoves?.length ? '<button class="icon-button" id="play-line" type="button" '+(state.isPlayingLine?'disabled':'')+'>'+(state.isPlayingLine?'▶ Reproduzindo…':'▶ Reproduzir linha até aqui')+'</button>' : ''}<span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div></div></div>`;
+  $('#view-root').innerHTML = `<div class="study-grid"><div class="card board-card"><div class="card-top"><span class="pill">REVISÃO · POSIÇÃO ${formatCardMoveNumbers(card)}</span><span class="muted" style="font-size:11px">${card.opening}</span></div>${studyBoardMarkup(state.boardFen ?? card.fen, animateLastMove)}<div class="board-controls"><button class="icon-button" id="flip-board" type="button" aria-label="Girar tabuleiro 180 graus">↻ Girar tabuleiro</button>${card.replayMoves?.length ? '<button class="icon-button" id="play-line" type="button" '+(state.isPlayingLine?'disabled':'')+'>'+(state.isPlayingLine?'▶ Reproduzindo…':'▶ Reproduzir linha até aqui')+'</button>' : ''}<span class="muted" style="font-size:11px">Sua vez: ${card.color==='w'?'brancas':'pretas'}${state.lastPlayedMoves.length ? ` · ${state.lastPlayedMoves.join(' · ')}` : ''}</span></div></div></div>`;
   bindStudyBoardMode();
-  if (studyBoardMode === '3d') mountStudy3dBoard(state.boardFen ?? card.fen); else { study3dTransitions = []; bindInteractiveBoard(); }
+  if (studyBoardMode === '3d') {
+    const nextHost = $('#study-board-3d');
+    if (preserved3dHost && nextHost && study3dController) {
+      nextHost.replaceWith(preserved3dHost);
+      study3dController.update({ fen: state.boardFen ?? card.fen, interactive: !state.revealed && !state.isPlayingLine });
+    } else mountStudy3dBoard(state.boardFen ?? card.fen);
+  } else { study3dTransitions = []; bindInteractiveBoard(); }
   $('#flip-board').addEventListener('click',()=>{state.boardFlipped=!state.boardFlipped;renderStudy();});
   $('#play-line')?.addEventListener('click', startLinePlayback);
   renderWorkspaceRails();
@@ -483,7 +492,7 @@ function submitMove(move) {
   if (attempt === 'outside') {
     state.selectedSquare=null;state.legalTargets=[];
     state.hintArrow = expectedMoveUci(card);
-    renderStudy();
+    renderStudy({ preserve3d: studyBoardMode === '3d' });
     $('#feedback').textContent='Esse lance é legal, mas não faz parte do repertório nesta posição. A seta mostra o lance esperado neste card.';
     $('#feedback').style.color='var(--red)';
     return;
@@ -492,7 +501,7 @@ function submitMove(move) {
     state.selectedSquare=null;state.legalTargets=[];state.hintArrow=null;
     const answer = $('#move-answer');
     if (answer) answer.value = '';
-    renderStudy();
+    renderStudy({ preserve3d: studyBoardMode === '3d' });
     $('#feedback').textContent='Esse lance também pertence ao repertório, mas não é o esperado neste card. Há outra alternativa cadastrada para esta posição.';
     $('#feedback').style.color='var(--blue, #2563eb)';
     return;
@@ -518,7 +527,7 @@ function submitMove(move) {
   });
   state.boardFen=playedGame.fen();
   state.selectedSquare=null;state.legalTargets=[];
-  state.revealed=true;renderStudy();
+  state.revealed=true;renderStudy({ preserve3d: studyBoardMode === '3d', animateLastMove: true });
   $('#feedback').textContent='Correto! '+replyMessage+' Avalie sua recuperação.';
 }
 async function rateCard(value) {
