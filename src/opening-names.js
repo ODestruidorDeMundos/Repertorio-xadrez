@@ -2,7 +2,9 @@ import { Chess } from 'chess.js';
 import openingData from './data/chess-openings.tsv?raw';
 
 function positionKey(fen) {
-  return String(fen ?? '').split(/\s+/).slice(0, 4).join(' ');
+  const fields = String(fen ?? '').split(/\s+/).slice(0, 4);
+  if (fields.length === 4) fields[3] = '-'; // Ignore non-capturable en-passant targets in FENs.
+  return fields.join(' ');
 }
 
 const commonFamilies = new Map([
