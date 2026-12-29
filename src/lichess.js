@@ -124,6 +124,35 @@ export async function fetchLichessMastersStats(fen) {
 }
 
 
+/**
+ * Export public standard games for any Lichess username without OAuth.
+ * The response is processed in memory by the opponent scout.
+ */
+export async function fetchPublicLichessGames(username, { max = 100 } = {}) {
+  const target = String(username ?? '').trim();
+  if (!/^[a-zA-Z0-9_-]{2,30}$/.test(target)) {
+    throw new Error('Username Lichess inválido. Use de 2 a 30 letras, números, _ ou -.');
+  }
+  const limit = [20, 50, 100, 200, 300].includes(Number(max)) ? Number(max) : 100;
+  const url = new URL('/api/games/user/' + encodeURIComponent(target), AUTH_BASE);
+  url.search = new URLSearchParams({
+    max: String(limit),
+    variant: 'standard',
+    moves: 'true',
+    tags: 'true',
+    clocks: 'false',
+    evals: 'false',
+    opening: 'true',
+    finished: 'true',
+    sort: 'dateDesc'
+  }).toString();
+  const response = await fetch(url, { headers: { Accept: 'application/x-chess-pgn' } });
+  if (response.status === 404) throw new Error('Usuário Lichess não encontrado ou perfil indisponível.');
+  if (response.status === 429) throw new Error('A Lichess limitou temporariamente a consulta. Aguarde um minuto e tente novamente.');
+  if (!response.ok) throw new Error('Não foi possível exportar partidas públicas da Lichess (HTTP ' + response.status + ').');
+  return response.text();
+}
+
 /** Read the authenticated player's public account profile. */
 export async function fetchLichessAccount() {
   const token = getLichessToken();
