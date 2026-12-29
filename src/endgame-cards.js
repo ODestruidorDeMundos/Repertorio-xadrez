@@ -9,9 +9,12 @@ export function mirrorEndgameFen(fen) {
     [...rank].map(piece => /[a-z]/.test(piece) ? piece.toUpperCase() : /[A-Z]/.test(piece) ? piece.toLowerCase() : piece).join('')
   ).join('/');
   const turn = parts[1] === 'w' ? 'b' : 'w';
-  const rights = parts[2] === '-' ? '-' : [...parts[2]].map(piece =>
-    piece === 'K' ? 'k' : piece === 'Q' ? 'q' : piece === 'k' ? 'K' : 'Q'
-  ).join('');
+  const rights = parts[2] === '-' ? '-' : [
+    parts[2].includes('k') ? 'K' : '',
+    parts[2].includes('q') ? 'Q' : '',
+    parts[2].includes('K') ? 'k' : '',
+    parts[2].includes('Q') ? 'q' : ''
+  ].join('') || '-';
   const ep = parts[3] === '-' ? '-' : parts[3][0] + String(9 - Number(parts[3][1]));
   return [placement, turn, rights, ep, parts[4] ?? '0', parts[5] ?? '1'].join(' ');
 }
