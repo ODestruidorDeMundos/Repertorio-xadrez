@@ -288,7 +288,7 @@ function bindInteractiveBoard() {
   });
   board.querySelectorAll('[data-square]').forEach(square => {
     square.addEventListener('dragstart', event => {
-      if (state.revealed) { event.preventDefault(); return; }
+      if (state.revealed || state.isPlayingLine) { event.preventDefault(); return; }
       state.selectedSquare = square.dataset.square;
       const chess = new Chess(state.boardFen ?? state.current.fen);
       state.legalTargets = chess.moves({ square: state.selectedSquare, verbose: true }).map(move => move.to);
