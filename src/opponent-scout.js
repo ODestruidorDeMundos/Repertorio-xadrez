@@ -1,4 +1,5 @@
 import { Chess } from 'chess.js';
+import { identifyOpening, translateOpeningName } from './opening-names.js';
 
 function normalizedName(value) {
   return String(value ?? '').trim().toLocaleLowerCase();
@@ -50,11 +51,13 @@ function targetOutcome(result, color) {
   return 'unknown';
 }
 
-function openingLabel(headers) {
-  const opening = String(headers?.Opening ?? '').trim();
-  if (opening) return opening;
+function openingLabel(headers, moves = []) {
   const eco = String(headers?.ECO ?? '').trim();
-  return eco ? 'Abertura ' + eco : 'Sem classificação';
+  const identified = identifyOpening(moves, eco);
+  if (identified?.name) return identified.name;
+  const opening = translateOpeningName(headers?.Opening);
+  if (opening) return opening;
+  return eco ? 'Abertura ' + eco : 'Abertura não identificada';
 }
 
 function summarize(games) {
@@ -116,7 +119,7 @@ export function parseOpponentPgnGames(source) {
         moves,
         date: parseDate(headers.UTCDate ?? headers.Date),
         event: headers.Event ?? 'Partida PGN',
-        opening: openingLabel(headers),
+        opening: openingLabel(headers, moves),
         eco: String(headers.ECO ?? '').trim() || null,
         speed: classifySpeed(headers),
         result: String(headers.Result ?? '*')
@@ -153,7 +156,7 @@ export function buildOpponentProfile(games = [], username = '', { speeds = null 
       url: game.url ?? gameUrl(headers.Site),
       date: game.date ?? parseDate(headers.UTCDate ?? headers.Date),
       event: game.event ?? headers.Event ?? 'Partida',
-      opening: game.opening ?? openingLabel(headers),
+      opening: game.opening ?? openingLabel(headers, game.moves ?? []),
       eco: game.eco ?? (String(headers.ECO ?? '').trim() || null),
       speed,
       playerColor,
@@ -174,6 +177,7 @@ export function buildOpponentProfile(games = [], username = '', { speeds = null 
     }
     const openings = [...openingsMap.entries()].map(([name, items]) => ({
       name,
+      eco: items.find(item => item.eco)?.eco ?? null,
       frequency: colorGames.length ? Math.round(items.length / colorGames.length * 100) : 0,
       latestDate: items.find(item => item.date)?.date ?? null,
       ...summarize(items),
