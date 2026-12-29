@@ -22,10 +22,11 @@ import { selectExplorerPositions, aggregateExplorerPositions } from './explorer-
 import { analyzeStockfishPosition, stopStockfishAnalysis, describeStockfishEvaluation } from './stockfish.js';
 import { readStudyBoardMode, writeStudyBoardMode } from './board-mode.js';
 import { planCardIntro } from './card-intro.js';
+import { buildEndgameCard, mirrorEndgameFen } from './endgame-cards.js';
 import { readBoardSoundsEnabled, writeBoardSoundsEnabled, playBoardSound } from './board-sounds.js';
 
 const $ = selector => document.querySelector(selector);
-const state = { view: 'study', positions: [], studyCards: [], repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, statsRepertoireIds: null, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, explorerScopeColor: 'single', explorerScopeIds: [], lastRatedReview: null, gameAnalysis: { status: 'idle', busy: false, limit: 50, username: '', targetUsername: '', results: [], error: '' }, stockfish: { status: 'idle', fen: '', label: '', depth: 14, result: null, progress: null, error: '', panelOpen: false, comparisonPositions: null } };
+const state = { view: 'study', positions: [], studyCards: [], endgameCards: [], endgameMode: 'list', endgameActiveId: null, endgameRevealed: false, endgamePly: 0, endgameMirrored: false, endgameCameraFlipped: false, repertoires: [], activeRepertoireId: LEGACY_REPERTOIRE_ID, current: null, revealed: false, boardFen: null, lastPlayedMoves: [], boardFlipped: false, selectedSquare: null, legalTargets: [], lastMoveSquares: [], hintArrow: null, game: new Chess(), stats: [], isPlayingLine: false, playbackTimer: null, isRating: false, explorerFen: null, explorerSelectedKey: null, explorerLastMove: [], explorerExpanded: new Set(), explorerInitialized: false, explorerFlipped: false, explorerNodes: [], explorerEdges: [], explorerHistory: [], explorerHistoryIndex: 0, explorerSelectedSquare: null, explorerLegalTargets: [], explorerMatchedEdgeKeys: [], explorerOffBook: false, explorerBlindSpot: null, statsPeriod: 30, statsRepertoireIds: null, blindSpotReport: null, blindSpotBusy: false, blindSpotStatus: '', blindSpotStartMoves: '', explorerSource: 'lichess', explorerMinRating: 2000, explorerSpeeds: ['rapid', 'classical'], explorerStatsRequestId: 0, explorerScopeColor: 'single', explorerScopeIds: [], lastRatedReview: null, gameAnalysis: { status: 'idle', busy: false, limit: 50, username: '', targetUsername: '', results: [], error: '' }, stockfish: { status: 'idle', fen: '', label: '', depth: 14, result: null, progress: null, error: '', panelOpen: false, comparisonPositions: null } };
 const piece = { p:'♟', r:'♜', n:'♞', b:'♝', q:'♛', k:'♚' };
 let studyBoardMode = readStudyBoardMode();
 let boardSoundsEnabled = readBoardSoundsEnabled();
@@ -34,6 +35,8 @@ let study3dLoadToken = 0;
 let study3dTransitions = [];
 let studyIntroCardId = null;
 let studyIntroPreviousCard = null;
+let endgame3dController = null;
+let endgame3dLoadToken = 0;
 
 function toast(message) {
   const el = $('#toast'); el.textContent = message; el.classList.add('show');
@@ -1507,6 +1510,139 @@ function renderExplorer() {
   });
 }
 
+
+function destroyEndgame3dBoard() {
+  endgame3dLoadToken++;
+  endgame3dController?.destroy();
+  endgame3dController = null;
+}
+async function mountEndgame3dBoard(fen) {
+  const host = $('#endgame-board-3d');
+  if (!host) return;
+  destroyEndgame3dBoard();
+  const token = endgame3dLoadToken;
+  try {
+    const module = await import('./three-board.js');
+    const controller = await module.mountChessboard3D(host, {
+      fen,
+      flipped: state.endgameCameraFlipped,
+      interactive: false
+    });
+    if (token !== endgame3dLoadToken || !host.isConnected) controller.destroy();
+    else endgame3dController = controller;
+  } catch (error) {
+    if (token !== endgame3dLoadToken) return;
+    host.innerHTML = '<div class="endgame-board-fallback">Tabuleiro 3D indisponível: ' + escapeHtml(error.message) + '<br><code>' + escapeHtml(fen) + '</code></div>';
+  }
+}
+function renderEndgames() {
+  destroyEndgame3dBoard();
+  const root = $('#view-root');
+  const cards = state.endgameCards ?? [];
+  const active = cards.find(card => card.id === state.endgameActiveId);
+  if (state.endgameMode === 'editor') {
+    const editing = active;
+    root.innerHTML =
+      '<section class="card endgame-editor"><div class="endgame-editor-heading"><div><span class="eyebrow">BIBLIOTECA PESSOAL</span><h2>' + (editing ? 'Editar card de final' : 'Criar card de final') + '</h2><p class="hint">Monte uma posição com FEN e escreva a solução em PGN, incluindo comentários entre chaves.</p></div></div>' +
+      '<form id="endgame-editor-form" class="endgame-form">' +
+      '<label>TÍTULO<input name="title" required maxlength="100" value="' + escapeHtml(editing?.title ?? '') + '" placeholder="Ex.: Oposição distante"></label>' +
+      '<label>PERGUNTA<textarea name="question" required rows="2" maxlength="500" placeholder="Qual é o plano correto para as brancas?">' + escapeHtml(editing?.question ?? '') + '</textarea></label>' +
+      '<div class="endgame-form-grid"><label>TEMA<input name="theme" maxlength="80" value="' + escapeHtml(editing?.theme ?? '') + '" placeholder="Oposição, triangulação..."></label><label>DIFICULDADE<select name="difficulty"><option value="beginner" ' + (editing?.difficulty === 'beginner' ? 'selected' : '') + '>Iniciante</option><option value="intermediate" ' + (!editing || editing.difficulty === 'intermediate' ? 'selected' : '') + '>Intermediário</option><option value="advanced" ' + (editing?.difficulty === 'advanced' ? 'selected' : '') + '>Avançado</option></select></label></div>' +
+      '<label>POSIÇÃO INICIAL — FEN<textarea name="fen" required rows="2" spellcheck="false">' + escapeHtml(editing?.fen ?? '8/8/8/3k4/8/4K3/4P3/8 w - - 0 1') + '</textarea></label>' +
+      '<label>SOLUÇÃO — PGN COMENTADO<textarea name="solutionPgn" rows="5" spellcheck="false" placeholder="1. Kf2 Kd4 2. Ke2 ... {Comentário sobre o plano.}">' + escapeHtml(editing?.solutionPgn ?? '') + '</textarea><small>Os lances são validados. Comentários PGN entre {chaves} serão associados às posições.</small></label>' +
+      '<label>COMENTÁRIO GERAL<textarea name="solutionComment" rows="3" placeholder="Ideia-chave, regra técnica ou erro a evitar...">' + escapeHtml(editing?.solutionComment ?? '') + '</textarea></label>' +
+      '<label class="endgame-check"><input name="mirrorEnabled" type="checkbox" ' + (editing?.mirrorEnabled ? 'checked' : '') + '> Permitir estudar também a posição espelhada (cores invertidas)</label>' +
+      '<label>ORIENTAÇÃO INICIAL<select name="orientationMode"><option value="white" ' + (!editing || editing.orientationMode !== 'random' ? 'selected' : '') + '>Brancas embaixo</option><option value="random" ' + (editing?.orientationMode === 'random' ? 'selected' : '') + '>Aleatória</option></select></label>' +
+      '<div class="endgame-form-actions"><button type="button" class="button button-quiet" id="endgame-cancel">Cancelar</button><button type="submit" class="button">' + (editing ? 'Salvar alterações' : 'Criar card') + '</button></div></form></section>';
+    $('#endgame-cancel').addEventListener('click', () => { state.endgameMode = 'list'; state.endgameActiveId = null; render(); });
+    $('#endgame-editor-form').addEventListener('submit', async event => {
+      event.preventDefault();
+      const form = new FormData(event.currentTarget);
+      const values = Object.fromEntries(form.entries());
+      values.mirrorEnabled = form.get('mirrorEnabled') === 'on';
+      try {
+        const card = buildEndgameCard(values, editing);
+        if (!editing) card.schedule = await newScheduleCard();
+        await putPosition(card);
+        await loadPositions();
+        state.endgameMode = 'list';
+        state.endgameActiveId = null;
+        render();
+        toast(editing ? 'Card atualizado.' : 'Card criado e salvo.');
+      } catch (error) { toast(error.message); }
+    });
+    return;
+  }
+  if (state.endgameMode === 'study' && active) {
+    const moves = active.solutionMoves ?? [];
+    const shownPly = state.endgameRevealed ? Math.min(state.endgamePly, moves.length) : 0;
+    let currentFen = shownPly ? moves[shownPly - 1].fen : active.fen;
+    if (state.endgameMirrored) currentFen = mirrorEndgameFen(currentFen);
+    const currentComment = shownPly ? moves[shownPly - 1]?.comment : '';
+    const moveRows = state.endgameRevealed
+      ? moves.map((move, index) => '<div class="endgame-move-row ' + (index === shownPly - 1 ? 'current' : '') + '"><strong>' + (index + 1) + '. ' + escapeHtml(move.san) + '</strong>' + (move.comment ? '<span>' + escapeHtml(move.comment) + '</span>' : '') + '</div>').join('')
+      : '<p class="hint">A solução e os comentários ficam ocultos até você tentar resolver.</p>';
+    const finished = state.endgameRevealed && shownPly >= moves.length;
+    root.innerHTML =
+      '<div class="endgame-study-layout"><section class="card endgame-board-card"><div class="card-top"><span class="pill">FINAL · ' + escapeHtml(active.theme || 'ESTUDO') + '</span><span class="muted">' + escapeHtml(active.difficulty) + '</span></div><div id="endgame-board-3d" class="endgame-board-3d"></div><div class="board-controls"><button class="button button-quiet" id="endgame-camera">↻ Girar perspectiva</button>' +
+      (active.mirrorEnabled ? '<button class="button button-quiet" id="endgame-mirror">' + (state.endgameMirrored ? 'Ver posição original' : 'Ver posição espelhada') + '</button>' : '') +
+      '</div><p class="hint">A perspectiva da câmera e o espelhamento da posição são controles independentes.</p></section>' +
+      '<section class="card endgame-solution-card"><span class="eyebrow">EXERCÍCIO</span><h2>' + escapeHtml(active.title) + '</h2><p class="endgame-question">' + escapeHtml(active.question) + '</p>' +
+      (state.endgameRevealed ? '<div class="endgame-solution"><div class="eyebrow">SOLUÇÃO COMENTADA</div>' + moveRows + (currentComment ? '<p class="endgame-current-comment">' + escapeHtml(currentComment) + '</p>' : '') + (finished && active.solutionComment ? '<p class="endgame-general-comment">' + escapeHtml(active.solutionComment) + '</p>' : '') + '</div>' : '<button class="button" id="endgame-reveal">Revelar solução e comentários</button>') +
+      (state.endgameRevealed && moves.length ? '<div class="endgame-step-controls"><button class="button button-quiet" id="endgame-prev" ' + (shownPly <= 0 ? 'disabled' : '') + '>← Anterior</button><button class="button" id="endgame-next" ' + (finished ? 'disabled' : '') + '>Próximo lance →</button></div>' : '') +
+      (state.endgameRevealed ? '<div class="endgame-rating"><span class="eyebrow">COMO FOI?</span><div><button data-endgame-rating="1">Errei</button><button data-endgame-rating="2">Difícil</button><button data-endgame-rating="3">Bom</button><button data-endgame-rating="4">Fácil</button></div></div>' : '') +
+      '<div class="endgame-form-actions"><button class="button button-quiet" id="endgame-back">Voltar à biblioteca</button><button class="button button-quiet" id="endgame-edit">Editar card</button></div></section></div>';
+    mountEndgame3dBoard(currentFen);
+    $('#endgame-camera')?.addEventListener('click', () => { state.endgameCameraFlipped = !state.endgameCameraFlipped; renderEndgames(); });
+    $('#endgame-mirror')?.addEventListener('click', () => { state.endgameMirrored = !state.endgameMirrored; renderEndgames(); });
+    $('#endgame-reveal')?.addEventListener('click', () => { state.endgameRevealed = true; state.endgamePly = 0; renderEndgames(); });
+    $('#endgame-prev')?.addEventListener('click', () => { state.endgamePly = Math.max(0, state.endgamePly - 1); renderEndgames(); });
+    $('#endgame-next')?.addEventListener('click', () => { state.endgamePly = Math.min(moves.length, state.endgamePly + 1); renderEndgames(); });
+    $('#endgame-back')?.addEventListener('click', () => { state.endgameMode = 'list'; render(); });
+    $('#endgame-edit')?.addEventListener('click', () => { state.endgameMode = 'editor'; render(); });
+    root.querySelectorAll('[data-endgame-rating]').forEach(button => button.addEventListener('click', async () => {
+      try {
+        const rating = Number(button.dataset.endgameRating);
+        const result = await reviewCard(active.schedule, rating);
+        const now = new Date().toISOString();
+        const updated = { ...active, schedule: result.card, reps: (Number(active.reps) || 0) + 1, lapses: (Number(active.lapses) || 0) + (rating === ReviewRating.AGAIN ? 1 : 0), updatedAt: now };
+        await saveReview(updated, {
+          id: globalThis.crypto?.randomUUID?.() ?? 'review-' + Date.now(),
+          positionId: active.id, cardId: active.id, rating, reviewedAt: now,
+          previousSchedule: active.schedule, afterSchedule: result.card,
+          previousReps: Number(active.reps) || 0, previousLapses: Number(active.lapses) || 0,
+          reviewLog: result.log
+        });
+        await loadPositions();
+        state.endgameMode = 'list';
+        state.endgameActiveId = null;
+        render();
+        toast('Revisão registrada no FSRS-7.');
+      } catch (error) { toast('Não foi possível registrar a revisão: ' + error.message); }
+    }));
+    return;
+  }
+  root.innerHTML =
+    '<div class="endgame-library-heading"><div><span class="eyebrow">SUA BIBLIOTECA DE FINAIS</span><p class="hint">Crie posições próprias, com soluções legais e comentários, e revise no tabuleiro 3D.</p></div><button class="button" id="endgame-new">＋ Novo card</button></div>' +
+    (cards.length ? '<div class="endgame-card-list">' + cards.map(card => '<article class="card endgame-list-card"><div><span class="eyebrow">' + escapeHtml(card.theme || 'FINAL') + ' · ' + escapeHtml(({beginner:'INICIANTE',intermediate:'INTERMEDIÁRIO',advanced:'AVANÇADO'})[card.difficulty] || 'INTERMEDIÁRIO') + '</span><h3>' + escapeHtml(card.title) + '</h3><p>' + escapeHtml(card.question) + '</p><small>' + (card.solutionMoves?.length ?? 0) + ' lances comentados · ' + (card.reps ?? 0) + ' revisões · ' + (isDue(card.schedule) ? 'Disponível para revisar' : 'Agendado') + '</small></div><div class="endgame-card-actions"><button class="button" data-endgame-open="' + escapeHtml(card.id) + '">Estudar</button><button class="button button-quiet" data-endgame-edit="' + escapeHtml(card.id) + '">Editar</button><button class="button button-danger button-quiet" data-endgame-delete="' + escapeHtml(card.id) + '">Excluir</button></div></article>').join('') + '</div>' : '<div class="empty-state"><div class="empty-icon">♔</div><h2>Sua biblioteca de finais começa aqui</h2><p>Crie seu primeiro card com uma FEN, uma pergunta e uma solução comentada em PGN.</p><button class="button" id="endgame-empty-new">＋ Criar primeiro card</button></div>');
+  $('#endgame-new')?.addEventListener('click', () => { state.endgameActiveId = null; state.endgameMode = 'editor'; render(); });
+  $('#endgame-empty-new')?.addEventListener('click', () => { state.endgameActiveId = null; state.endgameMode = 'editor'; render(); });
+  root.querySelectorAll('[data-endgame-open]').forEach(button => button.addEventListener('click', () => {
+    const card = cards.find(item => item.id === button.dataset.endgameOpen);
+    state.endgameActiveId = card?.id ?? null; state.endgameMode = 'study'; state.endgameRevealed = false; state.endgamePly = 0;
+    state.endgameMirrored = Boolean(card?.mirrorEnabled && card.orientationMode === 'random' && Math.random() < .5);
+    state.endgameCameraFlipped = card?.orientationMode === 'random' && Math.random() < .5;
+    render();
+  }));
+  root.querySelectorAll('[data-endgame-edit]').forEach(button => button.addEventListener('click', () => { state.endgameActiveId = button.dataset.endgameEdit; state.endgameMode = 'editor'; render(); }));
+  root.querySelectorAll('[data-endgame-delete]').forEach(button => button.addEventListener('click', async () => {
+    const card = cards.find(item => item.id === button.dataset.endgameDelete);
+    if (!card || !confirm('Excluir "' + card.title + '" e seu histórico de revisões?')) return;
+    try { await deletePosition(card.id); await loadPositions(); render(); toast('Card excluído.'); }
+    catch (error) { toast('Não foi possível excluir o card: ' + error.message); }
+  }));
+}
+
 function renderRepertoire() {
   const active = state.repertoires.find(item => item.id === state.activeRepertoireId);
   const repertoireControls = `<div class="card" style="margin-bottom:16px"><div class="eyebrow">REPERTÓRIOS</div><div style="display:flex;gap:9px;flex-wrap:wrap;align-items:center;margin-top:10px"><select id="repertoire-select" class="repertoire-select">${state.repertoires.filter(item=>!item.archived).map(item=>`<option value="${item.id}" ${item.id===state.activeRepertoireId?'selected':''}>${item.name} · ${item.color==='w'?'Brancas':item.color==='b'?'Pretas':'Ambas'}</option>`).join('')}</select><button class="button button-quiet" id="create-repertoire">＋ Novo repertório</button><button class="button button-quiet" id="rename-repertoire">Renomear</button><button class="button button-quiet" id="archive-repertoire">Arquivar</button><button class="button button-danger" id="delete-repertoire">Excluir</button></div><p class="hint" style="margin-bottom:0">${active?.opening ?? ''} · Cada repertório mantém seus próprios cartões e histórico FSRS.</p></div>`;
@@ -1889,8 +2025,9 @@ function render() {
   if (state.view !== 'study') destroyStudy3dBoard();
   if (state.view !== 'explorer') destroyExplorer3d();
   if (state.view !== 'games') destroyGames3d();
+  if (state.view !== 'endgames') destroyEndgame3dBoard();
   document.querySelectorAll('.nav-item').forEach(btn=>btn.classList.toggle('active',btn.dataset.view===state.view));
-  const config={study:['TREINO DIÁRIO','Hora de jogar.','Recupere as posições do seu repertório.',renderStudy],repertoire:['SEU BANCO DE POSIÇÕES','Seu repertório.','As posições importadas e suas respostas esperadas.',renderRepertoire],explorer:['EXPLORADOR DE REPERTÓRIO','Explore suas variantes.','Navegue pelos lances, comentários e posições transpostas.',renderExplorer],stats:['ACOMPANHAMENTO','Consistência vence.','Acompanhe suas revisões e cuide dos seus dados.',renderStats],games:['ANÁLISE DE PARTIDAS','O repertório na prática.','Compare suas partidas recentes com as linhas que você preparou.',renderGamesAnalysis]}[state.view];
+  const config={study:['TREINO DIÁRIO','Hora de jogar.','Recupere as posições do seu repertório.',renderStudy],repertoire:['SEU BANCO DE POSIÇÕES','Seu repertório.','As posições importadas e suas respostas esperadas.',renderRepertoire],endgames:['ESTUDOS DE FINAIS','Sua biblioteca de finais.','Crie, comente e revise posições no tabuleiro 3D.',renderEndgames],explorer:['EXPLORADOR DE REPERTÓRIO','Explore suas variantes.','Navegue pelos lances, comentários e posições transpostas.',renderExplorer],stats:['ACOMPANHAMENTO','Consistência vence.','Acompanhe suas revisões e cuide dos seus dados.',renderStats],games:['ANÁLISE DE PARTIDAS','O repertório na prática.','Compare suas partidas recentes com as linhas que você preparou.',renderGamesAnalysis]}[state.view];
   $('#section-kicker').textContent=config[0];$('#page-title').textContent=config[1];$('#page-subtitle').textContent=config[2];config[3]();
   renderWorkspaceRails();
 }
@@ -1938,8 +2075,9 @@ async function loadPositions({ preserveExplorer = false } = {}) {
     if (needsMoveCards) await putPosition(normalized);
     state.allPositions.push(normalized);
   }
+  state.endgameCards = state.allPositions.filter(p => p.contentType === 'endgame').map(p => ({ ...p, schedule: hydrateSchedule(p.schedule) }));
   state.positions = state.allPositions
-    .filter(p => (p.repertoireId ?? LEGACY_REPERTOIRE_ID) === state.activeRepertoireId)
+    .filter(p => p.contentType !== 'endgame' && (p.repertoireId ?? LEGACY_REPERTOIRE_ID) === state.activeRepertoireId)
     .map(p => ({
       ...p,
       schedule: hydrateSchedule(p.schedule),
