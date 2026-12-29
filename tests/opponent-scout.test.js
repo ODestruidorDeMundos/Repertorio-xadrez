@@ -81,7 +81,7 @@ describe('opponent PGN parser', () => {
       '[Result "1-0"]',
       '',
       '1. e4 c5 2. Nf3 Nc6 3. Bb5 g6 1-0'
-    ].join('\\n');
+    ].join('\n');
     const [game] = parseOpponentPgnGames(pgn);
     expect(game.opening).toContain('Defesa Siciliana');
     expect(game.opening).toContain('Rossolimo');
@@ -97,7 +97,7 @@ describe('opponent PGN parser', () => {
       '[Result "1-0"]',
       '',
       '1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 4. e3 O-O 5. Bd3 d5 6. a3 Bxc3+ 7. bxc3 1-0'
-    ].join('\\n');
+    ].join('\n');
     const [game] = parseOpponentPgnGames(pgn);
     expect(game.opening).toContain('Defesa Nimzo-Índia');
     expect(game.opening).toContain('Botvinnik');
