@@ -31,7 +31,7 @@ footer{max-width:1180px;margin:0 auto;padding:0 24px 28px;color:#7f897b;font-siz
 <aside class="side">
 <section class="card"><h2>Perspectiva</h2><p>Explore o tabuleiro de diferentes ângulos.</p><div class="controls"><button id="whiteView">Lado das brancas</button><button id="blackView">Lado das negras</button><button id="resetCamera">Ângulo inicial</button><button id="flip">Girar 180°</button></div></section>
 <section class="card"><h2>Experimente</h2><p class="status" id="status" aria-live="polite">Tabuleiro inicial pronto. Arraste uma peça para outra casa.</p><div class="controls"><button class="primary" id="resetBoard">Posição inicial</button><button id="toggleLabels">Coordenadas: sim</button></div><div class="legend"><span><i class="dot white"></i>Brancas</span><span><i class="dot black"></i>Negras</span></div></section>
-<section class="card"><h2>Sobre este protótipo</h2><p>As peças e o tabuleiro são geometrias 3D criadas em tempo real. Este laboratório ainda não altera repertórios, cartões ou histórico de estudo.</p></section>
+<section class="card"><h2>Sobre este protótipo</h2><p>O tabuleiro e a maioria das peças são construídos em tempo real. Os cavalos usam modelos 3D Staunton CC0 carregados sob demanda. Este laboratório ainda não altera repertórios, cartões ou histórico de estudo.</p><p><a href="https://www.innerscene.com/tools/library/3d-parts/chess-knight-staunton-white-08522f41" target="_blank" rel="noreferrer" style="color:#c6a66b">Modelo do cavalo branco</a> · <a href="https://www.innerscene.com/tools/library/3d-parts/chess-knight-staunton-black-9f733047" target="_blank" rel="noreferrer" style="color:#c6a66b">Modelo do cavalo preto</a> · licença CC0.</p></section>
 </aside>
 </div>
 </main>
@@ -39,6 +39,7 @@ footer{max-width:1180px;margin:0 auto;padding:0 24px 28px;color:#7f897b;font-siz
 <script type="module">
 import * as THREE from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 const host=document.querySelector('#scene'),status=document.querySelector('#status');
 const scene=new THREE.Scene();scene.background=new THREE.Color('#20271f');scene.fog=new THREE.Fog('#20271f',15,28);
 const camera=new THREE.PerspectiveCamera(36,1,.1,100);camera.position.set(8.8,10.8,12.8);
@@ -117,6 +118,50 @@ function addPiece(type,color,r,c){const p=makePiece(type,color);p.position.copy(
 const initial=[['r','n','b','q','k','b','n','r'],Array(8).fill('p')];
 function setup(){pieces.clear();pieceMeshes=[];for(let c=0;c<8;c++){addPiece(initial[0][c],'b',0,c);addPiece('p','b',1,c);addPiece('p','w',6,c);addPiece(initial[0][c],'w',7,c)}}
 setup();
+
+// Modelos externos CC0: substituem apenas os cavalos do protótipo.
+// Se a origem estiver indisponível ou bloquear CORS, a geometria procedural
+// permanece como fallback e a interação do tabuleiro continua funcionando.
+async function loadStauntonKnights(){
+ const loader=new GLTFLoader();
+ const sources={
+  w:'https://www.innerscene.com/api/library/chess-knight-staunton-white-08522f41/download',
+  b:'https://www.innerscene.com/api/library/chess-knight-staunton-black-9f733047/download'
+ };
+ const loaded={};
+ const results=await Promise.allSettled(Object.entries(sources).map(async([color,url])=>{
+  const gltf=await loader.loadAsync(url);
+  loaded[color]=gltf.scene;
+ }));
+ let replaced=0;
+ for(const p of pieceMeshes.filter(x=>x.userData.type==='n')){
+  const template=loaded[p.userData.color];
+  if(!template)continue;
+  const model=template.clone(true);
+  const bounds=new THREE.Box3().setFromObject(model);
+  const size=bounds.getSize(new THREE.Vector3());
+  if(!size.y)continue;
+  const scale=1.13/size.y;
+  const center=bounds.getCenter(new THREE.Vector3());
+  model.scale.setScalar(scale);
+  model.position.set(-center.x*scale,-bounds.min.y*scale,-center.z*scale);
+  model.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true}});
+  p.clear();
+  p.add(model);
+  replaced++;
+ }
+ const failed=results.some(x=>x.status==='rejected');
+ if(replaced===4){
+  status.textContent='Cavalos Staunton detalhados carregados · modelos CC0.';
+ }else if(replaced>0){
+  status.textContent='Modelos Staunton carregados parcialmente; as demais peças mantêm o visual anterior.';
+ }else{
+  status.textContent='Modelos externos indisponíveis no momento; os cavalos procedurais continuam ativos.';
+ }
+ if(failed)console.info('Um ou mais modelos Staunton não puderam ser carregados; fallback procedural mantido.');
+}
+loadStauntonKnights();
+
 function resize(){const w=host.clientWidth,h=host.clientHeight;camera.aspect=w/h;camera.updateProjectionMatrix();renderer.setSize(w,h,false)}new ResizeObserver(resize).observe(host);resize();
 function setPointer(e){const rect=renderer.domElement.getBoundingClientRect();pointer.x=((e.clientX-rect.left)/rect.width)*2-1;pointer.y=-((e.clientY-rect.top)/rect.height)*2+1;raycaster.setFromCamera(pointer,camera)}
 function pick(e){setPointer(e);const hits=raycaster.intersectObjects(pieceMeshes,true);if(!hits.length)return null;let o=hits[0].object;while(o.parent&&o.parent!==pieces)o=o.parent;return o.parent===pieces?o:null}
