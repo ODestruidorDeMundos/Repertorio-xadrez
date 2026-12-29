@@ -1,8 +1,16 @@
+import { Chess } from 'chess.js';
 import openingIndex from './data/openings-index.json';
 
 function positionKey(fen) {
   const fields = String(fen ?? '').split(/\s+/).slice(0, 4);
-  if (fields.length === 4) fields[3] = '-';
+  if (fields.length === 4 && fields[3] !== '-') {
+    try {
+      const board = new Chess(String(fen));
+      if (!board.moves({ verbose: true }).some(move => move.flags.includes('e'))) fields[3] = '-';
+    } catch {
+      fields[3] = '-';
+    }
+  }
   return fields.join(' ');
 }
 
