@@ -9,8 +9,8 @@ function positionKey(fen) {
 
 const commonFamilies = new Map([
   ['Sicilian Defense', 'Defesa Siciliana'],
-  [\"King's Pawn Game\", 'Abertura do Peão do Rei'],
-  [\"Queen's Pawn Game\", 'Abertura do Peão da Dama'],
+  ["King's Pawn Game", 'Abertura do Peão do Rei'],
+  ["Queen's Pawn Game", 'Abertura do Peão da Dama'],
   ['French Defense', 'Defesa Francesa'],
   ['Caro-Kann Defense', 'Defesa Caro-Kann'],
   ['Nimzo-Indian Defense', 'Defesa Nimzo-Índia'],
