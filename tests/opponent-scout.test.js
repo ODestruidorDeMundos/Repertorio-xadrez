@@ -72,6 +72,36 @@ describe('opponent scout profile', () => {
 });
 
 describe('opponent PGN parser', () => {
+  it('resolves B31 to a readable Sicilian Rossolimo variation from the move sequence', () => {
+    const pgn = [
+      '[Event "Rated Blitz game"]',
+      '[White "Target"]',
+      '[Black "Rival"]',
+      '[ECO "B31"]',
+      '[Result "1-0"]',
+      '',
+      '1. e4 c5 2. Nf3 Nc6 3. Bb5 g6 1-0'
+    ].join('\\n');
+    const [game] = parseOpponentPgnGames(pgn);
+    expect(game.opening).toContain('Defesa Siciliana');
+    expect(game.opening).toContain('Rossolimo');
+    expect(game.opening).not.toBe('Abertura B31');
+  });
+
+  it('resolves E49 to a readable Nimzo-Indian variation', () => {
+    const pgn = [
+      '[Event "Rated Rapid game"]',
+      '[White "Target"]',
+      '[Black "Rival"]',
+      '[ECO "E49"]',
+      '[Result "1-0"]',
+      '',
+      '1. d4 Nf6 2. c4 e6 3. Nc3 Bb4 4. e3 O-O 5. Bd3 d5 6. a3 Bxc3+ 7. bxc3 1-0'
+    ].join('\\n');
+    const [game] = parseOpponentPgnGames(pgn);
+    expect(game.opening).toContain('Defesa Nimzo-Índia');
+    expect(game.opening).toContain('Botvinnik');
+  });
   it('parses multiple standard games and preserves source links and metadata', () => {
     const pgn = [
       '[Event "Rated Rapid game"]',
