@@ -8,11 +8,11 @@ const positions = [{ id: 'p1', repertoireId: 'black-rep', fen: fenAfterOpponentM
 ] }];
 
 const games = [
-  { id: 'g1', url: 'https://lichess.org/g1', date: '2026-12-01', opening: 'Abertura aberta', result: '1-0', headers: { White: 'Rival', Black: 'Target' }, moves: [
+  { id: 'g1', url: 'https://lichess.org/g1', date: '2026-12-01', opening: 'Abertura aberta', result: '1-0', headers: { White: 'Target', Black: 'Rival' }, moves: [
     { color: 'w', san: 'e4', uci: 'e2e4', after: fenAfterOpponentMove },
     { color: 'b', san: 'e5', uci: 'e7e5', after: 'next' }
   ] },
-  { id: 'g2', url: 'https://lichess.org/g2', date: '2026-12-02', opening: 'Abertura aberta', result: '0-1', headers: { White: 'Rival', Black: 'Target' }, moves: [
+  { id: 'g2', url: 'https://lichess.org/g2', date: '2026-12-02', opening: 'Abertura aberta', result: '0-1', headers: { White: 'Target', Black: 'Rival' }, moves: [
     { color: 'w', san: 'e4', uci: 'e2e4', after: fenAfterOpponentMove }
   ] }
 ];
