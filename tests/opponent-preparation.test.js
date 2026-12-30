@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { buildOpponentPreparation } from '../src/opponent-preparation.js';
 
-const fenAfterOpponentMove = 'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2';
+const fenAfterOpponentMove = 'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1';
 const positions = [{ id: 'p1', repertoireId: 'black-rep', fen: fenAfterOpponentMove, opening: 'Defesa 1.e4', moveCards: [
   { cardId: 'c1', san: '...c5', schedule: { dueAt: '2020-01-01T00:00:00.000Z', lapses: 2, reps: 5 } },
   { cardId: 'c2', san: '...e6', schedule: { dueAt: '2099-01-01T00:00:00.000Z', lapses: 0, reps: 1 } }
