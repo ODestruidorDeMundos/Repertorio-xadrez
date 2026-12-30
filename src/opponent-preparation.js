@@ -115,7 +115,7 @@ export function buildOpponentPreparation(games = [], repertoires = [], positions
       uci: card.uci ?? card.moveUci ?? '',
       ...cardReviewState(card, now)
     }));
-    const dueCards = cards.filter(card => card.due);
+    const dueCards = cards.filter(card => card.due).sort((a, b) => Number(b.overdue) - Number(a.overdue) || b.lapses - a.lapses || a.reps - b.reps);
     const summary = summarize(records);
     return {
       repertoireId: bucket.repertoire.id,
@@ -130,11 +130,12 @@ export function buildOpponentPreparation(games = [], repertoires = [], positions
       moves,
       cards,
       dueCards: dueCards.length,
+      recommendedCards: dueCards.slice(0, 8),
       overdueCards: dueCards.filter(card => card.overdue).length,
       lapses: cards.reduce((total, card) => total + card.lapses, 0),
       recentGames: records.slice().sort((a, b) => String(b.date ?? '').localeCompare(String(a.date ?? ''))).slice(0, 5)
     };
-  }).sort((a, b) => b.games - a.games || a.repertoireName.localeCompare(b.repertoireName));
+  }).sort((a, b) => b.overdueCards - a.overdueCards || b.dueCards - a.dueCards || b.lapses - a.lapses || b.games - a.games || a.repertoireName.localeCompare(b.repertoireName));
 
   const repertoireIdsMatched = [...new Set(findings.map(item => item.repertoireId))];
   const totalMatches = findings.reduce((total, item) => total + item.games, 0);
